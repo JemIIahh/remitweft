@@ -57,7 +57,7 @@ Report {
 }
 Batch { batchId: Hex32; msgId: string; version: "pain.001.001.09"; source: "sample"|"uploaded"|"gateway"; gatewayRecordId?: string; instructions: Instruction[] }
 Instruction {
-  invoiceKey: Hex32          // keccak256("remitweft/invoice/v1|" + ledgerId + "|" + msgId + "|" + pmtInfId + "|" + endToEndId)
+  invoiceKey: Hex32          // keccak256(abi.encode(keccak("remitweft/invoice/v1"), ledgerId, keccak(msgId), keccak(pmtInfId), keccak(endToEndId))) — fixed-width, so ids containing "|" etc. cannot collide
   instructionHash: Hex32     // keccak256(canonicalJson(instruction without invoiceKey/instructionHash))
   msgId, pmtInfId, endToEndId: string; instrId?: string
   uetr: Hex16; uetrOrigin: "file" | "derived"

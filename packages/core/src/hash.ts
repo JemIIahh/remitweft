@@ -14,8 +14,20 @@ export function ledgerIdOf(owner: Address, salt: Hex32): Hex32 {
   return keccak256(encodeAbiParameters([{ type: "address" }, { type: "bytes32" }], [owner, salt]));
 }
 
+const INVOICE_KEY_DOMAIN = keccakUtf8("remitweft/invoice/v1");
+
+/**
+ * invoiceKey = keccak256(abi.encode(DOMAIN, ledgerId, keccak(msgId), keccak(pmtInfId), keccak(endToEndId))).
+ * Fixed-width fields only: ISO 20022 Max35Text may contain any separator character (e.g. "|"), so a joined
+ * string would let ("a|b","c") collide with ("a","b|c"). Hashing each identifier first removes that ambiguity.
+ */
 export function invoiceKeyOf(ledgerId: Hex32, msgId: string, pmtInfId: string, endToEndId: string): Hex32 {
-  return keccakUtf8(`remitweft/invoice/v1|${ledgerId}|${msgId}|${pmtInfId}|${endToEndId}`);
+  return keccak256(
+    encodeAbiParameters(
+      [{ type: "bytes32" }, { type: "bytes32" }, { type: "bytes32" }, { type: "bytes32" }, { type: "bytes32" }],
+      [INVOICE_KEY_DOMAIN, ledgerId, keccakUtf8(msgId), keccakUtf8(pmtInfId), keccakUtf8(endToEndId)],
+    ),
+  );
 }
 
 /** Content hash of an instruction (everything except invoiceKey/instructionHash themselves). */

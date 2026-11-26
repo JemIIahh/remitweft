@@ -36,6 +36,12 @@ describe("hashes", () => {
     expect(invoiceKeyOf(l1, "M", "P", "E1")).not.toBe(invoiceKeyOf(l1, "M", "P", "E2"));
     expect(invoiceKeyOf(l1, "M", "P", "E1")).not.toBe(invoiceKeyOf(l2, "M", "P", "E1"));
   });
+  it("invoiceKey is unambiguous: identifiers containing '|' cannot collide across field boundaries", () => {
+    const l = ("0x" + "01".repeat(32)) as `0x${string}`;
+    expect(invoiceKeyOf(l, "a|b", "c", "d")).not.toBe(invoiceKeyOf(l, "a", "b|c", "d"));
+    expect(invoiceKeyOf(l, "a", "b|c", "d")).not.toBe(invoiceKeyOf(l, "a", "b", "c|d"));
+    expect(invoiceKeyOf(l, "ab", "c", "d")).not.toBe(invoiceKeyOf(l, "a", "bc", "d"));
+  });
   it("instructionHash ignores invoiceKey/instructionHash fields but binds amount", () => {
     const base = {
       msgId: "M", pmtInfId: "P", endToEndId: "E", uetr: ("0x" + "ab".repeat(16)) as `0x${string}`, uetrOrigin: "file" as const,
