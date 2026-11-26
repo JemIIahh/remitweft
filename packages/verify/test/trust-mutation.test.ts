@@ -75,6 +75,10 @@ const MUTATIONS: Mutation[] = [
   { name: "only a reader that says \"live\" is refused for a local-fixture report (one that says nothing is let through)", from: 'if (rep.mode === "local-fixture" && opts.reader.kind !== "fixture") {', to: 'if (rep.mode === "local-fixture" && opts.reader.kind === "live") {' },
   { name: "transfers are read although the reader is not a recorded file", from: 'if (!trust.ok && trust.code === "reader_not_fixture") return skip("events",', to: 'if (false) return skip("events",' },
   { name: "a reader/mode mismatch is a definite failure instead of unknown", from: '"no_trusted_anchor", "reader_not_fixture"]', to: '"no_trusted_anchor"]' },
+  // the rule engine: handed the trusted registry, and its findings routed to the right check
+  { name: "the rule engine is not handed the trusted registry", from: "trust.info.anchor !== null ? { expectedVerifier: trust.info.anchor } : {}", to: "{}" },
+  { name: "reference_displaced is counted as an accounting failure", from: 'f.code === "references_mismatch" || f.code === "reference_displaced"', to: 'f.code === "references_mismatch"' },
+  { name: "the engine's format findings do not fail the format check", from: "if (engineMalformed.length > 0) {", to: "if (false) {" },
   // the payer binding
   { name: "a wallet bound to another ledger counts as bound", from: "lc(read.ledgerId) === lc(rep.ledger.id)", to: "true" },
   { name: "an unbound wallet counts as bound", from: "if (read.ledgerId !== null && lc(read.ledgerId) === lc(rep.ledger.id)) {", to: "if (read.ledgerId === null || lc(read.ledgerId) === lc(rep.ledger.id)) {" },

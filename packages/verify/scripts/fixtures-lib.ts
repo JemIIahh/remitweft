@@ -8,9 +8,9 @@
 import { keccak256, toBytes } from "viem";
 import {
   addEvents, decodeRefSuffix, importBatch, ledgerIdOf, reportHash, toReport,
-  type Address, type Hex32, type LedgerState, type Report, type TransferEvent,
+  type Address, type Hex16, type Hex32, type Instruction, type LedgerState, type Report, type TransferEvent,
 } from "@remitweft/core";
-import { OTHER_SALT, OTHER_VERIFIER, TEST_META, TEST_VERIFIER, freshLedger, makeBatch, makeEvent, mustSign, scenario, signFor, tamper, usdc } from "@remitweft/core/testkit";
+import { OTHER_SALT, OTHER_VERIFIER, TEST_META, TEST_VERIFIER, freshLedger, makeBatch, makeEvent, makeReferencedEvent, mustSign, scenario, signFor, tamper, usdc } from "@remitweft/core/testkit";
 import { syntheticFixture, syntheticTx, type ChainFixture, type FixtureAnchor, type FixturePayerBinding } from "@remitweft/chain";
 
 export interface FixtureFile {
@@ -124,6 +124,34 @@ export async function buildFixtureData(): Promise<BuiltFixtures> {
   {
     const r = toReport((await scenario.S3()).state, meta("event-not-on-chain"));
     fixtures["event-not-on-chain"] = { report: r, chain: { ...chainOf([], [anchorOf(r, { "1": reportHash(r) }, 1)], bindingsOf(r)) } };
+  }
+
+  // ---- invalid: a signed allocation takes money a chain reference is entitled to (references win) -------------------
+  // INV-REF's payment carries its UETR, so that transfer belongs to INV-REF by a reference anyone can verify. The report also
+  // discloses a signature that sends the SAME transfer to INV-SIGNED: the owner anchored it as disclosed, the transfer is real
+  // and the signature is genuine, but the signature is displaced by the reference until it is withdrawn.
+  {
+    const base = freshLedger();
+    const batch = makeBatch(base.cfg.ledger.id, "MSG-D", [{ endToEndId: "INV-REF", amount: usdc(50) }, { endToEndId: "INV-SIGNED", amount: usdc(50) }]);
+    const [ref, signedTo] = batch.instructions as [Instruction, Instruction];
+    const E = makeReferencedEvent({ id: "D-carries-INV-REF", value: usdc(50), instruction: ref });
+    const state = addEvents(importBatch(base, batch).state, [E]);
+    const sig = await signFor(state, signedTo.invoiceKey, E, usdc(50));
+    const r: Report = { ...toReport(state, meta("displaced-signature")), allocations: [sig] };
+    fixtures["displaced-signature"] = { report: r, chain: chainOf(eventsOf(r), [anchorOf(r, { "1": reportHash(r) }, 1)], bindingsOf(r)) };
+  }
+
+  // ---- invalid: two different invoices share one UETR, so a payment's reference would be ambiguous -------------------
+  {
+    const empty = freshLedger();
+    const specs = [{ endToEndId: "INV-A", amount: usdc(50) }, { endToEndId: "INV-B", amount: usdc(50) }];
+    const clean = toReport(addEvents(importBatch(empty, makeBatch(empty.cfg.ledger.id, "MSG-U", specs)).state, [makeEvent({ id: "U1-plain-50", value: usdc(50) })]), meta("duplicate-uetr"));
+    // the same two invoices, but both carry one UETR (the engine refuses to import this, so the report is assembled directly)
+    const shared = ("0x" + "ab".repeat(16)) as Hex16;
+    const order = (clean.batches[0] as { instructions: { endToEndId: string }[] }).instructions.map((i) => i.endToEndId);
+    const dup = makeBatch(empty.cfg.ledger.id, "MSG-U", order.map((endToEndId) => ({ endToEndId, amount: usdc(50), uetr: shared })));
+    const r: Report = { ...clean, batches: [dup] };
+    fixtures["duplicate-uetr"] = { report: r, chain: chainOf(eventsOf(r), [anchorOf(r, { "1": reportHash(r) }, 1)], bindingsOf(r)) };
   }
 
   // ---- invalid: a wallet the ledger lists as a payer never bound itself to THIS ledger ------------------------

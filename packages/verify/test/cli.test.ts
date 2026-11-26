@@ -96,7 +96,7 @@ describe("CLI: exit codes and human output", () => {
   });
 
   it("every named invalid fixture exits 1 with an INVALID last line", async () => {
-    const names = ["s2-double-allocation", "s6-tampered-txhash", "s6-tampered-signer", "s6-extra-allocation", "s6-invoice-amount", "not-anchored", "event-not-on-chain", "payer-not-bound"];
+    const names = ["s2-double-allocation", "s6-tampered-txhash", "s6-tampered-signer", "s6-extra-allocation", "s6-invoice-amount", "not-anchored", "event-not-on-chain", "payer-not-bound", "displaced-signature", "duplicate-uetr"];
     for (const n of names) {
       const r = await run([report(n), "--fixture", chain(n)]);
       expect(r.code, n).toBe(1);

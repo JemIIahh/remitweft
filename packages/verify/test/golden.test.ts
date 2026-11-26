@@ -71,6 +71,10 @@ describe("golden: invalid fixtures name the exact failing checks and codes", () 
     ["event-not-on-chain", { events: ["tx_not_found"] }],
     // a wallet the ledger lists as a payer is bound to another ledger on the registry
     ["payer-not-bound", { payers: ["payer_not_bound"] }],
+    // a genuine signature for money a chain reference is entitled to: references win, and the overflow it causes is named too
+    ["displaced-signature", { references: ["reference_displaced"], accounting: ["event_overallocated"] }],
+    // two invoices with one UETR: a reference in a payment would not say which invoice it pays
+    ["duplicate-uetr", { accounting: ["duplicate_uetr"] }],
   ];
   it.each(cases)("%s", async (name, expected) => {
     const r = await verifyFixture(name);
@@ -78,6 +82,16 @@ describe("golden: invalid fixtures name the exact failing checks and codes", () 
     expect(problems(r)).toEqual(expected);
     expect(r.view).toBeNull();
     expect(check(r, "result").status).toBe("skip");
+  });
+
+  it("a pure signed-against-signed overflow is event_overallocated ONLY: reference_displaced is reserved for a chain reference that is really the claimant", async () => {
+    expect(problems(await verifyFixture("s2-double-allocation"))).toEqual({ accounting: ["event_overallocated"] });
+    const d = await verifyFixture("displaced-signature");
+    expect(statuses(d)).toBe("schema:pass ledger:pass payers:pass events:pass references:fail signatures:pass accounting:fail anchor:pass result:skip");
+    expect(check(d, "references").plain).toMatch(/a signed allocation takes capacity that a chain reference is entitled to/);
+    expect(check(await verifyFixture("s2-double-allocation"), "accounting").plain).not.toMatch(/chain reference is entitled/);
+    const f = (check(d, "references").details as { failures: { code: string; message: string }[] }).failures;
+    expect(f[0]!.message).toContain("INV-SIGNED");
   });
 
   it("payer-not-bound: names the wallet and the ledger it is bound to, and only the payers check fails", async () => {

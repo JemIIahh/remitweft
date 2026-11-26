@@ -399,12 +399,22 @@ describe("verdict rules", () => {
     expect(r.verdict).toBe("invalid");
   });
 
-  it("tampered batch bookkeeping (batchId, instruction msgId) is caught even when the owner anchored it", async () => {
+  it("tampered batch bookkeeping (batchId, instruction msgId) fails the FORMAT check with a path, even when the owner anchored it", async () => {
     const bad: Report = JSON.parse(JSON.stringify(loadReport("s3-signed")));
     bad.batches[0]!.batchId = H("4");
     const r = await verifyReport(bad, { reader: selfAnchoredReader(loadChain("s3-signed"), bad) });
-    expect(check(r, "accounting")).toMatchObject({ status: "fail", codes: ["malformed_report"] });
-    expect(failuresOf(r, "accounting")[0]!.message).toMatch(/batchId does not match/);
+    expect(r.verdict).toBe("invalid");
+    expect(check(r, "schema")).toMatchObject({ status: "fail", codes: ["malformed_report"] });
+    expect(failuresOf(r, "schema")[0]).toMatchObject({ path: "batches[0]" });
+    expect(failuresOf(r, "schema")[0]!.message).toMatch(/batchId does not match/);
+    const other: Report = JSON.parse(JSON.stringify(loadReport("s3-signed")));
+    other.batches[0]!.instructions[0]!.msgId = "OTHER-MSG";
+    const o = await verifyReport(other, { reader: selfAnchoredReader(loadChain("s3-signed"), other) });
+    expect(o.verdict).toBe("invalid");
+    expect(check(o, "schema")).toMatchObject({ status: "fail", codes: ["malformed_report"] });
+    expect(failuresOf(o, "schema")[0]!.message).toMatch(/msgId differs from batch\.msgId/);
+    // a format failure judges nothing else
+    expect(statuses(o)).toBe("schema:fail ledger:skip payers:skip events:skip references:skip signatures:skip accounting:skip anchor:skip result:skip");
   });
 
   it("removing a chain reference from the report is references_mismatch (and the owner's anchor of it does not help)", async () => {

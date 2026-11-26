@@ -11,7 +11,7 @@
  *    from the report's own `verifier` address (SPEC section 1).
  */
 import {
-  checkReportRules, fromReport, ledgerIdOf, batchIdOf, reportHash as computeReportHash, summarize,
+  checkReportRules, fromReport, ledgerIdOf, reportHash as computeReportHash, summarize,
   type Address, type EvidenceLabel, type Hex32, type LedgerView, type Report, type ReportFailure, type ReportMode, type TransferEvent,
 } from "@remitweft/core";
 import { ChainError, type AnchorRead, type ChainReader, type PayerLedgerRead, type ReadTransferResult } from "@remitweft/chain";
@@ -397,15 +397,31 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
   );
 
   // ---- C2 ledger id ----------------------------------------------------------------------------------------
-  // The core rule check reports the same condition under ledger_id_mismatch; both sources feed this one check.
+  // The registry decision is made BEFORE the rule engine runs (it reads nothing), and the trusted address is handed to the
+  // engine as `expectedVerifier`: two independent comparisons, which must agree (checked below). The engine's own format
+  // check (`malformed_report`) is stricter than C1 (canonical form, sorted lists, shared import validators); what it finds
+  // is a format problem, so it fails the FORMAT check and nothing else is judged.
+  const trust = resolveTrust(rep, opts);
   let rules: { ok: boolean; failures: ReportFailure[] } | null = null;
   let rulesError: string | null = null;
   try {
-    rules = await checkReportRules(rep);
+    rules = await checkReportRules(rep, trust.info.anchor !== null ? { expectedVerifier: trust.info.anchor } : {});
   } catch (e) {
     rulesError = errText(e);
   }
-  const trust = resolveTrust(rep, opts);
+  const engineMalformed = (rules?.failures ?? []).filter((f) => f.code === "malformed_report");
+  if (engineMalformed.length > 0) {
+    const failures = engineMalformed.map((f): CheckFailure => {
+      const at = /^([A-Za-z0-9_.[\]]+): /.exec(f.message);
+      return { code: "malformed_report", message: f.message, ...(at ? { path: at[1] as string } : {}) };
+    });
+    const why = "the report is not a well-formed remitweft.report/v1";
+    const checks = [
+      build("schema", "fail", `The file is not a well-formed remitweft.report/v1 (${plural(failures.length, "problem")}); first: ${failures[0]?.message ?? "unknown"}.`, failures),
+      ...CHECK_IDS.slice(1).map((id) => skip(id, why)),
+    ];
+    return finish(checks, null, rep.mode, trust.info, reads, null);
+  }
   const c2 = await guard("ledger", () => {
     const failures: CheckFailure[] = [];
     if (!trust.ok) failures.push({ code: trust.code, message: trust.message, field: "verifier", report: rep.verifier, chain: trust.info.anchor });
@@ -416,6 +432,13 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
     for (const f of rules?.failures ?? []) {
       if (f.code === "ledger_id_mismatch" && !failures.some((x) => x.code === "ledger_id_mismatch")) failures.push({ code: f.code, message: f.message });
       if (f.code === "wrong_verifier" && !failures.some((x) => x.code === "wrong_verifier")) failures.push({ code: f.code, message: f.message });
+    }
+    // defence in depth: our own pin check and the rule engine's `expectedVerifier` check must agree about the registry
+    if (rules !== null && trust.info.anchor !== null && (trust.ok || trust.code === "wrong_verifier")) {
+      const engineSaysWrong = rules.failures.some((f) => f.code === "wrong_verifier");
+      if (engineSaysWrong === trust.ok) {
+        failures.push({ code: "verifier_error", message: `the verifier's own registry check (${trust.ok ? "trusted" : "wrong registry"}) and the rule engine's (${engineSaysWrong ? "wrong registry" : "trusted"}) disagree about ${rep.verifier}`, field: "verifier" });
+      }
     }
     const basis = trust.info.basis === "pinned" ? "the ReportAnchor pinned in this verifier" : trust.info.basis === "supplied" ? "the ReportAnchor address supplied by the person running this verifier (not pinned)" : "the registry the recorded chain file says it trusts (simulated, not a pinned registry)";
     return failures.length > 0
@@ -546,7 +569,7 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
   const SIGNATURE_CODES = new Set(["bad_signature", "unauthorized_signer", "digest_mismatch", "wrong_ledger"]);
   const route = (f: ReportFailure): "ledger" | "references" | "signatures" | "accounting" => {
     if (f.code === "ledger_id_mismatch" || f.code === "wrong_verifier") return "ledger";
-    if (f.code === "references_mismatch") return "references";
+    if (f.code === "references_mismatch" || f.code === "reference_displaced") return "references";
     if (SIGNATURE_CODES.has(f.code)) return "signatures";
     // an allocation bound to another version of its instruction (allocation failures always carry an eventKey)
     if (f.code === "instruction_hash_mismatch" && f.eventKey !== undefined) return "signatures";
@@ -581,15 +604,6 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
   const c6 = await guard("accounting", () => {
     if (!rules) return rulesUnknown("accounting");
     const failures = rules.failures.filter((f) => route(f) === "accounting").map(toFailure);
-    // batch bookkeeping the rule engine does not look at (importBatch enforces both when a batch is imported)
-    for (const b of rep.batches) {
-      if (lc(batchIdOf(b.msgId, b.instructions.map((i) => i.instructionHash))) !== lc(b.batchId)) {
-        failures.push({ code: "malformed_report", message: `batch ${short(b.batchId)} (${b.msgId}): batchId does not match its msgId and instructions` });
-      }
-      for (const i of b.instructions) {
-        if (i.msgId !== b.msgId) failures.push({ code: "malformed_report", message: `invoice ${i.endToEndId}: msgId ${i.msgId} differs from its batch's msgId ${b.msgId}`, invoiceKey: i.invoiceKey });
-      }
-    }
     if (failures.length > 0) return fromFailures("accounting", failures);
     if (!eventsOk) return skip("accounting", "caps and counterparties depend on the transfers, which were not confirmed against the chain");
     return build(
@@ -666,7 +680,16 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
     c8 = skip("result", `verification did not pass (${notPassed.join(", ")}), so no invoice status is shown: statuses from an unverified report would mislead`);
   } else {
     c8 = await guard("result", () => {
-      view = summarize(fromReport(rep));
+      try {
+        view = summarize(fromReport(rep));
+      } catch (e) {
+        // C1 and the engine's format check have already accepted this report, so this should be unreachable: if the
+        // engine still refuses it, say so as a format failure (never an internal crash, never a pass)
+        if (e instanceof Error && e.name === "LedgerInputError") {
+          return fromFailures("result", [{ code: "malformed_report", message: `the rule engine could not rebuild the ledger from this report: ${errText(e)}` }]);
+        }
+        throw e;
+      }
       const by = (s: string) => view?.invoices.filter((i) => i.status === s).length ?? 0;
       const parts = (["settled", "partial", "unresolved", "outstanding"] as const).filter((s) => by(s) > 0).map((s) => `${by(s)} ${s}`);
       return build(

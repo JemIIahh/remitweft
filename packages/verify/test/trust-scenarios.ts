@@ -15,6 +15,11 @@ const status = (r: VerifyResult, id: string): string => r.checks.find((c) => c.i
 const codes = (r: VerifyResult, id: string): string[] => r.checks.find((c) => c.id === id)?.codes ?? [];
 /** the details of one check as text ("" when the check has none: a mutant that skips it must produce a problem, not a crash) */
 const detailsText = (r: VerifyResult, id: string): string => JSON.stringify(r.checks.find((c) => c.id === id)?.details) ?? "";
+/** the same report with one more paying wallet; `ledger.payers` must stay sorted and free of duplicates (the engine refuses a report that is not) */
+const withExtraPayer = (report: Report): Report => ({
+  ...report,
+  ledger: { ...report.ledger, payers: [...report.ledger.payers, "0x00000000000000000000000000000000000000cc" as Address].sort() },
+});
 const registryReads = (calls: string[]): string[] => calls.filter((c) => c.startsWith("anchor:") || c.startsWith("payer:") || c === "latestSeq");
 
 /** a scripted LIVE reader that answers for the (made-up-verifier) mainnet smoke report: transfer real, payer bound, report anchored */
@@ -168,6 +173,23 @@ export async function trustProblems(verifyReport: VerifyFn): Promise<string[]> {
     expect(registryReads(reader.calls).length === 0, "local-fixture with a different pin: the registry must not be read");
   }
 
+  // ---- the rule engine's findings reach the right check ---------------------------------------------------------------------
+  {
+    const d = await verifyReport(loadReport("displaced-signature"), { reader: fakeReader(loadChain("displaced-signature")) });
+    expect(d.verdict === "invalid" && codes(d, "references").join() === "reference_displaced", `displaced signature: verdict ${d.verdict}, references codes ${codes(d, "references").join()}`);
+    expect(!codes(d, "accounting").includes("reference_displaced") && codes(d, "accounting").join() === "event_overallocated", `displaced signature: accounting codes ${codes(d, "accounting").join()}`);
+    const u = await verifyReport(loadReport("duplicate-uetr"), { reader: fakeReader(loadChain("duplicate-uetr")) });
+    expect(u.verdict === "invalid" && codes(u, "accounting").join() === "duplicate_uetr", `duplicate UETR: verdict ${u.verdict}, accounting codes ${codes(u, "accounting").join()}`);
+    // a report the engine's format check refuses (payers out of order) is a FORMAT failure: nothing else is judged, nothing is read
+    const base = loadReport("s3-signed");
+    const unsorted: Report = { ...base, ledger: { ...base.ledger, payers: [...base.ledger.payers, "0x00000000000000000000000000000000000000cc" as Address].sort().reverse() } };
+    const reader = fakeReader(loadChain("s3-signed"));
+    const m = await verifyReport(unsorted, { reader });
+    expect(m.verdict === "invalid" && status(m, "schema") === "fail" && codes(m, "schema").join() === "malformed_report", `unsorted payers: verdict ${m.verdict}, schema ${status(m, "schema")}/${codes(m, "schema").join()}`);
+    expect(m.checks.filter((c) => c.id !== "schema").every((c) => c.status === "skip"), "unsorted payers: every other check must be skipped");
+    expect(reader.calls.length === 0, `unsorted payers: the reader was called (${reader.calls.join(", ")})`);
+  }
+
   // ---- R2 / R3: payer binding -----------------------------------------------------------------------------------------------
   {
     const report = loadReport("payer-not-bound");
@@ -193,7 +215,7 @@ export async function trustProblems(verifyReport: VerifyFn): Promise<string[]> {
     const ok = await verifyReport(report, { reader: fakeReader(loadChain("s3-signed")) });
     expect(status(ok, "payers") === "pass", "bound payer: the payers check must pass");
     // two payers, one unbound: the unbound one is named, and each wallet is read once at the trusted registry
-    const two: Report = { ...report, ledger: { ...report.ledger, payers: [...report.ledger.payers, "0x00000000000000000000000000000000000000cc" as Address] } };
+    const two = withExtraPayer(report);
     const reader = fakeReader(loadChain("s3-signed"));
     const t = await verifyReport(two, { reader });
     expect(t.verdict === "invalid" && codes(t, "payers").join() === "payer_not_bound", "two payers, one unbound: payer_not_bound");
@@ -203,7 +225,7 @@ export async function trustProblems(verifyReport: VerifyFn): Promise<string[]> {
   {
     const report = loadReport("s3-signed");
     // outage: unknown, never valid, and the reader is not hammered after the first failure
-    const two: Report = { ...report, ledger: { ...report.ledger, payers: [...report.ledger.payers, "0x00000000000000000000000000000000000000cc" as Address] } };
+    const two = withExtraPayer(report);
     const reader = fakeReader(loadChain("s3-signed"), {
       readPayerLedger: async () => { throw new Error("connection refused"); },
       readAnchor: async () => anchorRead({ hash: reportHash(two) as Hex32, latestSeq: 1 }), // so that only the outage keeps this from being valid
