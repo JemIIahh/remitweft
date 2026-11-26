@@ -3,7 +3,11 @@
 #
 #   scripts/rehearsal/run.sh                                   # run it
 #   TRANSCRIPT=scripts/rehearsal/LAST_RUN.txt scripts/rehearsal/run.sh    # run it and keep the transcript
-#   REHEARSAL_PORT=18545 scripts/rehearsal/run.sh              # if 8545 is taken
+#   REHEARSAL_PORT=18545 scripts/rehearsal/run.sh              # insist on one port (fails if it is taken)
+#
+# The port: by default the first FREE port from 8545 upward (8545 when nothing is there), so a node that someone else is
+# running is never used or disturbed. REHEARSAL_PORT=N insists on N and fails if N is taken. Before anything is sent, the
+# script proves the node it talks to is the one it started itself (see "own the node" below).
 #
 # What it proves, on a real EVM node (anvil, chain id 1990, paris hardfork):
 #   - the 88-byte calldata `transfer(to, amount) || "RWFT" || UETR` really executes, and the chain reader reads the
@@ -37,8 +41,9 @@ fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-PORT="${REHEARSAL_PORT:-8545}"
-RPC="http://127.0.0.1:${PORT}"
+PORT=""   # chosen below (first free port from 8545 upward, or REHEARSAL_PORT)
+RPC=""
+MARKER="" # a random genesis timestamp this run gives its own anvil; only that anvil can report it
 QUSDC="0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5" # the pinned QUSDC address the chain reader requires
 # PUBLIC anvil default mnemonic (hardhat/anvil "test test ... junk"). Accounts 0 and 1 are the treasury and the supplier.
 ANVIL_MNEMONIC="test test test test test test test test test test test junk"
@@ -71,7 +76,7 @@ cleanup() {
   local rc=$?
   if [[ -n "$ANVIL_PID" ]]; then
     # exact PID only, and only if that PID is still the anvil we started on this port
-    if ps -p "$ANVIL_PID" -o command= 2>/dev/null | grep -q -- "anvil.*--port ${PORT}"; then
+    if ps -p "$ANVIL_PID" -o command= 2>/dev/null | grep -q -- "anvil.*--port ${PORT} "; then
       kill "$ANVIL_PID" 2>/dev/null || true
       wait "$ANVIL_PID" 2>/dev/null || true
       say ""
@@ -88,10 +93,34 @@ for tool in anvil cast forge node pnpm jq nc; do
   command -v "$tool" >/dev/null 2>&1 || fail "missing tool: $tool"
 done
 node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)' || fail "Node 22+ is required"
-if nc -z 127.0.0.1 "$PORT" 2>/dev/null; then
-  fail "port $PORT is already in use. Run with REHEARSAL_PORT=<free port>. (Not killing anything: it is not ours.)"
-fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/remitweft-rehearsal.XXXXXX")"
+
+# --- the port: never assume one, never touch a node that is not ours ---------------------------------------------------
+# A port is FREE only if nothing answers on it (nc) AND this machine can bind it (node, which also asks the OS).
+port_free() { # port
+  ! nc -z 127.0.0.1 "$1" 2>/dev/null && node -e '
+    const s = require("net").createServer();
+    s.once("error", () => process.exit(1));
+    s.listen({ host: "127.0.0.1", port: Number(process.argv[1]), exclusive: true }, () => s.close(() => process.exit(0)));
+  ' "$1"
+}
+first_free_port() { # from-port: first free port in [from, from+200)
+  local p
+  for ((p = $1; p < $1 + 200; p++)); do
+    if port_free "$p"; then printf '%s' "$p"; return 0; fi
+  done
+  return 1
+}
+if [[ -n "${REHEARSAL_PORT:-}" ]]; then
+  [[ "$REHEARSAL_PORT" =~ ^[0-9]+$ ]] && ((REHEARSAL_PORT >= 1024 && REHEARSAL_PORT <= 65535)) || fail "REHEARSAL_PORT must be a port number from 1024 to 65535, got [$REHEARSAL_PORT]"
+  port_free "$REHEARSAL_PORT" || fail "REHEARSAL_PORT=$REHEARSAL_PORT is not free: something already answers on it. Not using it, not killing anything (it is not ours). Unset REHEARSAL_PORT to pick a free port automatically."
+  PORT="$REHEARSAL_PORT"
+  PORT_FIXED=1
+else
+  PORT="$(first_free_port 8545)" || fail "no free port found from 8545 to 8744"
+  PORT_FIXED=0
+fi
+RPC="http://127.0.0.1:${PORT}"
 
 say "RemitWeft zero-funds rehearsal"
 say "  anvil $(anvil --version | head -1 | sed 's/^anvil Version: //'), cast $(cast --version | head -1 | sed 's/^cast Version: //'), forge $(forge --version | head -1 | sed 's/^forge Version: //'), node $(node -v)"
@@ -119,16 +148,52 @@ rw() { (cd "$WORK" && node "$CLI" "$@" --ledger-file "$LEDGER"); }
 # `rw` runs the bundle; $* shown for the transcript
 show() { say "    \$ remitweft $*"; }
 
-step "start anvil (chain id 1990, paris) on $RPC"
-anvil --chain-id 1990 --hardfork paris --port "$PORT" --host 127.0.0.1 --silent >"$WORK/anvil.log" 2>&1 &
-ANVIL_PID=$!
-for _ in $(seq 1 50); do
-  kill -0 "$ANVIL_PID" 2>/dev/null || fail "anvil exited early: $(cat "$WORK/anvil.log")"
-  [[ "$(cast chain-id --rpc-url "$RPC" 2>/dev/null || true)" == "1990" ]] && break
-  sleep 0.2
+step "start anvil (chain id 1990, paris) on a free port, and prove the node is OURS before sending anything"
+# own the node: this run gives its anvil a random genesis timestamp (MARKER). Nothing else can report it, so when
+# block 0 shows it AND the pid we spawned is alive AND that pid is what listens on the port AND eth_chainId is 1990,
+# the node on $RPC is ours and nobody else's. A bind race (someone grabbed the port after we looked) makes our anvil exit:
+# we move to the next free port instead of talking to whoever got it.
+OWNED=0
+for attempt in 1 2 3 4 5; do
+  RPC="http://127.0.0.1:${PORT}"
+  MARKER="$(node -e 'console.log(require("crypto").randomInt(1600000000, 1750000000))')"
+  say "    port $PORT (free), genesis timestamp marker $MARKER"
+  anvil --chain-id 1990 --hardfork paris --port "$PORT" --host 127.0.0.1 --timestamp "$MARKER" --silent >"$WORK/anvil.log" 2>&1 &
+  ANVIL_PID=$!
+  state=waiting
+  for _ in $(seq 1 60); do
+    if ! kill -0 "$ANVIL_PID" 2>/dev/null; then state=exited; break; fi
+    if [[ "$(cast chain-id --rpc-url "$RPC" 2>/dev/null || true)" == "1990" ]]; then state=answered; break; fi
+    sleep 0.2
+  done
+  if [[ "$state" == "exited" ]]; then
+    wait "$ANVIL_PID" 2>/dev/null || true
+    ANVIL_PID=""
+    [[ "$PORT_FIXED" == 0 ]] || fail "anvil could not start on REHEARSAL_PORT=$PORT (taken meanwhile?): $(cat "$WORK/anvil.log")"
+    say "    anvil exited on port $PORT (taken meanwhile?): trying the next free port"
+    PORT="$(first_free_port $((PORT + 1)))" || fail "no free port left"
+    continue
+  fi
+  [[ "$state" == "answered" ]] || fail "anvil (pid $ANVIL_PID) did not answer on $RPC within 12 s: $(cat "$WORK/anvil.log")"
+  OWNED=1
+  break
 done
+[[ "$OWNED" == 1 ]] || fail "could not start our own anvil after 5 attempts"
+
+# the three proofs, checked before the first state-changing call
+kill -0 "$ANVIL_PID" 2>/dev/null || fail "the anvil this script started (pid $ANVIL_PID) is not running"
+LISTENERS="$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null | tr '\n' ' ' || true)"
+if [[ -n "${LISTENERS// /}" ]]; then
+  case " $LISTENERS" in
+    *" $ANVIL_PID "*) ok "the process listening on port $PORT is the anvil we started (pid $ANVIL_PID)" ;;
+    *) fail "port $PORT is served by pid(s) [${LISTENERS}], not by the anvil this script started (pid $ANVIL_PID). Not using it." ;;
+  esac
+else
+  ok "pid $ANVIL_PID is alive (the listener list was unavailable here, so the genesis marker below is the proof)"
+fi
 assert_eq "chain id" "$(cast chain-id --rpc-url "$RPC")" "1990"
-say "    anvil pid $ANVIL_PID (will be stopped by exact PID on exit)"
+assert_eq "genesis block timestamp = this run's marker (the node is ours)" "$(cast block 0 --field timestamp --rpc-url "$RPC")" "$MARKER"
+say "    anvil pid $ANVIL_PID on $RPC (will be stopped by exact PID on exit)"
 
 # --- 2. QUSDC stand-in at the pinned address, ReportAnchor ---------------------------------------------------------
 step "put MockQUSDC (LOCAL REHEARSAL ONLY) at the pinned QUSDC address and fund the treasury with 100 QUSDC"

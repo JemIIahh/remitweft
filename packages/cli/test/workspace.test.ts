@@ -116,6 +116,41 @@ describe("workspace file", () => {
     expect(r.err).toContain("damaged");
   });
 
+  it("any way of damaging the report ends in one plain 'damaged' line, never a stack trace (the engine refuses by throwing)", async () => {
+    const edits: Array<[string, (f: any) => void]> = [ // eslint-disable-line @typescript-eslint/no-explicit-any
+      ["report is null", (f) => void (f.report = null)],
+      ["report is a string", (f) => void (f.report = "x")],
+      ["ledger id is another value", (f) => void (f.report.ledger.id = "0x" + "ab".repeat(32))],
+      ["ledger is missing", (f) => void delete f.report.ledger],
+      ["payers is not a list", (f) => void (f.report.ledger.payers = "nope")],
+      ["schema inside the report is wrong", (f) => void (f.report.schema = "remitweft.report/v0")],
+      ["a stray field in the report", (f) => void (f.report.surprise = { a: 1 })],
+    ];
+    for (const [name, edit] of edits) {
+      const env = makeEnv();
+      await env.init();
+      env.write("a.xml", TWO_EQUAL);
+      await env.run(["import", "a.xml", "--source", "sample"]);
+      const f = JSON.parse(env.read("remitweft.ledger.json"));
+      edit(f);
+      env.write("remitweft.ledger.json", JSON.stringify(f));
+      for (const args of [["status"], ["status", "--offline", "--json"], ["pay", "INV-A"], ["report", "build", "--seq", "1"]]) {
+        const r = await env.run(args);
+        // today the engine may accept a harmless edit (a stray field); what must never happen is a crash dressed as an error
+        expect(r.err, `${name}: ${args.join(" ")}`).not.toMatch(/\n\s+at |unexpected failure|TypeError|RangeError|Cannot read/);
+        if (r.code !== 0 && args.includes("--json")) {
+          // --json reports the same plain message as JSON on stdout
+          const j = r.json();
+          expect(j.ok, `${name}: ${args.join(" ")}`).toBe(false);
+          expect(j.error.message, `${name}: ${args.join(" ")}`).toMatch(/(damaged|not a RemitWeft workspace)/);
+        } else if (r.code !== 0) {
+          expect(r.err.trim().split("\n"), `${name}: ${args.join(" ")}`).toHaveLength(1);
+          expect(r.err, `${name}: ${args.join(" ")}`).toMatch(/^error: .*(damaged|not a RemitWeft workspace)/);
+        }
+      }
+    }
+  });
+
   it("imports and re-imports leave the file byte-identical (idempotent, no timestamps in the draft)", async () => {
     const env = makeEnv();
     await env.init();

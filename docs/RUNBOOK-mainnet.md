@@ -15,7 +15,7 @@ This is the owner's step-by-step for the real end-to-end run (docs/EVIDENCE.md Â
 TRANSCRIPT=scripts/rehearsal/LAST_RUN.txt scripts/rehearsal/run.sh
 ```
 
-It ends with `REHEARSAL PASS`. It includes the payer binding (step 5 below) and a short negative act where a signature is displaced by a payment's own reference and then withdrawn (see "If a signature is displaced"). If it does not pass, do not start the real run. See `scripts/rehearsal/LAST_RUN.txt` for what a passing run looks like.
+It picks a free local port itself (8545 if nothing is there; `REHEARSAL_PORT=N` insists on one), starts its own anvil and proves that node is its own before sending anything. It ends with `REHEARSAL PASS`. It includes the payer binding (step 5 below) and a short negative act where a signature is displaced by a payment's own reference and then withdrawn (see "If a signature is displaced"). If it does not pass, do not start the real run. See `scripts/rehearsal/LAST_RUN.txt` for what a passing run looks like.
 
 ## What you need
 

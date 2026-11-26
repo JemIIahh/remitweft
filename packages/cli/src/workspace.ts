@@ -60,8 +60,11 @@ export function readWorkspace(path: string): LedgerState {
     createLedger(state.cfg); // ledger.id must equal keccak256(owner, salt)
     return state;
   } catch (e) {
-    const why = e instanceof ReportFormatError || e instanceof Error ? e.message : String(e);
-    throw new CliError(`${clean(path)} is damaged: ${why}`, { code: "bad_workspace" });
+    // the engine refuses a malformed or non-canonical report by throwing (LedgerInputError "report_invalid", ReportFormatError):
+    // always a plain one-line message with the engine's code, never a stack trace, and with the file's own text neutralised
+    const why = e instanceof Error ? e.message : String(e);
+    const code = (e as { code?: unknown }).code;
+    throw new CliError(`${clean(path)} is damaged: ${clean(why)}${typeof code === "string" ? ` [${clean(code)}]` : ""}`, { code: "bad_workspace" });
   }
 }
 

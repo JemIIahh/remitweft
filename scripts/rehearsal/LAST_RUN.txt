@@ -14,11 +14,14 @@ RemitWeft zero-funds rehearsal
 
 
 
-    ok: single-file bundle with shebang: 486793 bytes, runs on bare Node v22.22.2
+    ok: single-file bundle with shebang: 486847 bytes, runs on bare Node v22.22.2
 
-==> [2] start anvil (chain id 1990, paris) on http://127.0.0.1:8545
+==> [2] start anvil (chain id 1990, paris) on a free port, and prove the node is OURS before sending anything
+    port 8545 (free), genesis timestamp marker 1703865620
+    ok: the process listening on port 8545 is the anvil we started (pid 56169)
     ok: chain id = 1990
-    anvil pid 31105 (will be stopped by exact PID on exit)
+    ok: genesis block timestamp = this run's marker (the node is ours) = 1703865620
+    anvil pid 56169 on http://127.0.0.1:8545 (will be stopped by exact PID on exit)
 
 ==> [3] put MockQUSDC (LOCAL REHEARSAL ONLY) at the pinned QUSDC address and fund the treasury with 100 QUSDC
     $ cast rpc anvil_setCode 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 <MockQUSDC runtime, 2806 hex chars>
@@ -288,29 +291,29 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
 ==> [16] report build: seq and previous hash come from the contract on the node; then run the printed anchor command
     $ remitweft report build --rpc http://127.0.0.1:8545 --out report.json --cast-signer='--private-key $TREASURY_KEY'
         Report built: report.json   (mode mainnet)
-          hash      0xda74b507fab9a72185d91e6f12cc43c77d71521e859fecb811f6692b4f266904   (keccak256 of the file's exact bytes)
+          hash      0xa86c0a4f769541473ebf818939f8552bb11322eb378ad7413637d1f24f36ce82   (keccak256 of the file's exact bytes)
           seq       1   read from the contract at block 14 (1 RPC): latestSeq 0
           prev      none (first report in this ledger)
           contents  3 invoices, 3 transfers, 1 signed allocation, 2 chain references
           invoices  INV-A settled, INV-B outstanding, INV-P settled
         Anchor it from the ledger owner 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (the ledger id is derived from the sender, so any other account writes to a different ledger). This spends gas:
-          cast send 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "anchor(bytes32,bytes32,uint64)" 0xabababababababababababababababababababababababababababababababab 0xda74b507fab9a72185d91e6f12cc43c77d71521e859fecb811f6692b4f266904 1 --rpc-url http://127.0.0.1:8545 --private-key $TREASURY_KEY
-        After 2 confirmations, read it back (must print 0xda74b507fab9a72185d91e6f12cc43c77d71521e859fecb811f6692b4f266904):
+          cast send 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "anchor(bytes32,bytes32,uint64)" 0xabababababababababababababababababababababababababababababababab 0xa86c0a4f769541473ebf818939f8552bb11322eb378ad7413637d1f24f36ce82 1 --rpc-url http://127.0.0.1:8545 --private-key $TREASURY_KEY
+        After 2 confirmations, read it back (must print 0xa86c0a4f769541473ebf818939f8552bb11322eb378ad7413637d1f24f36ce82):
           cast call 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "anchorOf(bytes32,uint64)(bytes32)" 0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de 1 --rpc-url http://127.0.0.1:8545
         Then verify: pnpm verify report.json
     ok: first report contains [seq       1]
     ok: no predecessor contains [prev      none]
-    ok: hash = keccak256 of the exact bytes of report.json = 0xda74b507fab9a72185d91e6f12cc43c77d71521e859fecb811f6692b4f266904
+    ok: hash = keccak256 of the exact bytes of report.json = 0xa86c0a4f769541473ebf818939f8552bb11322eb378ad7413637d1f24f36ce82
     ok: report mode = mainnet
     $ (running the printed anchor line)
-    anchor tx 0x9d17d070b60eb1edb22f2e6dde555b3e95c098887ffb33b27c10143ba650fa04
-    ok: cast call anchorOf(ledgerId, 1) = 0xda74b507fab9a72185d91e6f12cc43c77d71521e859fecb811f6692b4f266904
+    anchor tx 0xfccea144137e3820d44d09d7523d882a1c3f516a6de217ffb6a25c91f6f2e4c9
+    ok: cast call anchorOf(ledgerId, 1) = 0xa86c0a4f769541473ebf818939f8552bb11322eb378ad7413637d1f24f36ce82
     ok: cast call latestSeq(ledgerId) = 1
 
 ==> [17] a second report build now reads seq 2 and prevReportHash = the anchored hash (chain pick, no transaction sent)
     ok: second report contains [seq       2]
-    ok: predecessor contains [prev      0xda74b507fab9a72185d91e6f12cc43c77d71521e859fecb811f6692b4f266904]
-    ok: report2.prevReportHash = 0xda74b507fab9a72185d91e6f12cc43c77d71521e859fecb811f6692b4f266904
+    ok: predecessor contains [prev      0xa86c0a4f769541473ebf818939f8552bb11322eb378ad7413637d1f24f36ce82]
+    ok: report2.prevReportHash = 0xa86c0a4f769541473ebf818939f8552bb11322eb378ad7413637d1f24f36ce82
 
 ==> [18] negative act: a second ledger; sign a payment that carries INV-P's reference to INV-A BEFORE INV-P is imported
     $ remitweft init (a second ledger, same wallets, another salt)
@@ -351,18 +354,18 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
 
 ==> [21] the REAL verifier (a separate read-only program, packages/verify) checks the anchored report against this node
     $ pnpm verify report.json --rpc http://127.0.0.1:8545 --anchor 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512
-        Report hash  0xda74b507fab9a72185d91e6f12cc43c77d71521e859fecb811f6692b4f266904
+        Report hash  0xa86c0a4f769541473ebf818939f8552bb11322eb378ad7413637d1f24f36ce82
         Mode         mainnet
         Registry     0xe7f1725e7734ce288f8367e1bb143e90bb3f0512  (supplied by the person running this verifier, not pinned)
         
-        PASS  Report format — Well-formed remitweft.report/v1 (3 invoices, 3 transfers, 1 signed allocation). Report hash 0xda74b507fab9a72185d91e6f12cc43c77d71521e859fecb811f6692b4f266904.
+        PASS  Report format — Well-formed remitweft.report/v1 (3 invoices, 3 transfers, 1 signed allocation). Report hash 0xa86c0a4f769541473ebf818939f8552bb11322eb378ad7413637d1f24f36ce82.
         PASS  Ledger identity and registry — ledger.id is keccak256(owner, salt) (0x97ede22f…ee75de), and the report's registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 is the ReportAnchor address supplied by the person running this verifier (not pinned).
         PASS  Paying wallets bound on chain [CHAIN] — The 1 paying wallet is bound to this ledger on the trusted registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 (each wallet called bindPayer itself; read at block 17).
         PASS  Transfers re-read from QIE [CHAIN] — All 3 transfers were re-read by transaction hash from chain 1990 and match the report field by field (1 independent RPC source per read).
         PASS  Chain references [CHAIN] — The 2 chain-reference allocations in the report equal the ones recomputed from the verified transfers.
         PASS  Signed allocations [SIGNER] — 1 signed allocation: every EIP-712 signature recovers to an authorized signer and matches its disclosed invoice and transfer.
         PASS  Accounting rules — Rules hold over the whole ledger: no transfer or invoice is over-allocated, no invoice/transfer pair is allocated twice, counterparties and keys are consistent (3 invoices, 3 transfers).
-        PASS  On-chain anchor [CHAIN] — Report hash 0xda74b507…266904 is anchored at seq 1 in ReportAnchor 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512, read at block 17 from 1 independent RPC source.
+        PASS  On-chain anchor [CHAIN] — Report hash 0xa86c0a4f…36ce82 is anchored at seq 1 in ReportAnchor 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512, read at block 17 from 1 independent RPC source.
         PASS  Invoice result — 3 invoices: 2 settled, 1 outstanding. Statuses come from the allocations above; each is tagged CHAIN, SIGNER or IMPORTED.
         
         Independent RPC sources behind chain reads: 1.
@@ -397,11 +400,11 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
     ok: verifier exit code (0 = VALID) = 0
     ok: the verifier printed VALID
     $ pnpm verify tampered.json --rpc http://127.0.0.1:8545 --anchor 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512   (one invoice amount changed after anchoring)
-        Report hash  0xf739f6626001c8e9fb61a09c35ae59ef5268edd098f1fbffbaaa3262138fe80f
+        Report hash  0x07bf4e12e592732e79bf0f86e407b45f945e28bf9b4cd21f652bd5a9596d6dfd
         Mode         mainnet
         Registry     0xe7f1725e7734ce288f8367e1bb143e90bb3f0512  (supplied by the person running this verifier, not pinned)
         
-        PASS  Report format — Well-formed remitweft.report/v1 (3 invoices, 3 transfers, 1 signed allocation). Report hash 0xf739f6626001c8e9fb61a09c35ae59ef5268edd098f1fbffbaaa3262138fe80f.
+        PASS  Report format — Well-formed remitweft.report/v1 (3 invoices, 3 transfers, 1 signed allocation). Report hash 0x07bf4e12e592732e79bf0f86e407b45f945e28bf9b4cd21f652bd5a9596d6dfd.
         PASS  Ledger identity and registry — ledger.id is keccak256(owner, salt) (0x97ede22f…ee75de), and the report's registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 is the ReportAnchor address supplied by the person running this verifier (not pinned).
         PASS  Paying wallets bound on chain [CHAIN] — The 1 paying wallet is bound to this ledger on the trusted registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 (each wallet called bindPayer itself; read at block 17).
         PASS  Transfers re-read from QIE [CHAIN] — All 3 transfers were re-read by transaction hash from chain 1990 and match the report field by field (1 independent RPC source per read).
@@ -414,7 +417,7 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
                 instruction_hash_mismatch  instructionHash of INV-P does not match its content
                 invoice_overallocated  invoice 0x7be4e1dc9446dd043e90c25e7ac900cf2ca8146bcdbc88824149675a0551c0af has 5000000 allocated but is worth only 1
         FAIL  On-chain anchor [CHAIN] — 1 problem: this is not the report that was anchored.
-                report_hash_mismatch  the chain holds 0xda74b507fab9a72185d91e6f12cc43c77d71521e859fecb811f6692b4f266904 at seq 1, but this report hashes to 0xf739f6626001c8e9fb61a09c35ae59ef5268edd098f1fbffbaaa3262138fe80f: it is not the report the owner anchored
+                report_hash_mismatch  the chain holds 0xa86c0a4f769541473ebf818939f8552bb11322eb378ad7413637d1f24f36ce82 at seq 1, but this report hashes to 0x07bf4e12e592732e79bf0f86e407b45f945e28bf9b4cd21f652bd5a9596d6dfd: it is not the report the owner anchored
         SKIP  Invoice result — Not checked: verification did not pass (references, accounting, anchor), so no invoice status is shown: statuses from an unverified report would mislead
         
         Independent RPC sources behind chain reads: 1.
@@ -435,7 +438,7 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
     ok: the verifier printed INVALID for the tampered copy
 
 ================================================================================
-REHEARSAL PASS: 71 checks
+REHEARSAL PASS: 73 checks
   chain             anvil, chain id 1990 (local; nothing real was touched)
   ledgerId          0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de
   ReportAnchor      0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512
@@ -446,8 +449,8 @@ REHEARSAL PASS: 71 checks
   payer binding     report build refused while unbound; bindPayer (0x30e98f96ba3e9082c03ad17fa78d9f916292b8bd23a9052ec02584788756e606) then bound_here; a 2nd bind refused; bound_elsewhere in a 2nd ledger
   negative act      PENDING (the engine does not apply chain references first yet): NOT exercised in this run
   real verifier     VALID (exit 0) on the anchored report; INVALID (exit 1) on a tampered copy
-  anchored report   0xda74b507fab9a72185d91e6f12cc43c77d71521e859fecb811f6692b4f266904 (seq 1), anchorOf == report hash, keccak256(report.json) == hash
+  anchored report   0xa86c0a4f769541473ebf818939f8552bb11322eb378ad7413637d1f24f36ce82 (seq 1), anchorOf == report hash, keccak256(report.json) == hash
 ================================================================================
 
-stopped the anvil this script started (pid 31105)
+stopped the anvil this script started (pid 56169)
 work directory (ledger, requests, report, anvil log): $WORK
