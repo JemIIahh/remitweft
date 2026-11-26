@@ -1,0 +1,131 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { checkReportRules, getConfig, hashReport, serializeReport, summarize, toReport, type Hex32 } from "@remitweft/core";
+import { ChainError } from "@remitweft/chain";
+import { CAST_OPTIONS, listOption, parse } from "../args.js";
+import { castCall, castSendCall, printedRpc, signerFlags } from "../castcmd.js";
+import { CliError, UsageError, type Ctx } from "../context.js";
+import { explainChainFailure } from "../explain.js";
+import { checksum, plural } from "../format.js";
+import { invoiceLabels } from "../resolve.js";
+import { ZERO_HASH, readWorkspace, writeTextAtomic } from "../workspace.js";
+
+export const REPORT_USAGE = `remitweft report build [--out report.json] [--rpc <url>...] [--seq <n> --prev <hash>] [--nonce <hex32>] [--force]
+                      [--account <keystore> | --cast-signer "<cast flags>"] [--legacy]
+
+Builds the disclosed report from the ledger and prints its hash and the \`cast send\` that anchors it. It never sends.
+seq and the previous hash are read from the ReportAnchor contract (latestSeq + 1, and the hash anchored at
+latestSeq); if the chain cannot be read the command refuses unless you pass --seq (and --prev when seq > 1) yourself.
+report.json holds exactly the bytes whose keccak256 is the hash (canonical JSON, no trailing newline).`;
+
+const HEX32 = /^0x[0-9a-fA-F]{64}$/;
+
+export async function report(args: string[], ctx: Ctx): Promise<number> {
+  const sub = args[0];
+  if (sub === undefined || sub === "--help" || sub === "help") {
+    ctx.say(REPORT_USAGE);
+    return sub === undefined ? 2 : 0;
+  }
+  if (sub !== "build") throw new UsageError(`unknown report command "${sub}" (try: report build)`);
+  const { values } = parse(
+    args.slice(1),
+    { ...CAST_OPTIONS, out: { type: "string" }, seq: { type: "string" }, prev: { type: "string" }, nonce: { type: "string" }, force: { type: "boolean" } },
+    { min: 0, max: 0, names: "" },
+  );
+  if (values.help) {
+    ctx.say(REPORT_USAGE);
+    return 0;
+  }
+
+  const state = readWorkspace(ctx.ledgerFile);
+  const cfg = getConfig(state);
+
+  // 1. nothing that fails the engine's own report rules may be anchored
+  const draft = toReport(state, { seq: 1, prevReportHash: null, nonce: ZERO_HASH, createdAt: "1970-01-01T00:00:00.000Z" });
+  const rules = await checkReportRules(draft);
+  if (!rules.ok) {
+    throw new CliError(`this ledger fails its own consistency rules, so it will not be anchored:\n${rules.failures.map((f) => `  - ${f.code}: ${f.message}`).join("\n")}`, { code: "rules_failed" });
+  }
+
+  // 2. where in the anchor chain does this report go?
+  let seq: number;
+  let prev: Hex32 | null;
+  let seqSource: string;
+  if (values.seq !== undefined || values.prev !== undefined) {
+    if (values.seq === undefined) throw new UsageError("--prev needs --seq");
+    if (!/^[1-9]\d{0,14}$/.test(values.seq)) throw new UsageError("--seq must be a positive integer");
+    seq = Number(values.seq);
+    if (seq === 1) {
+      if (values.prev !== undefined) throw new UsageError("--prev must not be given for seq 1 (the first report has no predecessor)");
+      prev = null;
+    } else {
+      if (values.prev === undefined) throw new UsageError(`--prev is required when --seq is ${seq}: the hash anchored at seq ${seq - 1}`);
+      if (!HEX32.test(values.prev)) throw new UsageError("--prev must be a 32-byte hex hash");
+      prev = (values.prev as string).toLowerCase() as Hex32;
+    }
+    seqSource = "given on the command line (NOT checked against the chain)";
+  } else {
+    const rpcs = listOption(values.rpc);
+    const reader = ctx.deps.makeReader(rpcs.length > 0 ? rpcs : undefined);
+    try {
+      const head = await reader.readAnchor(cfg.verifier, cfg.ledger.id, 1);
+      if (!head.hasCode) {
+        throw new CliError(`there is no contract at ${checksum(cfg.verifier)} on this chain (at block ${head.atBlock}). Deploy ReportAnchor first, or check the --verifier given to \`init\`.`, { code: "no_contract" });
+      }
+      seq = head.latestSeq + 1;
+      if (head.latestSeq === 0) prev = null;
+      else {
+        const last = head.latestSeq === 1 ? head : await reader.readAnchor(cfg.verifier, cfg.ledger.id, head.latestSeq);
+        if (last.hash === null) throw new CliError(`the contract reports latestSeq ${head.latestSeq} but no hash at that sequence number; refusing to guess.`, { code: "bad_anchor_response" });
+        prev = last.hash;
+      }
+      seqSource = `read from the contract at block ${head.atBlock} (${head.sources} ${head.sources === 1 ? "RPC" : "RPCs, which agree"}): latestSeq ${head.latestSeq}`;
+    } catch (e) {
+      if (e instanceof ChainError) {
+        throw new CliError(`cannot read the anchor chain: ${explainChainFailure(e.code, e.detail)} [${e.code}]\nTry again, or pass --seq (and --prev when seq > 1) yourself; then YOU vouch for them.`, { code: e.code });
+      }
+      throw e;
+    }
+  }
+
+  // 3. build, hash, write
+  const nonce = ((values.nonce as string | undefined) ?? ctx.deps.randomHex32()).toLowerCase() as Hex32;
+  if (!HEX32.test(nonce)) throw new UsageError("--nonce must be 32 bytes of hex");
+  const built = toReport(state, { seq, prevReportHash: prev, nonce, createdAt: ctx.deps.now().toISOString() });
+  const hash = hashReport(built);
+  const text = serializeReport(built);
+  const out = (values.out as string | undefined) ?? "report.json";
+  const outPath = resolve(ctx.deps.cwd, out);
+  if (existsSync(outPath) && !values.force) {
+    throw new CliError(`${out} already exists. Use another --out, or --force to overwrite it (do not overwrite a report you have already disclosed or anchored).`, { code: "exists" });
+  }
+  writeTextAtomic(outPath, text);
+
+  const env = { rpcUrl: printedRpc(listOption(values.rpc)), signer: signerFlags({ castSigner: values["cast-signer"], account: values.account }), legacy: values.legacy === true };
+  const anchorCmd = castSendCall(cfg.verifier, "anchor(bytes32,bytes32,uint64)", [cfg.ledger.salt, hash, String(seq)], env);
+  const readBack = castCall(cfg.verifier, "anchorOf(bytes32,uint64)(bytes32)", [cfg.ledger.id, String(seq)], env.rpcUrl);
+  const view = summarize(state);
+  const labels = invoiceLabels(state);
+  const statuses = view.invoices.map((i) => `${labels.get(i.invoiceKey)} ${i.status}`);
+
+  if (ctx.json) {
+    ctx.emit({
+      ok: true, file: outPath, hash, seq, prevReportHash: prev, nonce, mode: cfg.mode, ledgerId: cfg.ledger.id, salt: cfg.ledger.salt, verifier: cfg.verifier, owner: cfg.ledger.owner,
+      seqSource, invoices: statuses, anchorCommand: anchorCmd, readBackCommand: readBack, verifyCommand: `pnpm verify ${out}`,
+    });
+    return 0;
+  }
+  ctx.say(`Report built: ${out}   (mode ${cfg.mode})`);
+  ctx.say(`  hash      ${hash}   (keccak256 of the file's exact bytes)`);
+  ctx.say(`  seq       ${seq}   ${seqSource}`);
+  ctx.say(`  prev      ${prev ?? "none (first report in this ledger)"}`);
+  ctx.say(`  contents  ${plural(view.invoices.length, "invoice")}, ${plural(view.events.length, "transfer")}, ${plural(built.allocations.length, "signed allocation")}, ${plural(built.references.length, "chain reference")}`);
+  ctx.say(`  invoices  ${statuses.join(", ") || "none"}`);
+  if (cfg.mode === "local-fixture") ctx.say("LOCAL FIXTURE MODE: this report is a rehearsal and is labeled so.");
+  ctx.say(`Anchor it from the ledger owner ${checksum(cfg.ledger.owner)} (the ledger id is derived from the sender, so any other account writes to a different ledger). This spends gas:`);
+  ctx.say(`  ${anchorCmd}`);
+  ctx.say(`After 2 confirmations, read it back (must print ${hash}):`);
+  ctx.say(`  ${readBack}`);
+  ctx.say(`Then verify: pnpm verify ${out}`);
+  return 0;
+}

@@ -1,0 +1,25 @@
+{
+  "name": "remitweft",
+  "version": "0.1.0",
+  "description": "RemitWeft treasury command-line tool: import pain.001 instructions, read QUSDC transfers from QIE, allocate with signatures, build and anchor reports. It never sends a transaction and never holds a key.",
+  "type": "module",
+  "license": "MIT",
+  "bin": { "remitweft": "./dist/remitweft.mjs" },
+  "files": ["dist"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "vite-node src/main.ts --",
+    "build": "tsup",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remitweft/chain": "workspace:*",
+    "@remitweft/core": "workspace:*",
+    "viem": "^2.38.0"
+  },
+  "devDependencies": {
+    "tsup": "^8.5.0",
+    "vite-node": "^3.2.0"
+  }
+}

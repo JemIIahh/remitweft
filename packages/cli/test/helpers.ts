@@ -1,0 +1,150 @@
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { keccak256, toBytes } from "viem";
+import { fixtureReader, normalizeReceipt, normalizeTx, syntheticFixture, type ChainFixture } from "@remitweft/chain";
+import { PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, usdc } from "@remitweft/core/testkit";
+import type { Address, Hex32 } from "@remitweft/core";
+import { run } from "../src/cli.js";
+import type { CliReader, Deps } from "../src/context.js";
+import { formatQusdc, parseQusdc } from "../src/amount.js";
+
+export { PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, usdc };
+
+export interface Result {
+  code: number;
+  out: string;
+  err: string;
+  /** stdout parsed as JSON (for --json runs) */
+  json: <T = any>() => T; // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+
+export const FIXED_NOW = "2026-11-26T12:00:00.000Z";
+
+export interface PainItem {
+  e2e: string;
+  /** QUSDC decimal string */
+  amount: string;
+  creditor?: Address;
+  name?: string;
+  /** null = no UETR element (the parser derives one) */
+  uetr?: string | null;
+  instrId?: string;
+}
+
+/** A pain.001.001.09 file in the shape of fixtures/sample/*.xml (labeled SAMPLE, never "gateway processed"). */
+export function painXml(o: { msgId: string; pmtInfId?: string; debtor?: Address; items: PainItem[] }): string {
+  const total = o.items.reduce((s, i) => s + parseQusdc(i.amount), 0n);
+  const sum = formatQusdc(total);
+  const txs = o.items
+    .map(
+      (i) => `      <CdtTrfTxInf>
+        <PmtId>
+          ${i.instrId ? `<InstrId>${i.instrId}</InstrId>` : ""}
+          <EndToEndId>${i.e2e}</EndToEndId>
+          ${i.uetr === null ? "" : `<UETR>${i.uetr ?? "3f1b6a52-8c0e-4d7a-9b21-5e4c7d0a1f10"}</UETR>`}
+        </PmtId>
+        <Amt><InstdAmt Ccy="QUSDC">${i.amount}</InstdAmt></Amt>
+        <Cdtr><Nm>${i.name ?? "Acme Supplies Ltd"}</Nm></Cdtr>
+        <CdtrAcct><Id><Othr><Id>${i.creditor ?? SUPPLIER}</Id></Othr></Id></CdtrAcct>
+      </CdtTrfTxInf>`,
+    )
+    .join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!-- SAMPLE instruction file for RemitWeft tests. NOT processed by the QIE ISO 20022 gateway. -->
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.09">
+  <CstmrCdtTrfInitn>
+    <GrpHdr><MsgId>${o.msgId}</MsgId><NbOfTxs>${o.items.length}</NbOfTxs><CtrlSum>${sum}</CtrlSum></GrpHdr>
+    <PmtInf>
+      <PmtInfId>${o.pmtInfId ?? "PMT-1"}</PmtInfId>
+      <NbOfTxs>${o.items.length}</NbOfTxs><CtrlSum>${sum}</CtrlSum>
+      <DbtrAcct><Id><Othr><Id>${o.debtor ?? PAYER}</Id></Othr></Id></DbtrAcct>
+${txs}
+    </PmtInf>
+  </CstmrCdtTrfInitn>
+</Document>
+`;
+}
+
+/** two equal 5.00 invoices (INV-A, INV-B) to SUPPLIER */
+export const TWO_EQUAL = painXml({
+  msgId: "MSG-1",
+  items: [
+    { e2e: "INV-A", amount: "5.00", uetr: "3f1b6a52-8c0e-4d7a-9b21-5e4c7d0a1f10" },
+    { e2e: "INV-B", amount: "5.00", uetr: "9d2e4c71-1a6b-4f38-8e05-7b3a2c9d4e21" },
+  ],
+});
+/** one 5.00 invoice INV-P */
+export const ONE_P = painXml({ msgId: "MSG-2", items: [{ e2e: "INV-P", amount: "5.00", uetr: "c4a7e815-6f2d-4b90-a3c8-0d1e9f7b6a32" }] });
+export const UETR_P = "0xc4a7e8156f2d4b90a3c80d1e9f7b6a32" as const;
+
+export const txh = (label: string): Hex32 => keccak256(toBytes(`remitweft-cli-test/tx/${label}`));
+
+/** A fixture reader that also offers `fetchRaw` (as the live reader does) so `event add <txHash>` can find the log. */
+export function cliReader(fx: ChainFixture): CliReader {
+  const base = fixtureReader(fx);
+  const byHash = new Map(fx.transactions.map((t) => [t.txHash.toLowerCase(), t]));
+  return {
+    ...base,
+    async fetchRaw(txHash) {
+      const rec = byHash.get(txHash.toLowerCase());
+      if (!rec) return { ok: false, code: "tx_not_found", detail: `no recorded receipt for ${txHash}` };
+      return { ok: true, receipt: normalizeReceipt(rec.receipt), tx: normalizeTx(rec.tx), head: fx.headBlock, sources: 1 };
+    },
+  };
+}
+
+export interface EnvOptions {
+  fixture?: ChainFixture;
+  now?: string;
+}
+
+export interface Env {
+  dir: string;
+  deps: Deps;
+  /** swap what the chain says between commands */
+  setReader: (r: CliReader) => void;
+  run: (args: string[]) => Promise<Result>;
+  path: (name: string) => string;
+  write: (name: string, text: string) => string;
+  read: (name: string) => string;
+  /** args that init a standard test ledger: owner TREASURY, payer PAYER, signer TREASURY */
+  init: (extra?: string[]) => Promise<Result>;
+}
+
+export function makeEnv(opts: EnvOptions = {}): Env {
+  const dir = mkdtempSync(join(tmpdir(), "remitweft-cli-test-"));
+  let reader: CliReader = cliReader(opts.fixture ?? syntheticFixture({ headBlock: 1000, transactions: [] }));
+  let counter = 0;
+  let out = "";
+  let err = "";
+  const deps: Deps = {
+    cwd: dir,
+    stdout: (t) => void (out += t),
+    stderr: (t) => void (err += t),
+    makeReader: () => reader,
+    now: () => new Date(opts.now ?? FIXED_NOW),
+    randomHex32: () => keccak256(toBytes(`remitweft-cli-test/random/${counter++}`)),
+  };
+  const env: Env = {
+    dir,
+    deps,
+    setReader: (r) => void (reader = r),
+    async run(args) {
+      out = "";
+      err = "";
+      const code = await run(args, deps);
+      const o = out;
+      return { code, out: o, err, json: () => JSON.parse(o) };
+    },
+    path: (name) => join(dir, name),
+    write: (name, text) => {
+      writeFileSync(join(dir, name), text);
+      return join(dir, name);
+    },
+    read: (name) => readFileSync(join(dir, name), "utf8"),
+    init: (extra = []) =>
+      env.run(["init", "--owner", TREASURY, "--payer", PAYER, "--signer", TREASURY, "--verifier", TEST_VERIFIER, "--mode", "local-fixture", "--salt", keccak256(toBytes("salt")), ...extra]),
+  };
+  return env;
+}

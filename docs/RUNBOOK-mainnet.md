@@ -1,0 +1,246 @@
+# Runbook: the real RemitWeft run on QIE mainnet
+
+This is the owner's step-by-step for the real end-to-end run (docs/EVIDENCE.md §4). It mirrors
+`scripts/rehearsal/run.sh` step for step; the only differences are the network, the signer
+(`--account <keystore>` instead of anvil's public test key) and the QUSDC (real, not a mock).
+
+- Network: QIE mainnet, chain id **1990**. RPC `https://rpc1mainnet.qie.digital` (the CLI also uses `https://evm-rpc.qie.digital` to cross-check). Explorer `https://mainnet.qie.digital`.
+- QUSDC: `0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5` (6 decimals).
+- RemitWeft **never sends a transaction and never touches a key**. It prints `cast` lines; you run them with your own keystore. Every step below that spends funds is tagged **[SPENDS FUNDS]**; steps that only read are **[READ ONLY]**; signing a request is **[SIGN ONLY, free]**.
+- The imported invoices are labeled `sample` (they come from `fixtures/sample/*.xml`). Never describe them as processed by the QIE ISO 20022 gateway: they were not.
+
+## Do the rehearsal first (zero funds, 2 minutes)
+
+```sh
+TRANSCRIPT=scripts/rehearsal/LAST_RUN.txt scripts/rehearsal/run.sh
+```
+
+It ends with `REHEARSAL PASS`. If it does not, do not start the real run. See `scripts/rehearsal/LAST_RUN.txt` for what a passing run looks like.
+
+## What you need
+
+| Need | Detail |
+|---|---|
+| Tools | Foundry (`cast`, `forge`), Node 22+, pnpm, `jq`. This repo checked out and `pnpm install` done. |
+| Treasury wallet | An address you control. It is the ledger **owner**, the **payer** and the allocation **signer**. |
+| Gas | QIE for gas: **about 0.5 QIE** is a generous margin. The whole run is 1 deploy + 3 QUSDC transfers + 1 anchor. Check each cost before you send: `forge script ...` without `--broadcast` prints the deploy gas, and `cast estimate` works for the others. (The rehearsal transcript lists the gas used on anvil with the mock token; the real QUSDC will differ.) |
+| QUSDC | **About 15 QUSDC** in the treasury (the scenarios move 5.00 + 2.50 + 2.50 = 10.00; the rest is margin). |
+| Supplier address | A **second address you control**, so the money stays yours. It receives the payments. It must differ from the treasury. |
+
+## 0. Create the keystore (once). **[READ ONLY]**
+
+Type the private key yourself when `cast` asks. **Never paste a key into a chat, a file, a shell history line or a screenshot.**
+
+```sh
+cast wallet import qie-treasury --interactive
+```
+
+It stores an encrypted keystore at `~/.foundry/keystores/qie-treasury`; you will be asked its password each time a command signs. A hardware wallet works too: replace `--account qie-treasury` with `--ledger` everywhere below (and pass `--cast-signer="--ledger"` to the RemitWeft commands instead of `--account`).
+
+## 1. Set up the shell. **[READ ONLY]**
+
+```sh
+export RPC=https://rpc1mainnet.qie.digital
+export QUSDC=0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5
+export KS=qie-treasury
+export TREASURY=$(cast wallet address --account $KS)        # asks for the keystore password
+export SUPPLIER=0x...                                       # your SECOND address
+export REPO=$PWD                                            # the repository root
+pnpm --filter remitweft build                               # makes packages/cli/dist/remitweft.mjs
+remitweft() { node "$REPO/packages/cli/dist/remitweft.mjs" "$@"; }   # works from any directory
+
+cast chain-id --rpc-url $RPC                                # must print 1990
+cast balance $TREASURY --rpc-url $RPC --ether               # QIE for gas
+cast call $QUSDC "balanceOf(address)(uint256)" $TREASURY --rpc-url $RPC   # base units: 15 QUSDC = 15000000
+cast call $QUSDC "decimals()(uint8)" --rpc-url $RPC         # must print 6
+```
+
+Stop here if the chain id is not 1990, or either balance is too low.
+
+If a later `cast send` is refused for its transaction type, add `--legacy` to that command, and pass `--legacy` to the RemitWeft commands so the printed lines include it from then on (see "What can go wrong").
+
+## 2. Deploy ReportAnchor. **[SPENDS FUNDS: gas]**
+
+Simulate first (sends nothing; runs against live state):
+
+```sh
+cd contracts
+forge script script/Deploy.s.sol:Deploy --rpc-url $RPC --account $KS
+```
+
+Then deploy for real (add `--legacy` only if needed):
+
+```sh
+forge script script/Deploy.s.sol:Deploy --rpc-url $RPC --account $KS --broadcast
+cd ..
+```
+
+Read the address from the line `ReportAnchor   : 0x...` (also in `contracts/broadcast/Deploy.s.sol/1990/run-latest.json`):
+
+```sh
+export ANCHOR=0x...                                            # the printed address
+cast call $ANCHOR "VERSION()(string)" --rpc-url $RPC           # must print "remitweft.anchor/v1"
+```
+
+**Record:** the ReportAnchor address and the deploy transaction hash (from `run-latest.json` or the forge output).
+
+## 3. Make your copies of the sample invoices. **[READ ONLY]**
+
+The samples use test addresses and 50.00. Substitute your accounts and scale to 5.00 (this keeps the "SAMPLE ... NOT processed by the QIE ISO 20022 gateway" comment in the file):
+
+```sh
+mkdir -p run && cd run
+T=$(printf '%s' $TREASURY | tr 'A-F' 'a-f'); S=$(printf '%s' $SUPPLIER | tr 'A-F' 'a-f')
+for f in two-equal-invoices partial-payments; do
+  sed -e "s#0x8a2c50c08d5e69a37fe905f605563a409500faaa#$T#g" \
+      -e "s#0xcbabae49e915abe7449f8469b5668de4c4165e26#$S#g" \
+      -e 's#>50\.00<#>5.00<#g' -e 's#>100\.00<#>10.00<#g' ../fixtures/sample/$f.xml > $f.xml
+done
+grep -c "NOT processed by the QIE ISO 20022 gateway" *.xml     # 1 for each file
+```
+
+All remaining commands run inside `run/` (it holds your ledger, requests and report).
+
+## 4. Create the ledger and import. **[READ ONLY]**
+
+```sh
+remitweft init --owner $TREASURY --payer $TREASURY --signer $TREASURY --verifier $ANCHOR --mode mainnet
+remitweft import two-equal-invoices.xml --source sample     # INV-A 5.00, INV-B 5.00
+remitweft import partial-payments.xml   --source sample     # INV-P 5.00
+```
+
+`init` prints the **ledgerId** and the random **salt** (kept in `remitweft.ledger.json`). The owner must be the account that will anchor: the ledger id is derived from the sender, so anchoring from any other account writes to a different ledger. Importing the same file again changes nothing.
+
+## Pending: two things the updated SPEC adds that this runbook cannot do yet
+
+Written from `docs/SPEC.md` after commit b5bf698; **neither is verified**, because the code they need is not on main yet. Do not run them from this note: re-check the contract and the rehearsal first.
+
+1. **Payer binding (SPEC §7).** The spec makes each paying wallet bind itself to exactly one ledger, permanently, by calling `bindPayer(bytes32 ledgerId)` from that wallet, and the verifier will reject a report whose `ledger.payers` are not bound (`payer_not_bound`). `contracts/src/ReportAnchor.sol` on main has no `bindPayer` yet, so there is no command to run. When it lands, this would be one more **[SPENDS FUNDS: gas]** transaction from the treasury (the payer) between steps 4 and 5, along the lines of `cast send $ANCHOR "bindPayer(bytes32)" <ledgerId> --rpc-url $RPC --account $KS`. It is **permanent**: that wallet can never belong to another ledger, so use the wallet you really mean to pay from. `scripts/rehearsal/run.sh` must get the same step and be re-run first.
+2. **Pinned ReportAnchor (SPEC §1).** `REPORT_ANCHOR` in `@remitweft/core` is `null` until the contract is deployed; a `mainnet` report naming any other address is rejected. After step 2, the deployed address has to be committed into that constant (not a CLI job), or `pnpm verify` will want `--anchor <address>`.
+
+## 5. Scenario A: one plain 5.00 payment against two equal 5.00 invoices. **[SPENDS FUNDS: 5.00 QUSDC + gas]**
+
+```sh
+remitweft pay INV-A --plain --amount 5.00 --account $KS
+```
+
+It prints the calldata (68 bytes) and a `cast send ... --rpc-url ... --account qie-treasury` line. **Run that printed line.** Note the transaction hash. This payment carries no reference, so it is genuinely ambiguous between INV-A and INV-B.
+
+## 6. Scenario B: two 2.50 payments carrying INV-P's reference. **[SPENDS FUNDS: 5.00 QUSDC + gas]**
+
+```sh
+remitweft pay INV-P --amount 2.50 --account $KS      # run the printed cast send
+remitweft pay INV-P --amount 2.50 --account $KS      # run the printed cast send again
+```
+
+Each prints 88 bytes of calldata (`transfer` + `RWFT` + INV-P's UETR). **Run each printed line** and note both hashes.
+
+## 7. Read the payments back from the chain. **[READ ONLY]**
+
+Wait until each transaction has **2 confirmations** (the reader refuses earlier and says so; just run it again), then, with no `--rpc` so both QIE RPCs are used and cross-checked:
+
+```sh
+remitweft event add <hash of the plain payment>
+remitweft event add <hash of the first 2.50 payment>
+remitweft event add <hash of the second 2.50 payment>
+remitweft status
+```
+
+You should see (this is the point of the whole demo):
+
+- the plain 5.00 transfer: `reference none`, `AMBIGUOUS: could settle INV-A or INV-B`;
+- INV-A and INV-B: `5.00 received, 5.00 still owed, allocation unresolved`;
+- INV-P: `settled`, evidence `CHAIN`, zero signatures.
+
+`event add` shows `read from 2 RPCs, which agree`. If it shows 1, one RPC was unreachable; that is not an error, but run it again later for the stronger check.
+
+## 8. Allocate the plain transfer to INV-A. **[SIGN ONLY, free]**
+
+```sh
+remitweft allocate request --invoice INV-A --event <plain hash> --amount 5.00 --out inv-a.json --account $KS
+remitweft allocate request --invoice INV-B --event <plain hash> --amount 5.00 --out inv-b.json --account $KS
+```
+
+Each writes EIP-712 typed data and prints `cast wallet sign --data --from-file ... --account qie-treasury`. **Run both printed lines** (they ask for the keystore password and print a 65-byte signature; signing costs nothing and moves nothing). Then:
+
+```sh
+remitweft allocate add --request inv-a.json --signature <INV-A signature>    # accepted: INV-A settled by SIGNER
+remitweft allocate add --request inv-b.json --signature <INV-B signature>    # REJECTED: event_overallocated
+```
+
+The second is rejected on purpose: one 5.00 transfer cannot settle two 5.00 invoices. (`--event <hash>` is enough because the ledger holds exactly one transfer from that transaction; write `<hash>:<logIndex>` to be explicit.) Then `remitweft status` shows INV-A `settled` by `SIGNER`, INV-B untouched.
+
+## 9. Build the report and anchor it. **[SPENDS FUNDS: gas]**
+
+```sh
+remitweft report build --out report.json --account $KS
+```
+
+It reads `latestSeq` from your ReportAnchor (0 on a new ledger, so seq 1) and prints the report hash and the exact anchor command:
+
+```text
+cast send <ANCHOR> "anchor(bytes32,bytes32,uint64)" <salt> <hash> 1 --rpc-url https://rpc1mainnet.qie.digital --account qie-treasury
+```
+
+**Run that printed line from the treasury account.** Wait for 2 confirmations, then read it back; it must print exactly the report hash:
+
+```sh
+LID=<the ledgerId printed by init>
+cast call $ANCHOR "anchorOf(bytes32,uint64)(bytes32)" $LID 1 --rpc-url $RPC
+cast call $ANCHOR "latestSeq(bytes32)(uint64)" $LID --rpc-url $RPC        # 1
+cast keccak "$(cat report.json)"                                          # also the report hash
+```
+
+`report.json` holds exactly the bytes that were hashed (canonical JSON, no trailing newline), so the last command, the printed hash and `anchorOf` all agree. Keep `report.json` unchanged from here on.
+
+## 10. Verify as an outsider. **[READ ONLY]**
+
+```sh
+pnpm verify report.json
+```
+
+(The verifier package is built in a parallel lane; this runbook only names the command. It needs no wallet, key or gas.)
+
+## What to record for the submission
+
+| Item | Where from |
+|---|---|
+| ReportAnchor address | step 2 |
+| ReportAnchor deploy tx hash | step 2 (`run-latest.json`) |
+| Treasury address, supplier address | step 1 |
+| Ledger id and salt | step 4 (`init` output, `remitweft.ledger.json`) |
+| Plain 5.00 payment tx hash | step 5 |
+| Two 2.50 payment tx hashes (88-byte calldata) | step 6 |
+| Anchor tx hash and the anchored report hash | step 9 |
+| `report.json` (unchanged) | step 9 |
+| Output of `remitweft status` (the unresolved, ambiguous and settled cases) | steps 7 and 8 |
+| Output of `pnpm verify report.json` | step 10 |
+
+Explorer pages: `https://mainnet.qie.digital/tx/<hash>` for each transaction hash.
+
+## What can go wrong
+
+| Symptom | Cause | What to do |
+|---|---|---|
+| `cast send` rejected for transaction type or fee (a message about EIP-1559, `max fee`, or an unsupported type) | the node wants a legacy (type 0) transaction | add `--legacy` to that command. For the printed lines, pass `--legacy` to the RemitWeft command (`remitweft pay ... --legacy`, `remitweft report build ... --legacy`). For `forge script` add `--legacy` too. (No real broadcast has been run from this repo yet, so whether QIE needs this is untested: try without it first.) |
+| `event add` says `not_enough_confirmations` | the transaction has fewer than 2 confirmations | wait a few blocks, run it again. It records nothing until it passes. |
+| `rpc_unavailable`, timeouts, `429` or bursts rejected | the public QIE RPCs rate-limit | the CLI already spaces and retries requests. Wait 30 seconds and run the command again (it is idempotent). To use one RPC, pass `--rpc https://evm-rpc.qie.digital`. |
+| `sources disagree` | the two RPCs gave different answers (one is a block behind) | wait a minute and retry; do not override it. |
+| `wrong_chain` | an RPC is not chain 1990 | fix `RPC`; the CLI only reads chain 1990. |
+| `tx_not_found` right after sending | the node has not indexed it yet, or the hash is wrong | wait; check the hash on the explorer. |
+| `report build` says `there is no contract at ...` | `--verifier` given to `init` is not your ReportAnchor, or the deploy is not confirmed yet | check `cast code $ANCHOR --rpc-url $RPC` is not `0x`; if the address is wrong run `remitweft init ... --force` with the right one (this discards the imported data; re-import). |
+| `report build` says `cannot read the anchor chain` | the RPC could not be read | retry; or pass `--seq 1` (first report) / `--seq N --prev <hash at N-1>` yourself, then you vouch for them. |
+| the anchor `cast send` reverts with `SeqMismatch(expected, got)` (selector `0x43a65bc8`) | someone anchored since you built the report, or you built it before an earlier anchor was visible | wait 2 confirmations, run `report build` again (new file, new nonce) and anchor that one. |
+| `anchorOf` prints all zeros | not 2 confirmations yet, or you anchored from a different account than the ledger owner | wait; check the sender is `$TREASURY`. Anchoring from another account creates a different ledger and cannot be undone. |
+| `anchor` reverts with `EmptyHash` (selector `0x70df377c`) | a zero hash was passed | use the exact printed line. |
+| `init` says the address is not valid | mixed-case address with a wrong checksum | paste it exactly as `cast` printed it, or use all lowercase. |
+| `Keystore file ... does not exist` | wrong `KS` name | `ls ~/.foundry/keystores`; use `--account <that name>`. |
+| `insufficient funds` | not enough QIE for gas, or not enough QUSDC | top up; check step 1 balances. |
+| `cannot allocate: ... event_overallocated` | the transfer is already allocated (this is the intended rejection for INV-B) | none: it is the engine doing its job. |
+| `status` or `report build` prints `LOCAL FIXTURE MODE` | the ledger was created with `--mode local-fixture` | for the real run use `--mode mainnet` (the default). |
+
+## Rules this run keeps
+
+- No key is ever read, stored or logged by RemitWeft; you sign every transaction yourself with `cast`.
+- The invoices are imported as `sample` and are never described as gateway-processed.
+- The report is built from what the chain says (the 2-confirmation, QUSDC-only, chain-1990 reader) plus signatures from the ledger's signers. Nothing is marked paid on amount alone.

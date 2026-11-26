@@ -1,0 +1,289 @@
+RemitWeft zero-funds rehearsal
+  anvil 1.5.1-stable, cast 1.5.1-stable, forge 1.5.1-stable, node v22.22.2
+  local node: http://127.0.0.1:8545 (chain id 1990). Keys: anvil's PUBLIC test accounts only. Nothing touches a real network.
+  treasury (owner, payer, signer) 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266   supplier 0x70997970C51812dc3A010C7d01b50e0d17dc79C8
+
+==> [1] build the CLI bundle (packages/cli/dist/remitweft.mjs)
+    $ pnpm --filter remitweft build
+    ok: single-file bundle with shebang: 466115 bytes, runs on bare Node v22.22.2
+
+==> [2] start anvil (chain id 1990, paris) on http://127.0.0.1:8545
+    ok: chain id = 1990
+    anvil pid 68474 (will be stopped by exact PID on exit)
+
+==> [3] put MockQUSDC (LOCAL REHEARSAL ONLY) at the pinned QUSDC address and fund the treasury with 100 QUSDC
+    $ cast rpc anvil_setCode 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 <MockQUSDC runtime, 2806 hex chars>
+    ok: runtime code at the QUSDC address (keccak256) = 0xbb258b370f1028194aae07e7d8ebab5be6f6835245c3ef6435fb8e5306759308
+    ok: QUSDC decimals = 6
+    ok: treasury QUSDC balance (base units) = 100000000
+
+==> [4] deploy ReportAnchor with the repository's own Deploy script (forge script, unlocked anvil account)
+    $ forge script script/Deploy.s.sol:Deploy --rpc-url http://127.0.0.1:8545 --broadcast --unlocked --sender 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
+    ok: ReportAnchor VERSION() = "remitweft.anchor/v1"
+    ReportAnchor at 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512
+
+==> [5] make rehearsal copies of the sample pain.001 files (anvil accounts, amounts scaled to 5.00 / 2.50)
+    ok: both copies keep the 'SAMPLE ... NOT processed by the QIE ISO 20022 gateway' comment
+
+==> [6] init: ledger owned by the treasury, payer = signer = treasury, verifier = the deployed ReportAnchor, mode local-fixture
+    $ remitweft init --owner 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --payer 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --signer 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --verifier 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 --salt 0xabababababababababababababababababababababababababababababababab --mode local-fixture
+Ledger created: remitweft.ledger.json
+  ledgerId  0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de
+  salt      0xabababababababababababababababababababababababababababababababab
+  owner     0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266   (only this address can anchor reports for this ledger)
+  payers    0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
+  signers   0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
+  verifier  0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512   (ReportAnchor, also the EIP-712 verifyingContract)
+  mode      local-fixture
+LOCAL FIXTURE MODE: nothing in this ledger is mainnet evidence; reports say so and verifiers print a banner.
+Next: remitweft import <pain001.xml> --source sample|uploaded
+    ok: ledgerId (CLI/TypeScript) equals ReportAnchor.ledgerIdFor (EVM) = 0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de
+
+==> [7] import the two sample files (source: sample), then import again: nothing changes
+    $ remitweft import two-equal-invoices.xml --source sample
+Imported RWFT-SAMPLE-0001 (sample, pain.001.001.09): 2 added, 0 already imported (ignored), 0 conflicts
+  + INV-A  5.00 QUSDC  Acme Supplies Ltd
+  + INV-B  5.00 QUSDC  Acme Supplies Ltd
+These amounts and parties are IMPORTED data from the file; they are not checked against the chain.
+    $ remitweft import partial-payments.xml --source sample
+Imported RWFT-SAMPLE-0002 (sample, pain.001.001.09): 1 added, 0 already imported (ignored), 0 conflicts
+  + INV-P  5.00 QUSDC  Acme Supplies Ltd
+These amounts and parties are IMPORTED data from the file; they are not checked against the chain.
+    ok: re-import: added = []
+    ok: re-import: ignored = ["INV-A","INV-B"]
+    ok: re-import leaves the workspace byte-identical = 9c3735ec3f1fa31c65e4d7037e70b6b0dde2c1a971bed5aae8ffd8fdc496f18b
+
+==> [8] pay: one PLAIN 5.00 transfer (68-byte calldata) and two 2.50 transfers carrying INV-P's reference (88-byte calldata)
+    $ remitweft pay INV-A --plain --amount 5.00 --rpc http://127.0.0.1:8545 --cast-signer='--private-key $TREASURY_KEY'
+        Pay INV-A: 5.00 QUSDC to Acme Supplies Ltd
+          token      QUSDC 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 (chain 1990)
+          to         0x70997970C51812dc3A010C7d01b50e0d17dc79C8
+          invoice    5.00 QUSDC, 0.00 allocated so far
+          reference  none (--plain): a bare transfer
+          calldata   0xa9059cbb00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c800000000000000000000000000000000000000000000000000000000004c4b40   (68 bytes)
+          note: A plain transfer carries no reference, and 2 other invoices are open to the same supplier (INV-B, INV-P): it will stay unresolved until a signer allocates it.
+        Send it yourself from a ledger payer (0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266). RemitWeft never sends anything. This spends QUSDC and gas:
+          cast send 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 0xa9059cbb00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c800000000000000000000000000000000000000000000000000000000004c4b40 --rpc-url http://127.0.0.1:8545 --private-key $TREASURY_KEY
+        When it has 2 confirmations, record it: remitweft event add <txHash>
+    $ (running the printed line)
+    sent tx 0x5e23f7de770e3bd674a1e824a9b30aa27ecbfb9ec7ef80a9815758114bdaf5f5
+    ok: plain transfer calldata bytes = 68
+    ok: on-chain input length of the plain transfer (hex chars) = 138
+    $ remitweft pay INV-P --amount 2.50 --rpc http://127.0.0.1:8545 --cast-signer='--private-key $TREASURY_KEY'
+        Pay INV-P: 2.50 QUSDC to Acme Supplies Ltd
+          token      QUSDC 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 (chain 1990)
+          to         0x70997970C51812dc3A010C7d01b50e0d17dc79C8
+          invoice    5.00 QUSDC, 0.00 allocated so far
+          reference  RWFT + UETR c4a7e815-6f2d-4b90-a3c8-0d1e9f7b6a32 (from the file): ties this payment to INV-P on chain
+          calldata   0xa9059cbb00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c800000000000000000000000000000000000000000000000000000000002625a052574654c4a7e8156f2d4b90a3c80d1e9f7b6a32   (88 bytes)
+        Send it yourself from a ledger payer (0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266). RemitWeft never sends anything. This spends QUSDC and gas:
+          cast send 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 0xa9059cbb00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c800000000000000000000000000000000000000000000000000000000002625a052574654c4a7e8156f2d4b90a3c80d1e9f7b6a32 --rpc-url http://127.0.0.1:8545 --private-key $TREASURY_KEY
+        When it has 2 confirmations, record it: remitweft event add <txHash>
+    $ (running the printed line)
+    sent tx 0x51fc86e5cab7f3fab00de4eee2f15b605f6ae9a1127a61fe6abcfa16232f96c6
+    ok: referenced transfer calldata bytes = 88
+    ok: 88-byte input is on chain unchanged = 0xa9059cbb00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c800000000000000000000000000000000000000000000000000000000002625a052574654c4a7e8156f2d4b90a3c80d1e9f7b6a32
+    $ remitweft pay INV-P --amount 2.50 --rpc http://127.0.0.1:8545 --cast-signer='--private-key $TREASURY_KEY'
+        Pay INV-P: 2.50 QUSDC to Acme Supplies Ltd
+          token      QUSDC 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 (chain 1990)
+          to         0x70997970C51812dc3A010C7d01b50e0d17dc79C8
+          invoice    5.00 QUSDC, 0.00 allocated so far
+          reference  RWFT + UETR c4a7e815-6f2d-4b90-a3c8-0d1e9f7b6a32 (from the file): ties this payment to INV-P on chain
+          calldata   0xa9059cbb00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c800000000000000000000000000000000000000000000000000000000002625a052574654c4a7e8156f2d4b90a3c80d1e9f7b6a32   (88 bytes)
+        Send it yourself from a ledger payer (0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266). RemitWeft never sends anything. This spends QUSDC and gas:
+          cast send 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 0xa9059cbb00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c800000000000000000000000000000000000000000000000000000000002625a052574654c4a7e8156f2d4b90a3c80d1e9f7b6a32 --rpc-url http://127.0.0.1:8545 --private-key $TREASURY_KEY
+        When it has 2 confirmations, record it: remitweft event add <txHash>
+    $ (running the printed line)
+    sent tx 0x58649b74753b1f04c85c7105eca069523f9b9ce4ced501403fecdedcb254c350
+    ok: receipt status of 0x5e23f7de770e3bd674a1e824a9b30aa27ecbfb9ec7ef80a9815758114bdaf5f5 = 1 (success)
+    ok: receipt status of 0x51fc86e5cab7f3fab00de4eee2f15b605f6ae9a1127a61fe6abcfa16232f96c6 = 1 (success)
+    ok: receipt status of 0x58649b74753b1f04c85c7105eca069523f9b9ce4ced501403fecdedcb254c350 = 1 (success)
+    ok: supplier received 10.00 QUSDC through the 68- and 88-byte calldata = 10000000
+
+==> [9] event add before the 2-confirmation rule is met: the reader must refuse
+    $ remitweft event add 0x58649b74753b1f04c85c7105eca069523f9b9ce4ced501403fecdedcb254c350 --rpc http://127.0.0.1:8545
+        error: Not final yet: 1 confirmation(s), need 2 (block 5, head 5). Wait until it has 2 confirmations, then run this again. [not_enough_confirmations]
+    ok: refusal contains [not_enough_confirmations]
+
+==> [10] mine 3 blocks, then event add x3 (tx hash only: the log index is found from the receipt)
+    $ remitweft event add 0x5e23f7de770e3bd674a1e824a9b30aa27ecbfb9ec7ef80a9815758114bdaf5f5 --rpc http://127.0.0.1:8545
+        Recorded: 0x5e23f7de…daf5f5#0  (CHAIN)
+          from          0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266   (ledger payer)
+          to            0x70997970C51812dc3A010C7d01b50e0d17dc79C8
+          value         5.00 QUSDC
+          block         3, 6 confirmations, read from 1 RPC
+          call          direct transfer to the QUSDC contract
+          reference     none (a plain transfer: it stays unresolved until a signer allocates it)
+          could settle  INV-A, INV-B, INV-P   AMBIGUOUS
+    ok: plain transfer carries no reference contains [reference     none (a plain transfer]
+    ok: plain transfer is ambiguous contains [AMBIGUOUS]
+    $ remitweft event add 0x51fc86e5cab7f3fab00de4eee2f15b605f6ae9a1127a61fe6abcfa16232f96c6 --rpc http://127.0.0.1:8545
+        Recorded: 0x51fc86e5…2f96c6#0  (CHAIN)
+          from          0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266   (ledger payer)
+          to            0x70997970C51812dc3A010C7d01b50e0d17dc79C8
+          value         2.50 QUSDC
+          block         4, 5 confirmations, read from 1 RPC
+          call          direct transfer to the QUSDC contract
+          reference     YES: UETR c4a7e815-6f2d-4b90-a3c8-0d1e9f7b6a32 -> invoice INV-P (settled from chain evidence, no signature needed)
+    ok: referenced transfer names INV-P contains [-> invoice INV-P]
+    $ remitweft event add 0x58649b74753b1f04c85c7105eca069523f9b9ce4ced501403fecdedcb254c350 --rpc http://127.0.0.1:8545
+        Recorded: 0x58649b74…54c350#0  (CHAIN)
+          from          0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266   (ledger payer)
+          to            0x70997970C51812dc3A010C7d01b50e0d17dc79C8
+          value         2.50 QUSDC
+          block         5, 4 confirmations, read from 1 RPC
+          call          direct transfer to the QUSDC contract
+          reference     YES: UETR c4a7e815-6f2d-4b90-a3c8-0d1e9f7b6a32 -> invoice INV-P (settled from chain evidence, no signature needed)
+    ok: referenced transfer names INV-P contains [-> invoice INV-P]
+    ok: event add is idempotent = [true,false]
+
+==> [11] status: S1 (INV-A, INV-B unresolved, transfer ambiguous) and S4 (INV-P settled by CHAIN reference, zero signatures)
+    $ remitweft status
+        Ledger 0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de   mode: local-fixture
+        LOCAL FIXTURE MODE: this ledger is a rehearsal, not mainnet evidence.
+          owner 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266  payers 0xf39F…2266  signers 0xf39F…2266  verifier 0xe7f1…0512
+        
+        INVOICES (amounts are IMPORTED from the file; allocation evidence is CHAIN or SIGNER)
+          ID     SUPPLIER            DUE  ALLOCATED  STATUS      EVIDENCE
+          INV-A  Acme Supplies Ltd  5.00       0.00  unresolved  -
+              5.00 received, 5.00 still owed, allocation unresolved
+          INV-B  Acme Supplies Ltd  5.00       0.00  unresolved  -
+              5.00 received, 5.00 still owed, allocation unresolved
+          INV-P  Acme Supplies Ltd  5.00       5.00  settled     CHAIN
+        
+        TRANSFERS (CHAIN: read from QIE by transaction hash)
+          0x5e23f7de…daf5f5#0  5.00 QUSDC  0xf39F…2266 -> 0x7099…79C8  block 3
+              allocated 0.00 · remaining 5.00 · unallocated · no reference
+              AMBIGUOUS: could settle INV-A or INV-B, and nothing says which
+          0x51fc86e5…2f96c6#0  2.50 QUSDC  0xf39F…2266 -> 0x7099…79C8  block 4
+              allocated 2.50 · remaining 0.00 · fully allocated · carries reference -> INV-P
+          0x58649b74…54c350#0  2.50 QUSDC  0xf39F…2266 -> 0x7099…79C8  block 5
+              allocated 2.50 · remaining 0.00 · fully allocated · carries reference -> INV-P
+        
+        TOTALS  due 15.00 · allocated 5.00 · outstanding 10.00 · transferred 10.00 · unallocated on chain 5.00
+        ISSUES  none
+        To resolve an ambiguous transfer a signer must choose the invoice: remitweft allocate request --invoice <id> --event <txHash>:<logIndex> --amount <QUSDC>
+    ok: INV-A status = unresolved
+    ok: INV-B status = unresolved
+    ok: INV-P status = settled
+    ok: INV-P evidence labels = ["CHAIN","CHAIN"]
+    ok: signatures in the ledger = 0
+    ok: the plain transfer is ambiguous = true
+    ok: the unresolved wording contains [5.00 received, 5.00 still owed, allocation unresolved]
+
+==> [12] allocate: ask to settle BOTH invoices with the same 5.00 transfer; the second must be rejected (S2)
+    $ remitweft allocate request --invoice INV-A --event 0x5e23f7de770e3bd674a1e824a9b30aa27ecbfb9ec7ef80a9815758114bdaf5f5:0 --amount 5.00 --out INV-A.json --cast-signer='--private-key $TREASURY_KEY'
+        Allocation request written: INV-A.json
+          allocate  5.00 QUSDC of transfer 0x5e23f7de…daf5f5#0 (0xf39F…2266 -> 0x7099…79C8, 5.00 moved, 5.00 unallocated)
+          to        INV-A (Acme Supplies Ltd, due 5.00); it would be settled
+          binds     ledger 0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de, chain 1990, verifier 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512, digest 0x268b67dd8894ff16821b2edae45b3865451e806967ff6e2e97db1c8c05ac1702
+        Sign it with an authorized signer (0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266). Signing moves no money and costs no gas:
+          cast wallet sign --data --from-file INV-A.json --private-key $TREASURY_KEY
+        Then: remitweft allocate add --request INV-A.json --signature <the 0x… printed above>
+    $ remitweft allocate request --invoice INV-B --event 0x5e23f7de770e3bd674a1e824a9b30aa27ecbfb9ec7ef80a9815758114bdaf5f5:0 --amount 5.00 --out INV-B.json --cast-signer='--private-key $TREASURY_KEY'
+        Allocation request written: INV-B.json
+          allocate  5.00 QUSDC of transfer 0x5e23f7de…daf5f5#0 (0xf39F…2266 -> 0x7099…79C8, 5.00 moved, 5.00 unallocated)
+          to        INV-B (Acme Supplies Ltd, due 5.00); it would be settled
+          binds     ledger 0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de, chain 1990, verifier 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512, digest 0xdbcc1b2c67e4b0ed6b019c0c08e364ba6a78d431cd79ec9e4c10c8a630ba06dd
+        Sign it with an authorized signer (0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266). Signing moves no money and costs no gas:
+          cast wallet sign --data --from-file INV-B.json --private-key $TREASURY_KEY
+        Then: remitweft allocate add --request INV-B.json --signature <the 0x… printed above>
+    ok: request file is EIP-712 typed data = ["Allocation","RemitWeft",1990,["Allocation","EIP712Domain"]]
+    ok: cast wallet sign --data --from-file produced two 65-byte signatures
+    $ remitweft allocate add --request INV-A.json --signature 0xf85b893378e914efbf1148ab10c4332e72c34f1c2d606f86ee33580a0ea24acd0712d04701792377803880fab0202811a178bbb42fb510a2a240b9ce5c4a37fc1b
+        Accepted: 5.00 QUSDC of 0x5e23f7de…daf5f5#0 allocated to INV-A, signed by 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (SIGNER).
+        INV-A is now settled (5.00 of 5.00 allocated).
+    ok: INV-A accepted as SIGNER evidence contains [allocated to INV-A, signed by 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (SIGNER)]
+    $ remitweft allocate add --request INV-B.json --signature 0xbe5570369cf72a1d5e3a97160c52c47f9280067151403dd91c7431b8fd5bbb54347a14e7cc5aed9a7acf74f2b5b8c3f067f3febbca4ab882f5bf6614462a93021c
+        {
+          "ok": false,
+          "error": {
+            "code": "event_overallocated",
+            "message": "rejected: That transfer cannot cover this. It moved 5.00 QUSDC and 5.00 of it is already allocated (5.00 to INV-A (SIGNER)), leaving 0.00, but 5.00 was asked. A transfer can settle invoices only up to its own value. [event_overallocated]"
+          }
+        }
+    ok: second allocation rejected with = event_overallocated
+    $ remitweft allocate request --invoice INV-B --event 0x5e23f7de770e3bd674a1e824a9b30aa27ecbfb9ec7ef80a9815758114bdaf5f5:0 --amount 5.00   (the pre-check refuses it too)
+        error: cannot allocate: That transfer cannot cover this. It moved 5.00 QUSDC and 5.00 of it is already allocated (5.00 to INV-A (SIGNER)), leaving 0.00, but 5.00 was asked. A transfer can settle invoices only up to its own value. [event_overallocated]
+    ok: pre-check rejection contains [[event_overallocated]]
+
+==> [13] keystore signer form: the same request signed through a keystore gives the identical signature (RFC 6979)
+    ok: keystore signature equals the private-key signature = 0xf85b893378e914efbf1148ab10c4332e72c34f1c2d606f86ee33580a0ea24acd0712d04701792377803880fab0202811a178bbb42fb510a2a240b9ce5c4a37fc1b
+
+==> [14] status after the allocation (S3: INV-A settled by SIGNER, INV-B gets nothing from that transfer)
+    $ remitweft status
+        Ledger 0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de   mode: local-fixture
+        LOCAL FIXTURE MODE: this ledger is a rehearsal, not mainnet evidence.
+          owner 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266  payers 0xf39F…2266  signers 0xf39F…2266  verifier 0xe7f1…0512
+        
+        INVOICES (amounts are IMPORTED from the file; allocation evidence is CHAIN or SIGNER)
+          ID     SUPPLIER            DUE  ALLOCATED  STATUS       EVIDENCE
+          INV-A  Acme Supplies Ltd  5.00       5.00  settled      SIGNER
+          INV-B  Acme Supplies Ltd  5.00       0.00  outstanding  -
+              nothing received that could settle it, 5.00 still owed
+          INV-P  Acme Supplies Ltd  5.00       5.00  settled      CHAIN
+        
+        TRANSFERS (CHAIN: read from QIE by transaction hash)
+          0x5e23f7de…daf5f5#0  5.00 QUSDC  0xf39F…2266 -> 0x7099…79C8  block 3
+              allocated 5.00 · remaining 0.00 · fully allocated · no reference
+          0x51fc86e5…2f96c6#0  2.50 QUSDC  0xf39F…2266 -> 0x7099…79C8  block 4
+              allocated 2.50 · remaining 0.00 · fully allocated · carries reference -> INV-P
+          0x58649b74…54c350#0  2.50 QUSDC  0xf39F…2266 -> 0x7099…79C8  block 5
+              allocated 2.50 · remaining 0.00 · fully allocated · carries reference -> INV-P
+        
+        TOTALS  due 15.00 · allocated 10.00 · outstanding 5.00 · transferred 10.00 · unallocated on chain 0.00
+        ISSUES  none
+    ok: INV-A status = settled
+    ok: INV-A evidence = ["SIGNER"]
+    ok: INV-B allocated = 0
+    ok: INV-B status = outstanding
+
+==> [15] report build: seq and previous hash come from the contract on the node; then run the printed anchor command
+    $ remitweft report build --rpc http://127.0.0.1:8545 --out report.json --cast-signer='--private-key $TREASURY_KEY'
+        Report built: report.json   (mode local-fixture)
+          hash      0x15b9730749e64955ee13bf7143d2c251feb03165af675a680bf97847c9dc6a41   (keccak256 of the file's exact bytes)
+          seq       1   read from the contract at block 9 (1 RPC): latestSeq 0
+          prev      none (first report in this ledger)
+          contents  3 invoices, 3 transfers, 1 signed allocation, 2 chain references
+          invoices  INV-A settled, INV-B outstanding, INV-P settled
+        LOCAL FIXTURE MODE: this report is a rehearsal and is labeled so.
+        Anchor it from the ledger owner 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (the ledger id is derived from the sender, so any other account writes to a different ledger). This spends gas:
+          cast send 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "anchor(bytes32,bytes32,uint64)" 0xabababababababababababababababababababababababababababababababab 0x15b9730749e64955ee13bf7143d2c251feb03165af675a680bf97847c9dc6a41 1 --rpc-url http://127.0.0.1:8545 --private-key $TREASURY_KEY
+        After 2 confirmations, read it back (must print 0x15b9730749e64955ee13bf7143d2c251feb03165af675a680bf97847c9dc6a41):
+          cast call 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "anchorOf(bytes32,uint64)(bytes32)" 0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de 1 --rpc-url http://127.0.0.1:8545
+        Then verify: pnpm verify report.json
+    ok: first report contains [seq       1]
+    ok: no predecessor contains [prev      none]
+    ok: hash = keccak256 of the exact bytes of report.json = 0x15b9730749e64955ee13bf7143d2c251feb03165af675a680bf97847c9dc6a41
+    ok: report mode = local-fixture
+    $ (running the printed anchor line)
+    anchor tx 0x64e3079e4485d01ff3019d607329ac7b7fa0c89a3347d8924f10c43f5cb23c92
+    ok: cast call anchorOf(ledgerId, 1) = 0x15b9730749e64955ee13bf7143d2c251feb03165af675a680bf97847c9dc6a41
+    ok: cast call latestSeq(ledgerId) = 1
+
+==> [16] a second report build now reads seq 2 and prevReportHash = the anchored hash (chain pick, no transaction sent)
+    ok: second report contains [seq       2]
+    ok: predecessor contains [prev      0x15b9730749e64955ee13bf7143d2c251feb03165af675a680bf97847c9dc6a41]
+    ok: report2.prevReportHash = 0x15b9730749e64955ee13bf7143d2c251feb03165af675a680bf97847c9dc6a41
+
+==> [17] the CLI sent nothing itself: the treasury account's transactions are exactly the setup plus our printed lines
+    ok: treasury nonce = 6
+    gas used on anvil (mock token; use as a rough guide only):
+      plain transfer (68-byte calldata)      51447
+      referenced transfer (88-byte calldata) 34667
+      anchor(salt, hash, seq)                69739
+
+================================================================================
+REHEARSAL PASS: 52 checks
+  chain             anvil, chain id 1990 (local; nothing real was touched)
+  ledgerId          0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de
+  ReportAnchor      0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512
+  plain transfer    0x5e23f7de770e3bd674a1e824a9b30aa27ecbfb9ec7ef80a9815758114bdaf5f5   (68-byte calldata, no reference)
+  referenced x2     0x51fc86e5cab7f3fab00de4eee2f15b605f6ae9a1127a61fe6abcfa16232f96c6  0x58649b74753b1f04c85c7105eca069523f9b9ce4ced501403fecdedcb254c350   (88-byte calldata, UETR of INV-P)
+  INV-A / INV-B     unresolved + ambiguous, then INV-A settled by SIGNER, 2nd allocation rejected event_overallocated
+  INV-P             settled by CHAIN reference, zero signatures
+  anchored report   0x15b9730749e64955ee13bf7143d2c251feb03165af675a680bf97847c9dc6a41 (seq 1), anchorOf == report hash, keccak256(report.json) == hash
+================================================================================
+
+stopped the anvil this script started (pid 68474)
+work directory (ledger, requests, report, anvil log): $WORK

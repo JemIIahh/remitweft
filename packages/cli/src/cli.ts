@@ -1,0 +1,93 @@
+import { CliError, UsageError, VERSION, type Ctx, type Deps } from "./context.js";
+import { resolveLedgerFile } from "./workspace.js";
+import { init, INIT_USAGE } from "./commands/init.js";
+import { importCmd, IMPORT_USAGE } from "./commands/import.js";
+import { pay, PAY_USAGE } from "./commands/pay.js";
+import { event, EVENT_USAGE } from "./commands/event.js";
+import { status, STATUS_USAGE } from "./commands/status.js";
+import { allocate, ALLOCATE_USAGE } from "./commands/allocate.js";
+import { report, REPORT_USAGE } from "./commands/report.js";
+
+export const HELP = `remitweft ${VERSION}: reconcile pain.001 payment instructions against QUSDC transfers on QIE mainnet.
+It never sends a transaction and never holds a key: every command that spends funds or writes to a chain is
+PRINTED (a \`cast ...\` line) for you to run with your own signer.
+
+Usage: remitweft <command> [options]
+
+Commands:
+  init       create the ledger workspace (owner, payers, signers, ReportAnchor address)
+  import     import a pain.001.001.09 file (--source sample|uploaded)
+  pay        print the calldata + \`cast send\` for paying an invoice (with its on-chain reference)
+  event add  read a QUSDC transfer from QIE by tx hash and record it
+  status     invoices, transfers, totals, issues
+  allocate   request / add a signed allocation (a signer decides which invoice a plain transfer settles)
+  report     build the report and print the anchor command
+
+Every command takes --ledger-file <path> (default ./remitweft.ledger.json), --json and --help.
+Run \`remitweft <command> --help\` for details.`;
+
+const USAGES: Record<string, string> = {
+  init: INIT_USAGE,
+  import: IMPORT_USAGE,
+  pay: PAY_USAGE,
+  event: EVENT_USAGE,
+  status: STATUS_USAGE,
+  allocate: ALLOCATE_USAGE,
+  report: REPORT_USAGE,
+};
+
+type Command = (args: string[], ctx: Ctx) => Promise<number>;
+const COMMANDS: Record<string, Command> = { init, import: importCmd, pay, event, status, allocate, report };
+
+/** Run one command line (argv WITHOUT the node and script entries). Returns the process exit code. */
+export async function run(argv: string[], deps: Deps): Promise<number> {
+  const [name, ...rest] = argv;
+  const out = (s: string) => deps.stdout(s);
+  if (name === undefined || name === "help" || name === "--help" || name === "-h") {
+    const topic = name === "help" ? rest[0] : undefined;
+    out((topic && USAGES[topic] ? USAGES[topic] : HELP) + "\n");
+    return name === undefined ? 2 : 0;
+  }
+  if (name === "--version" || name === "-V" || name === "version") {
+    out(VERSION + "\n");
+    return 0;
+  }
+  const command = COMMANDS[name];
+  if (!command) {
+    deps.stderr(`error: unknown command "${name}". Run \`remitweft --help\`.\n`);
+    return 2;
+  }
+
+  // --json and --ledger-file are read here only to build the Ctx; each command re-parses its full option list
+  const json = rest.includes("--json");
+  const lf = (() => {
+    const i = rest.indexOf("--ledger-file");
+    if (i >= 0) return rest[i + 1];
+    const eq = rest.find((a) => a.startsWith("--ledger-file="));
+    return eq ? eq.slice("--ledger-file=".length) : undefined;
+  })();
+  const ctx: Ctx = {
+    deps,
+    ledgerFile: resolveLedgerFile(deps.cwd, lf),
+    json,
+    say: (line = "") => {
+      if (!json) out(line + "\n");
+    },
+    emit: (value) => out(JSON.stringify(value, null, 2) + "\n"),
+  };
+  try {
+    return await command(rest, ctx);
+  } catch (e) {
+    if (e instanceof CliError) {
+      if (json) ctx.emit({ ok: false, error: { code: e.code, message: e.message } });
+      else deps.stderr(`error: ${e.message}\n`);
+      return e.exitCode;
+    }
+    const msg = e instanceof Error ? e.message : String(e);
+    if (json) ctx.emit({ ok: false, error: { code: "internal", message: msg } });
+    else deps.stderr(`error: unexpected failure: ${msg}\n`);
+    return 70;
+  }
+}
+
+export { UsageError };
