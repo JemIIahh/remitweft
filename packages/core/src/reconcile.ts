@@ -475,29 +475,78 @@ export async function addSignedAllocation(state: LedgerState, input: SignedAlloc
     return rejected(first.code, first.detail);
   }
 
-  const evKey = allocEventKey(a);
-  const amount = BigInt(a.amount);
-  const existing = state.signed.find((s) => lc(s.invoiceKey) === a.invoiceKey && allocEventKey(s) === evKey);
-  if (existing) {
-    if (lc(existing.digest) === a.digest) return { ok: true, state, duplicate: true };
-    return rejected("duplicate_pair_conflict", `a different allocation (${existing.amount}) is already signed for this invoice and event`);
-  }
+  const fit = pairAndCapFailure(state, a.invoiceKey, allocEventKey(a), BigInt(a.amount), a.digest);
+  if (fit === "duplicate") return { ok: true, state, duplicate: true };
+  if (fit) return rejected(fit.code, fit.detail);
+  return { ok: true, state: { ...state, signed: [...state.signed, a] }, duplicate: false };
+}
 
+/**
+ * SPEC §6.4 - §6.6 for one prospective allocation: pair uniqueness, then the event cap and the invoice cap over
+ * reference + signed allocations. Shared by addSignedAllocation and precheckAllocation so they cannot drift.
+ * `digest` omitted (pre-check): an existing allocation for the pair with the same amount counts as the duplicate.
+ */
+function pairAndCapFailure(
+  state: LedgerState,
+  invoiceKey: Hex32,
+  evKey: string,
+  amount: bigint,
+  digest?: Hex32,
+): null | "duplicate" | { code: RejectCode; detail: string } {
+  const existing = state.signed.find((s) => lc(s.invoiceKey) === invoiceKey && allocEventKey(s) === evKey);
+  if (existing) {
+    const same = digest !== undefined ? lc(existing.digest) === lc(digest) : big(existing.amount) === amount;
+    if (same) return "duplicate";
+    return { code: "duplicate_pair_conflict", detail: `a different allocation (${existing.amount}) is already signed for this invoice and event` };
+  }
   const ev = state.events.get(evKey) as TransferEvent;
-  const ins = state.instructions.get(a.invoiceKey) as Instruction;
+  const ins = state.instructions.get(invoiceKey) as Instruction;
   let eventTotal = 0n;
   let invoiceTotal = 0n;
   for (const r of [...deriveRefs(state), ...state.signed]) {
     if (allocEventKey(r) === evKey) eventTotal += big(r.amount);
-    if (lc(r.invoiceKey) === a.invoiceKey) invoiceTotal += big(r.amount);
+    if (lc(r.invoiceKey) === invoiceKey) invoiceTotal += big(r.amount);
   }
   if (eventTotal + amount > big(ev.value)) {
-    return rejected("event_overallocated", `event has ${eventTotal} of ${ev.value} allocated already; ${amount} more would exceed it`);
+    return { code: "event_overallocated", detail: `event has ${eventTotal} of ${ev.value} allocated already; ${amount} more would exceed it` };
   }
   if (invoiceTotal + amount > big(ins.amount)) {
-    return rejected("invoice_overallocated", `invoice has ${invoiceTotal} of ${ins.amount} allocated already; ${amount} more would exceed it`);
+    return { code: "invoice_overallocated", detail: `invoice has ${invoiceTotal} of ${ins.amount} allocated already; ${amount} more would exceed it` };
   }
-  return { ok: true, state: { ...state, signed: [...state.signed, a] }, duplicate: false };
+  return null;
+}
+
+export type PrecheckResult =
+  | { ok: true; duplicate: boolean }
+  | { ok: false; code: RejectCode; detail: string };
+
+/**
+ * Everything addSignedAllocation checks EXCEPT the signature, for an allocation nobody has signed yet. Lets a UI
+ * or CLI explain a rejection in plain words before anyone is asked to sign. It never changes state, and passing it
+ * is not acceptance: the signed allocation still goes through addSignedAllocation.
+ */
+export function precheckAllocation(
+  state: LedgerState,
+  p: { invoiceKey: Hex32; txHash: Hex32; logIndex: number; amount: string | bigint },
+): PrecheckResult {
+  const rejected = (code: RejectCode, detail: string): PrecheckResult => ({ ok: false, code, detail });
+  const amount = typeof p.amount === "bigint" ? (p.amount >= 0n ? p.amount : null) : parseUint(p.amount);
+  if (amount === null || amount === 0n) return rejected("zero_amount", "amount must be a positive integer");
+  const invoiceKey = (typeof p.invoiceKey === "string" ? p.invoiceKey.toLowerCase() : "") as Hex32;
+  const txHash = (typeof p.txHash === "string" ? p.txHash.toLowerCase() : "") as Hex32;
+  const ins = HEX32.test(invoiceKey) ? state.instructions.get(invoiceKey) : undefined;
+  if (!ins) return rejected("unknown_invoice", `no imported instruction with invoiceKey ${String(p.invoiceKey)}`);
+  const ok = validLogIndex(p.logIndex) && HEX32.test(txHash);
+  const evKey = ok ? allocEventKey({ txHash, logIndex: p.logIndex }) : "";
+  const ev = ok ? state.events.get(evKey) : undefined;
+  if (!ev) return rejected("unknown_event", `no known QUSDC Transfer at ${String(p.txHash)}#${String(p.logIndex)}`);
+  const payers = new Set(state.cfg.ledger.payers.map(lc));
+  if (!payers.has(lc(ev.from))) return rejected("counterparty_mismatch", `payer ${ev.from} is not one of the ledger's payers`);
+  if (lc(ev.to) !== lc(ins.creditorWallet)) return rejected("counterparty_mismatch", `transfer went to ${ev.to}, the invoice's creditor is ${ins.creditorWallet}`);
+  const fit = pairAndCapFailure(state, invoiceKey, evKey, amount);
+  if (fit === "duplicate") return { ok: true, duplicate: true };
+  if (fit) return rejected(fit.code, fit.detail);
+  return { ok: true, duplicate: false };
 }
 
 // ---------------------------------------------------------------------------------------------------------
