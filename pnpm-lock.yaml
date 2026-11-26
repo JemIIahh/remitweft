@@ -18,6 +18,19 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/node@22.20.7)
 
+  packages/chain:
+    dependencies:
+      '@remitweft/core':
+        specifier: workspace:*
+        version: link:../core
+      viem:
+        specifier: ^2.38.0
+        version: 2.58.7(typescript@5.9.3)
+    devDependencies:
+      vite-node:
+        specifier: ^3.2.0
+        version: 3.2.4(@types/node@22.20.7)
+
   packages/core:
     dependencies:
       fast-xml-parser:

@@ -1,0 +1,94 @@
+import type { Address, Hex, Hex32, TransferEvent } from "@remitweft/core";
+import type { ChainFailureCode } from "./errors.js";
+
+/** "direct-transfer": tx.to is QUSDC itself. "contract-call": the tx went through some other contract (multicall, smart wallet, ...). */
+export type CallKind = "direct-transfer" | "contract-call";
+
+export type ReadTransferResult =
+  | { ok: true; event: TransferEvent; callKind: CallKind; confirmations: number; sources: number }
+  | { ok: false; code: ChainFailureCode; detail: string };
+
+export interface AnchorRead {
+  /** false when there is no contract code at the verifier address */
+  hasCode: boolean;
+  /** anchorOf(ledgerId, seq); null when nothing is anchored there (all-zero bytes32) */
+  hash: Hex32 | null;
+  /** latestSeq(ledgerId); 0 when the ledger has no anchors */
+  latestSeq: number;
+}
+
+export interface ChainReader {
+  /** The chain id the RPC(s) report. Throws ChainError `wrong_chain` unless it is 1990, `rpc_unavailable` when nobody answers. */
+  chainId(): Promise<number>;
+  /** Latest block number. */
+  headBlock(): Promise<number>;
+  /** Re-read one QUSDC Transfer log by transaction hash (never a log scan). */
+  readTransferEvent(txHash: Hex32, logIndex: number): Promise<ReadTransferResult>;
+  /** Read the ReportAnchor contract: code present? anchorOf(ledgerId, seq), latestSeq(ledgerId). */
+  readAnchor(verifier: Address, ledgerId: Hex32, seq: number): Promise<AnchorRead>;
+}
+
+/** A receipt log as served by eth_getTransactionReceipt, hex strings lowercased, logIndex numeric. */
+export interface NormLog {
+  address: Address;
+  topics: Hex32[];
+  data: Hex;
+  logIndex: number;
+}
+
+export interface NormReceipt {
+  txHash: Hex32;
+  blockHash: Hex32;
+  blockNumber: number;
+  /** true iff receipt.status == 0x1 */
+  success: boolean;
+  to: Address | null;
+  logs: NormLog[];
+}
+
+export interface NormTx {
+  hash: Hex32;
+  blockHash: Hex32;
+  blockNumber: number;
+  to: Address | null;
+  input: Hex;
+}
+
+/** Raw JSON-RPC shapes, trimmed to the fields we read. Used inside fixtures so they stay diffable against the node's output. */
+export interface RpcLog {
+  address: string;
+  topics: string[];
+  data: string;
+  logIndex: string;
+  blockNumber?: string;
+  blockHash?: string;
+  transactionHash?: string;
+}
+export interface RpcReceipt {
+  transactionHash: string;
+  blockHash: string;
+  blockNumber: string;
+  status: string;
+  from?: string;
+  to: string | null;
+  logs: RpcLog[];
+}
+export interface RpcTx {
+  hash: string;
+  blockHash: string | null;
+  blockNumber: string | null;
+  from?: string;
+  to: string | null;
+  input: string;
+}
+
+/** What one fully cross-checked read of a transaction yields, before the decoding rules run. */
+export interface RawTransaction {
+  receipt: NormReceipt;
+  tx: NormTx;
+  head: number;
+  /** how many RPCs served identical receipt + tx */
+  sources: number;
+}
+
+export type RawFetchResult = ({ ok: true } & RawTransaction) | { ok: false; code: ChainFailureCode; detail: string };

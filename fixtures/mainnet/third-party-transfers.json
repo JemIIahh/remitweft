@@ -1,0 +1,256 @@
+{
+  "schema": "remitweft.chain-fixture/v1",
+  "chainId": 1990,
+  "provenance": "third-party mainnet transfer used only to test chain decoding",
+  "recordedAt": "2026-11-26T14:57:25.084Z",
+  "sources": [
+    "https://rpc1mainnet.qie.digital",
+    "https://evm-rpc.qie.digital"
+  ],
+  "headBlock": 12188533,
+  "transactions": [
+    {
+      "txHash": "0x13d3f44e91fbb3b85e42317e1f56b4018341ef7e0fcdd7f3b7a9c7161f2d8f9e",
+      "label": "plain direct QUSDC transfer, 68-byte calldata, tx.to is QUSDC",
+      "provenance": "third-party mainnet transfer used only to test chain decoding",
+      "receipt": {
+        "transactionHash": "0x13d3f44e91fbb3b85e42317e1f56b4018341ef7e0fcdd7f3b7a9c7161f2d8f9e",
+        "blockHash": "0x8b2eee0f8f4f0bc04ea36e7f0b5e2408e24e1c8095a315be6866df11b7866bf0",
+        "blockNumber": "0xb9df38",
+        "status": "0x1",
+        "to": "0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5",
+        "logs": [
+          {
+            "address": "0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5",
+            "topics": [
+              "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+              "0x0000000000000000000000009fe8f5497180976fcefee773dd5778db73e01047",
+              "0x000000000000000000000000ef20188f9ab8e4eaf35e0b65c1386981f5ac039c"
+            ],
+            "data": "0x000000000000000000000000000000000000000000000000000000000000c350",
+            "logIndex": "0x0",
+            "blockNumber": "0xb9df38",
+            "blockHash": "0x8b2eee0f8f4f0bc04ea36e7f0b5e2408e24e1c8095a315be6866df11b7866bf0",
+            "transactionHash": "0x13d3f44e91fbb3b85e42317e1f56b4018341ef7e0fcdd7f3b7a9c7161f2d8f9e"
+          }
+        ]
+      },
+      "tx": {
+        "hash": "0x13d3f44e91fbb3b85e42317e1f56b4018341ef7e0fcdd7f3b7a9c7161f2d8f9e",
+        "blockHash": "0x8b2eee0f8f4f0bc04ea36e7f0b5e2408e24e1c8095a315be6866df11b7866bf0",
+        "blockNumber": "0xb9df38",
+        "to": "0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5",
+        "input": "0xa9059cbb000000000000000000000000ef20188f9ab8e4eaf35e0b65c1386981f5ac039c000000000000000000000000000000000000000000000000000000000000c350"
+      },
+      "decoded": [
+        {
+          "logIndex": 0,
+          "callKind": "direct-transfer",
+          "event": {
+            "chainId": 1990,
+            "token": "0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5",
+            "txHash": "0x13d3f44e91fbb3b85e42317e1f56b4018341ef7e0fcdd7f3b7a9c7161f2d8f9e",
+            "logIndex": 0,
+            "blockNumber": 12181304,
+            "blockHash": "0x8b2eee0f8f4f0bc04ea36e7f0b5e2408e24e1c8095a315be6866df11b7866bf0",
+            "from": "0x9fe8f5497180976fcefee773dd5778db73e01047",
+            "to": "0xef20188f9ab8e4eaf35e0b65c1386981f5ac039c",
+            "value": "50000"
+          }
+        }
+      ]
+    },
+    {
+      "txHash": "0x9d97b7f9a0ac03bd5af597f7182e536afdc44326f9e3dcd20a14e4e6c47ab3da",
+      "label": "contract-mediated, tx.to is another contract, 2 logs",
+      "provenance": "third-party mainnet transfer used only to test chain decoding",
+      "receipt": {
+        "transactionHash": "0x9d97b7f9a0ac03bd5af597f7182e536afdc44326f9e3dcd20a14e4e6c47ab3da",
+        "blockHash": "0x391c4b3e045fb67d55f2611c681457df04490b1b26816ae5af1e07184c065d56",
+        "blockNumber": "0xb9f789",
+        "status": "0x1",
+        "to": "0xf6f4c1cc954b1798d134750438ada58768978716",
+        "logs": [
+          {
+            "address": "0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5",
+            "topics": [
+              "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+              "0x000000000000000000000000ef20188f9ab8e4eaf35e0b65c1386981f5ac039c",
+              "0x000000000000000000000000f6f4c1cc954b1798d134750438ada58768978716"
+            ],
+            "data": "0x0000000000000000000000000000000000000000000000000000000000004e20",
+            "logIndex": "0x0",
+            "blockNumber": "0xb9f789",
+            "blockHash": "0x391c4b3e045fb67d55f2611c681457df04490b1b26816ae5af1e07184c065d56",
+            "transactionHash": "0x9d97b7f9a0ac03bd5af597f7182e536afdc44326f9e3dcd20a14e4e6c47ab3da"
+          },
+          {
+            "address": "0xf6f4c1cc954b1798d134750438ada58768978716",
+            "topics": [
+              "0x8752a472e571a816aea92eec8dae9baf628e840f4929fbcc2d155e6233ff68a7",
+              "0x000000000000000000000000ef20188f9ab8e4eaf35e0b65c1386981f5ac039c",
+              "0x000000000000000000000000ef20188f9ab8e4eaf35e0b65c1386981f5ac039c"
+            ],
+            "data": "0x0000000000000000000000000000000000000000000000000000000000004e20",
+            "logIndex": "0x1",
+            "blockNumber": "0xb9f789",
+            "blockHash": "0x391c4b3e045fb67d55f2611c681457df04490b1b26816ae5af1e07184c065d56",
+            "transactionHash": "0x9d97b7f9a0ac03bd5af597f7182e536afdc44326f9e3dcd20a14e4e6c47ab3da"
+          }
+        ]
+      },
+      "tx": {
+        "hash": "0x9d97b7f9a0ac03bd5af597f7182e536afdc44326f9e3dcd20a14e4e6c47ab3da",
+        "blockHash": "0x391c4b3e045fb67d55f2611c681457df04490b1b26816ae5af1e07184c065d56",
+        "blockNumber": "0xb9f789",
+        "to": "0xf6f4c1cc954b1798d134750438ada58768978716",
+        "input": "0xb6b55f250000000000000000000000000000000000000000000000000000000000004e20"
+      },
+      "decoded": [
+        {
+          "logIndex": 0,
+          "callKind": "contract-call",
+          "event": {
+            "chainId": 1990,
+            "token": "0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5",
+            "txHash": "0x9d97b7f9a0ac03bd5af597f7182e536afdc44326f9e3dcd20a14e4e6c47ab3da",
+            "logIndex": 0,
+            "blockNumber": 12187529,
+            "blockHash": "0x391c4b3e045fb67d55f2611c681457df04490b1b26816ae5af1e07184c065d56",
+            "from": "0xef20188f9ab8e4eaf35e0b65c1386981f5ac039c",
+            "to": "0xf6f4c1cc954b1798d134750438ada58768978716",
+            "value": "20000"
+          }
+        }
+      ]
+    },
+    {
+      "txHash": "0x4f6368b5d4c86878752742419c5a8506956afd724f3d713c570cb3f6146f8d70",
+      "label": "contract-mediated, 356-byte input",
+      "provenance": "third-party mainnet transfer used only to test chain decoding",
+      "receipt": {
+        "transactionHash": "0x4f6368b5d4c86878752742419c5a8506956afd724f3d713c570cb3f6146f8d70",
+        "blockHash": "0xd88145070e4062e90fef68279aad33b2907276e32a3152b572fbcc58d8094385",
+        "blockNumber": "0xb9f8a4",
+        "status": "0x1",
+        "to": "0xf6f4c1cc954b1798d134750438ada58768978716",
+        "logs": [
+          {
+            "address": "0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5",
+            "topics": [
+              "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+              "0x000000000000000000000000f6f4c1cc954b1798d134750438ada58768978716",
+              "0x00000000000000000000000056fe374a5b45e22040d9eb0bf93d55fd15b3831e"
+            ],
+            "data": "0x00000000000000000000000000000000000000000000000000000000000041be",
+            "logIndex": "0x0",
+            "blockNumber": "0xb9f8a4",
+            "blockHash": "0xd88145070e4062e90fef68279aad33b2907276e32a3152b572fbcc58d8094385",
+            "transactionHash": "0x4f6368b5d4c86878752742419c5a8506956afd724f3d713c570cb3f6146f8d70"
+          },
+          {
+            "address": "0xf6f4c1cc954b1798d134750438ada58768978716",
+            "topics": [
+              "0xbaea51c8984e73dc5c9280aaa4fa5acae97ec9bb4ab751976d63c7ae2cf011da",
+              "0x00000000000000000000000056fe374a5b45e22040d9eb0bf93d55fd15b3831e",
+              "0x00000000000000000000000056fe374a5b45e22040d9eb0bf93d55fd15b3831e"
+            ],
+            "data": "0x00000000000000000000000000000000000000000000000000000000000041be0000000000000000000000000a021bc732325c57e0cc838e4111a861b84ffeb10000000000000000000000000000000000000000000000000000000000000000",
+            "logIndex": "0x1",
+            "blockNumber": "0xb9f8a4",
+            "blockHash": "0xd88145070e4062e90fef68279aad33b2907276e32a3152b572fbcc58d8094385",
+            "transactionHash": "0x4f6368b5d4c86878752742419c5a8506956afd724f3d713c570cb3f6146f8d70"
+          }
+        ]
+      },
+      "tx": {
+        "hash": "0x4f6368b5d4c86878752742419c5a8506956afd724f3d713c570cb3f6146f8d70",
+        "blockHash": "0xd88145070e4062e90fef68279aad33b2907276e32a3152b572fbcc58d8094385",
+        "blockNumber": "0xb9f8a4",
+        "to": "0xf6f4c1cc954b1798d134750438ada58768978716",
+        "input": "0x2c1761cc00000000000000000000000056fe374a5b45e22040d9eb0bf93d55fd15b3831e00000000000000000000000056fe374a5b45e22040d9eb0bf93d55fd15b3831e00000000000000000000000000000000000000000000000000000000000041be0000000000000000000000000000000000000000000000000000000000000000e7dc9ced8a688d89b45569275c008f383ba00ae99ece1ec9492baca375d548a2000000000000000000000000000000000000000000000000000000006b0840f000000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000041c4d51efaaf5821b3ca193dfb1d33689346b08ef40bfe2eb09767fec1ebc4543e1e6b2a9d894980b3e364a10ca9f67b015597461a73b1d0ffd65637d9bd3a68c21b00000000000000000000000000000000000000000000000000000000000000"
+      },
+      "decoded": [
+        {
+          "logIndex": 0,
+          "callKind": "contract-call",
+          "event": {
+            "chainId": 1990,
+            "token": "0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5",
+            "txHash": "0x4f6368b5d4c86878752742419c5a8506956afd724f3d713c570cb3f6146f8d70",
+            "logIndex": 0,
+            "blockNumber": 12187812,
+            "blockHash": "0xd88145070e4062e90fef68279aad33b2907276e32a3152b572fbcc58d8094385",
+            "from": "0xf6f4c1cc954b1798d134750438ada58768978716",
+            "to": "0x56fe374a5b45e22040d9eb0bf93d55fd15b3831e",
+            "value": "16830"
+          }
+        }
+      ]
+    },
+    {
+      "txHash": "0x5346fd1986303059cfa143854eb57c27b60679575d2b497b0937ba8f23eba67d",
+      "label": "contract-mediated, 356-byte input",
+      "provenance": "third-party mainnet transfer used only to test chain decoding",
+      "receipt": {
+        "transactionHash": "0x5346fd1986303059cfa143854eb57c27b60679575d2b497b0937ba8f23eba67d",
+        "blockHash": "0xc237dc54c6064a06403d43aba86cba6f0c45e27e454d10e6aef2966ab02f23e7",
+        "blockNumber": "0xb9f8c6",
+        "status": "0x1",
+        "to": "0xf6f4c1cc954b1798d134750438ada58768978716",
+        "logs": [
+          {
+            "address": "0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5",
+            "topics": [
+              "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+              "0x000000000000000000000000f6f4c1cc954b1798d134750438ada58768978716",
+              "0x000000000000000000000000ef20188f9ab8e4eaf35e0b65c1386981f5ac039c"
+            ],
+            "data": "0x0000000000000000000000000000000000000000000000000000000000000bb8",
+            "logIndex": "0x0",
+            "blockNumber": "0xb9f8c6",
+            "blockHash": "0xc237dc54c6064a06403d43aba86cba6f0c45e27e454d10e6aef2966ab02f23e7",
+            "transactionHash": "0x5346fd1986303059cfa143854eb57c27b60679575d2b497b0937ba8f23eba67d"
+          },
+          {
+            "address": "0xf6f4c1cc954b1798d134750438ada58768978716",
+            "topics": [
+              "0x6f1d471dd3e25ed6d3b759ba83ad2b2416be82b5bf44e6129192f6491884d318",
+              "0x000000000000000000000000ef20188f9ab8e4eaf35e0b65c1386981f5ac039c",
+              "0x000000000000000000000000ef20188f9ab8e4eaf35e0b65c1386981f5ac039c"
+            ],
+            "data": "0x0000000000000000000000000000000000000000000000000000000000000bb80000000000000000000000000a021bc732325c57e0cc838e4111a861b84ffeb10000000000000000000000000000000000000000000000000000000000000000",
+            "logIndex": "0x1",
+            "blockNumber": "0xb9f8c6",
+            "blockHash": "0xc237dc54c6064a06403d43aba86cba6f0c45e27e454d10e6aef2966ab02f23e7",
+            "transactionHash": "0x5346fd1986303059cfa143854eb57c27b60679575d2b497b0937ba8f23eba67d"
+          }
+        ]
+      },
+      "tx": {
+        "hash": "0x5346fd1986303059cfa143854eb57c27b60679575d2b497b0937ba8f23eba67d",
+        "blockHash": "0xc237dc54c6064a06403d43aba86cba6f0c45e27e454d10e6aef2966ab02f23e7",
+        "blockNumber": "0xb9f8c6",
+        "to": "0xf6f4c1cc954b1798d134750438ada58768978716",
+        "input": "0xdeb7a3f4000000000000000000000000ef20188f9ab8e4eaf35e0b65c1386981f5ac039c000000000000000000000000ef20188f9ab8e4eaf35e0b65c1386981f5ac039c0000000000000000000000000000000000000000000000000000000000000bb800000000000000000000000000000000000000000000000000000000000000005d7888cf85f7234f3b4dad2b399af76ee74ae12322c9aa82af1c8e0b9f740e43000000000000000000000000000000000000000000000000000000006b08416b00000000000000000000000000000000000000000000000000000000000000e000000000000000000000000000000000000000000000000000000000000000410754f30a251757ebdf336074f4d54c201700ec538c82446d1e4764fe025cb96a43f6fc8d82342acae642fbf0e38f5dcc49b369113dbd9ff2e9899031be8179c31c00000000000000000000000000000000000000000000000000000000000000"
+      },
+      "decoded": [
+        {
+          "logIndex": 0,
+          "callKind": "contract-call",
+          "event": {
+            "chainId": 1990,
+            "token": "0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5",
+            "txHash": "0x5346fd1986303059cfa143854eb57c27b60679575d2b497b0937ba8f23eba67d",
+            "logIndex": 0,
+            "blockNumber": 12187846,
+            "blockHash": "0xc237dc54c6064a06403d43aba86cba6f0c45e27e454d10e6aef2966ab02f23e7",
+            "from": "0xf6f4c1cc954b1798d134750438ada58768978716",
+            "to": "0xef20188f9ab8e4eaf35e0b65c1386981f5ac039c",
+            "value": "3000"
+          }
+        }
+      ]
+    }
+  ]
+}
