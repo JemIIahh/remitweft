@@ -3,8 +3,9 @@ import { listOption, parse } from "../args.js";
 import { type Ctx } from "../context.js";
 import { formatQusdc } from "../amount.js";
 import { checksum, plural, shortAddr, shortTx, table } from "../format.js";
-import { allBoundHere, bindingWarnings, readPayerBindings, type PayerBinding } from "../payers.js";
+import { allBoundHere, bindingCheckFailures, bindingWarnings, readPayerBindings, unreadableBindings, type PayerBinding } from "../payers.js";
 import { invoiceLabels } from "../resolve.js";
+import { clean, hex, uint } from "../shell.js";
 import { readWorkspace, ZERO_HASH } from "../workspace.js";
 
 export const STATUS_USAGE = `remitweft status [--rpc <url>...] [--offline]
@@ -37,7 +38,12 @@ export async function status(args: string[], ctx: Ctx): Promise<number> {
   let payers: PayerBinding[] | null = null;
   if (values.offline !== true) {
     const rpcs = listOption(values.rpc);
-    payers = await readPayerBindings(ctx.deps.makeReader(rpcs.length > 0 ? rpcs : undefined), cfg);
+    try {
+      payers = await readPayerBindings(ctx.deps.makeReader(rpcs.length > 0 ? rpcs : undefined), cfg);
+    } catch (e) {
+      // `status` shows the ledger whatever the chain says: a reader that cannot even be built is one more "could not check"
+      payers = unreadableBindings(cfg, e instanceof Error ? e.message : String(e));
+    }
   }
 
   if (ctx.json) {
@@ -51,9 +57,14 @@ export async function status(args: string[], ctx: Ctx): Promise<number> {
   if (payers === null) ctx.say("  payer binding: not checked (--offline)");
   else if (allBoundHere(payers)) ctx.say("  payer binding: every payer is bound to this ledger");
   else {
-    ctx.say();
-    ctx.say("WARNING payer binding:");
-    for (const w of bindingWarnings(payers)) ctx.say(`  - ${w}`);
+    const warnings = bindingWarnings(payers);
+    if (warnings.length > 0) {
+      ctx.say();
+      ctx.say("WARNING payer binding:");
+      for (const w of warnings) ctx.say(`  - ${w}`);
+    }
+    // a failed read is one plain line, never an error: the tables below are still true
+    for (const f of bindingCheckFailures(payers)) ctx.say(`  ${f}`);
   }
   ctx.say();
 
@@ -62,7 +73,7 @@ export async function status(args: string[], ctx: Ctx): Promise<number> {
   } else {
     ctx.say(`INVOICES (amounts are IMPORTED from the file; allocation evidence is CHAIN or SIGNER)`);
     const rows: string[][] = [["ID", "SUPPLIER", "DUE", "ALLOCATED", "STATUS", "EVIDENCE"]];
-    for (const i of view.invoices) rows.push([label(i.invoiceKey), i.creditorName, formatQusdc(i.amount), formatQusdc(i.allocated), i.status, evidenceOf(i)]);
+    for (const i of view.invoices) rows.push([label(i.invoiceKey), clean(i.creditorName), formatQusdc(i.amount), formatQusdc(i.allocated), i.status, evidenceOf(i)]);
     // the unresolved explanation goes under its row: print table lines and interleave
     const lines = table(rows, ["l", "l", "r", "r", "l", "l"]);
     ctx.say(lines[0] as string);
@@ -95,11 +106,11 @@ export async function status(args: string[], ctx: Ctx): Promise<number> {
 
   const t = view.totals;
   ctx.say(`TOTALS  due ${formatQusdc(t.due)} · allocated ${formatQusdc(t.allocated)} · outstanding ${formatQusdc(t.outstanding)} · transferred ${formatQusdc(t.transferred)} · unallocated on chain ${formatQusdc(t.unallocatedOnChain)}`);
-  const problems = [...view.issues.map((i) => `${i.code}: ${i.message}`), ...rules.failures.map((f) => `${f.code}: ${f.message}`)];
+  const problems = [...view.issues.map((i) => `${i.code}: ${clean(i.message)}`), ...rules.failures.map((f) => `${f.code}: ${clean(f.message)}`)];
   ctx.say(problems.length === 0 ? "ISSUES  none" : `ISSUES  ${plural(problems.length, "issue")}`);
   for (const p of problems) ctx.say(`  - ${p}`);
   if (view.events.some((e) => e.ambiguous)) {
-    ctx.say("To resolve an ambiguous transfer a signer must choose the invoice: remitweft allocate request --invoice <id> --event <txHash>:<logIndex> --amount <QUSDC>");
+    ctx.say("To resolve an ambiguous transfer a signer must choose the invoice: remitweft allocate request --invoice-key <invoiceKey> --event <txHash>:<logIndex> --amount <QUSDC>");
   }
   return rules.ok ? 0 : 1;
 }
@@ -115,8 +126,9 @@ export function displacedNotes(i: InvoiceView, events: EventView[], label: (k: s
       const e = events.find((x) => x.eventKey === a.eventKey);
       const mine = label(i.invoiceKey);
       const carries = e?.referencedInvoice ? `${label(e.referencedInvoice)}'s reference` : "another invoice's reference";
-      const where = e ? `${e.txHash}:${e.logIndex}` : "<txHash>:<logIndex>";
-      return `Signature for ${mine} is displaced: this payment carries ${carries}. Withdraw it with \`remitweft allocate remove --invoice ${mine} --event ${where}\`.`;
+      const where = e ? `${hex(e.txHash, 32)}:${uint(e.logIndex)}` : "<txHash>:<logIndex>";
+      // the command carries the invoice KEY (hex, always safe in a shell); the human id is only display text beside it
+      return `Signature for ${mine} is displaced: this payment carries ${carries}. Withdraw it with \`remitweft allocate remove --invoice-key ${hex(i.invoiceKey, 32)} --event ${where}\`.`;
     });
 }
 

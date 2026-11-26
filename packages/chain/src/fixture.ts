@@ -43,6 +43,11 @@ export interface ChainFixture {
   transactions: FixtureTx[];
   anchors?: FixtureAnchor[];
   payerBindings?: FixturePayerBinding[];
+  /**
+   * The registry this recorded/simulated chain treats as the pinned ReportAnchor (lowercase 20-byte hex). Lets a fixture
+   * declare its own simulated pin, so a report that names a different registry fails by default in fixture mode.
+   */
+  trustedAnchor?: Address;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -58,6 +63,9 @@ export function parseChainFixture(json: unknown): ChainFixture {
   }
   const hex = (v: unknown, bytes: number) => typeof v === "string" && new RegExp(`^0x[0-9a-fA-F]{${bytes * 2}}$`).test(v);
   const ZERO = "0x" + "00".repeat(32);
+  if (json.trustedAnchor !== undefined && (typeof json.trustedAnchor !== "string" || !/^0x[0-9a-f]{40}$/.test(json.trustedAnchor))) {
+    throw new Error("fixture.trustedAnchor must be a lowercase 20-byte hex address");
+  }
   if (json.anchors !== undefined) {
     if (!Array.isArray(json.anchors)) throw new Error("fixture.anchors must be an array");
     for (const a of json.anchors) {
@@ -104,6 +112,7 @@ export function fixtureReader(fixture: ChainFixture, opts: FixtureReaderOptions 
 
   return {
     kind: "fixture",
+    trustedAnchor: fixture.trustedAnchor ? (fixture.trustedAnchor.toLowerCase() as Address) : null,
 
     async chainId() {
       requireChain();

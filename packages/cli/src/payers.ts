@@ -1,4 +1,5 @@
 import { ChainError } from "@remitweft/chain";
+import { clean } from "./shell.js";
 import type { Address, Hex32, LedgerConfig } from "@remitweft/core";
 import type { CliReader } from "./context.js";
 import { explainChainFailure } from "./explain.js";
@@ -34,7 +35,14 @@ export interface PayerBinding {
 
 const BIND_HINT = "Run `remitweft payer bind`, send the printed command from that wallet, wait for 2 confirmations, then check `remitweft payer status`.";
 
-/** Never throws: every failure becomes an `unreadable` row with the reason. */
+const checkFailed = (reason: string): string => `could not check payer binding: ${clean(reason)}`;
+
+/** Every payer `unreadable` for one shared reason (the reader itself could not be built, e.g. a bad --rpc). */
+export function unreadableBindings(cfg: LedgerConfig, reason: string): PayerBinding[] {
+  return cfg.ledger.payers.map((payer) => ({ payer, state: "unreadable" as const, boundTo: null, message: checkFailed(reason) }));
+}
+
+/** Never throws: every failure, expected or not, becomes an `unreadable` row with the reason, so a caller can always carry on. */
 export async function readPayerBindings(reader: CliReader, cfg: LedgerConfig): Promise<PayerBinding[]> {
   const out: PayerBinding[] = [];
   for (const payer of cfg.ledger.payers) {
@@ -65,9 +73,9 @@ async function readOne(reader: CliReader, cfg: LedgerConfig, payer: Address): Pr
     };
   } catch (e) {
     if (e instanceof ChainError) {
-      return { payer, state: "unreadable", boundTo: null, message: `${who}: could not read the binding: ${explainChainFailure(e.code, e.detail)} [${e.code}]` };
+      return { payer, state: "unreadable", boundTo: null, message: checkFailed(`${explainChainFailure(e.code, e.detail)} [${e.code}]`) };
     }
-    throw e;
+    return { payer, state: "unreadable", boundTo: null, message: checkFailed(e instanceof Error ? e.message : String(e)) };
   }
 }
 
@@ -89,9 +97,19 @@ export function bindingLabel(b: PayerBinding): string {
 
 export const allBoundHere = (bs: PayerBinding[]): boolean => bs.length > 0 && bs.every((b) => b.state === "bound_here");
 
-/** The loud block `status` and `report build` print when something is not bound. Empty when all are fine. */
+/** The loud block `status` and `report build` print when something is not bound. Empty when all are fine. Unreadable rows are not here: see `bindingCheckFailures`. */
 export function bindingWarnings(bs: PayerBinding[]): string[] {
+  return bs.filter((b) => b.state !== "bound_here" && b.state !== "unreadable").map((b) => b.message);
+}
+
+/** Everything that is not bound to this ledger, unreadable included: what `report build` refuses on (it cannot anchor what it could not check). */
+export function bindingProblems(bs: PayerBinding[]): string[] {
   return bs.filter((b) => b.state !== "bound_here").map((b) => b.message);
+}
+
+/** "could not check payer binding: <reason>", once per distinct reason (every payer usually fails the same way). */
+export function bindingCheckFailures(bs: PayerBinding[]): string[] {
+  return [...new Set(bs.filter((b) => b.state === "unreadable").map((b) => b.message))];
 }
 
 export const shortBinding = (b: PayerBinding): string => `${shortAddr(b.payer)} ${bindingLabel(b)}`;

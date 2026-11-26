@@ -68,7 +68,7 @@ export function syntheticTx(s: SyntheticTransfer): FixtureTx {
   };
 }
 
-export function syntheticFixture(a: { headBlock: number; transactions: FixtureTx[]; anchors?: FixtureAnchor[]; payerBindings?: FixturePayerBinding[]; chainId?: number; recordedAt?: string }): ChainFixture {
+export function syntheticFixture(a: { headBlock: number; transactions: FixtureTx[]; anchors?: FixtureAnchor[]; payerBindings?: FixturePayerBinding[]; trustedAnchor?: Address; chainId?: number; recordedAt?: string }): ChainFixture {
   return {
     schema: FIXTURE_SCHEMA,
     chainId: a.chainId ?? CHAIN_ID,
@@ -79,5 +79,6 @@ export function syntheticFixture(a: { headBlock: number; transactions: FixtureTx
     transactions: a.transactions,
     ...(a.anchors ? { anchors: a.anchors } : {}),
     ...(a.payerBindings ? { payerBindings: a.payerBindings } : {}),
+    ...(a.trustedAnchor ? { trustedAnchor: a.trustedAnchor.toLowerCase() as Address } : {}),
   };
 }

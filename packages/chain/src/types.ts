@@ -52,6 +52,12 @@ export interface ChainReader {
    * checking a mode:"mainnet" report against recorded data.
    */
   readonly kind: "live" | "fixture";
+  /**
+   * The registry this recorded/simulated chain treats as the pinned ReportAnchor (lowercase), or null. Only a fixture can
+   * declare one; a live chain never tells you whom to trust, so the live reader is always null. Fixture-declared trust is
+   * therefore only ever available from a fixture reader.
+   */
+  readonly trustedAnchor: Address | null;
   /** The chain id the RPC(s) report. Throws ChainError `wrong_chain` unless it is 1990, `rpc_unavailable` when nobody answers. */
   chainId(): Promise<number>;
   /** The conservative head: the minimum block number across all healthy RPCs. */

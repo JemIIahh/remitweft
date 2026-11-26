@@ -1,5 +1,6 @@
 import { CliError, UsageError, VERSION, type Ctx, type Deps } from "./context.js";
 import { resolveLedgerFile } from "./workspace.js";
+import { clean, cleanOutput } from "./shell.js";
 import { init, INIT_USAGE } from "./commands/init.js";
 import { importCmd, IMPORT_USAGE } from "./commands/import.js";
 import { pay, PAY_USAGE } from "./commands/pay.js";
@@ -45,7 +46,9 @@ const COMMANDS: Record<string, Command> = { init, payer, import: importCmd, pay,
 /** Run one command line (argv WITHOUT the node and script entries). Returns the process exit code. */
 export async function run(argv: string[], deps: Deps): Promise<number> {
   const [name, ...rest] = argv;
-  const out = (s: string) => deps.stdout(s);
+  // last line of defence: whatever reaches a terminal has its control / bidi / zero-width characters shown as \uXXXX escapes
+  const out = (s: string) => deps.stdout(cleanOutput(s));
+  const err = (s: string) => deps.stderr(cleanOutput(s));
   if (name === undefined || name === "help" || name === "--help" || name === "-h") {
     const topic = name === "help" ? rest[0] : undefined;
     out((topic && USAGES[topic] ? USAGES[topic] : HELP) + "\n");
@@ -57,7 +60,7 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
   }
   const command = COMMANDS[name];
   if (!command) {
-    deps.stderr(`error: unknown command "${name}". Run \`remitweft --help\`.\n`);
+    err(`error: unknown command "${clean(name)}". Run \`remitweft --help\`.\n`);
     return 2;
   }
 
@@ -83,12 +86,12 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
   } catch (e) {
     if (e instanceof CliError) {
       if (json) ctx.emit({ ok: false, error: { code: e.code, message: e.message } });
-      else deps.stderr(`error: ${e.message}\n`);
+      else err(`error: ${e.message}\n`);
       return e.exitCode;
     }
     const msg = e instanceof Error ? e.message : String(e);
     if (json) ctx.emit({ ok: false, error: { code: "internal", message: msg } });
-    else deps.stderr(`error: unexpected failure: ${msg}\n`);
+    else err(`error: unexpected failure: ${msg}\n`);
     return 70;
   }
 }

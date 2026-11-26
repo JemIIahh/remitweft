@@ -6,6 +6,7 @@ import { formatQusdc } from "../amount.js";
 import { explainChainFailure } from "../explain.js";
 import { checksum, shortTx } from "../format.js";
 import { invoiceLabels, parseEventRef } from "../resolve.js";
+import { clean } from "../shell.js";
 import { readWorkspace, writeWorkspace } from "../workspace.js";
 
 export const EVENT_USAGE = `remitweft event add <txHash>[:<logIndex>] [--rpc <url>...]
@@ -56,7 +57,7 @@ export async function event(args: string[], ctx: Ctx): Promise<number> {
   try {
     next = addEvents(state, [read.event]);
   } catch (e) {
-    if (e instanceof LedgerInputError) throw new CliError(`${e.message}. The chain now disagrees with what this workspace recorded earlier (a reorg?); investigate before continuing.`, { code: e.code });
+    if (e instanceof LedgerInputError) throw new CliError(`${clean(e.message)}. The chain now disagrees with what this workspace recorded earlier (a reorg?); investigate before continuing.`, { code: e.code });
     throw e;
   }
   const changed = writeWorkspace(ctx.ledgerFile, next);

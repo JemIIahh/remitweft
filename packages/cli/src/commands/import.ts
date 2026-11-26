@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { LedgerInputError, Pain001Error, getConfig, importBatch, parsePain001, type InstructionSource } from "@remitweft/core";
 import { explainImportConflict } from "../explain.js";
+import { clean } from "../shell.js";
 import { parse } from "../args.js";
 import { CliError, UsageError, type Ctx } from "../context.js";
 import { formatQusdc } from "../amount.js";
@@ -31,7 +32,7 @@ export async function importCmd(args: string[], ctx: Ctx): Promise<number> {
   try {
     xml = readFileSync(path, "utf8");
   } catch (e) {
-    throw new CliError(`cannot read ${path}: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`, { code: "unreadable" });
+    throw new CliError(`cannot read ${clean(path)}: ${clean(String((e as NodeJS.ErrnoException).code ?? (e as Error).message))}`, { code: "unreadable" });
   }
 
   const state = readWorkspace(ctx.ledgerFile);
@@ -39,14 +40,14 @@ export async function importCmd(args: string[], ctx: Ctx): Promise<number> {
   try {
     parsed = parsePain001(xml, { ledgerId: getConfig(state).ledger.id, source: source as InstructionSource });
   } catch (e) {
-    if (e instanceof Pain001Error) throw new CliError(`cannot import ${positionals[0]}: ${e.message} [${e.code}]`, { code: e.code });
+    if (e instanceof Pain001Error) throw new CliError(`cannot import ${clean(positionals[0] as string)}: ${clean(e.message)} [${e.code}]`, { code: e.code });
     throw e;
   }
   let result: ReturnType<typeof importBatch>;
   try {
     result = importBatch(state, parsed.batch);
   } catch (e) {
-    if (e instanceof LedgerInputError) throw new CliError(`cannot import ${positionals[0]}: ${e.message} [${e.code}]`, { code: e.code });
+    if (e instanceof LedgerInputError) throw new CliError(`cannot import ${clean(positionals[0] as string)}: ${clean(e.message)} [${e.code}]`, { code: e.code });
     throw e;
   }
   const changed = writeWorkspace(ctx.ledgerFile, result.state);
@@ -54,7 +55,7 @@ export async function importCmd(args: string[], ctx: Ctx): Promise<number> {
   const byKey = new Map(parsed.batch.instructions.map((i) => [i.invoiceKey, i]));
   const rowOf = (k: string) => {
     const i = byKey.get(k as `0x${string}`);
-    return i ? `${i.endToEndId}  ${formatQusdc(i.amount)} QUSDC  ${i.creditorName}` : k;
+    return i ? `${clean(i.endToEndId)}  ${formatQusdc(i.amount)} QUSDC  ${clean(i.creditorName)}` : k;
   };
   const conflicts = result.conflicts.length;
   if (ctx.json) {
@@ -70,7 +71,7 @@ export async function importCmd(args: string[], ctx: Ctx): Promise<number> {
     });
     return conflicts === 0 ? 0 : 1;
   }
-  ctx.say(`Imported ${parsed.batch.msgId} (${source}, pain.001.001.09): ${result.added.length} added, ${result.ignored.length} already imported (ignored), ${conflicts} ${conflicts === 1 ? "conflict" : "conflicts"}`);
+  ctx.say(`Imported ${clean(parsed.batch.msgId)} (${source}, pain.001.001.09): ${result.added.length} added, ${result.ignored.length} already imported (ignored), ${conflicts} ${conflicts === 1 ? "conflict" : "conflicts"}`);
   for (const k of result.added) ctx.say(`  + ${rowOf(k)}`);
   for (const k of result.ignored) ctx.say(`  = ${rowOf(k)}   (already imported, unchanged)`);
   for (const c of result.conflicts) ctx.say(`  ! ${rowOf(c.invoiceKey)}   ${explainImportConflict(c.code as string, byKey.get(c.invoiceKey), result.state)}`);

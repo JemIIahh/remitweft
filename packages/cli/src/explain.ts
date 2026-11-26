@@ -2,6 +2,7 @@ import { eventKeyFor, getInstructions, hex16ToUuid, summarize, type Address, typ
 import { formatQusdc } from "./amount.js";
 import { checksum, shortTx } from "./format.js";
 import { invoiceLabels } from "./resolve.js";
+import { clean } from "./shell.js";
 
 export interface RejectContext {
   state: LedgerState;
@@ -13,7 +14,8 @@ export interface RejectContext {
 }
 
 /** One plain sentence for an engine reject code, with the numbers filled in from the ledger. */
-export function explainReject(code: string, detail: string, c: RejectContext): string {
+export function explainReject(code: string, rawDetail: string, c: RejectContext): string {
+  const detail = clean(rawDetail);
   const view = summarize(c.state);
   const labels = invoiceLabels(c.state);
   const asked = c.amount === undefined ? undefined : formatQusdc(c.amount);
@@ -23,12 +25,12 @@ export function explainReject(code: string, detail: string, c: RejectContext): s
   switch (code) {
     case "event_overallocated": {
       if (!ev) break;
-      const holders = view.invoices.flatMap((i) => i.allocations.filter((a) => a.eventKey === ev.eventKey).map((a) => `${formatQusdc(a.amount)} to ${labels.get(i.invoiceKey) ?? i.endToEndId} (${a.label})`));
+      const holders = view.invoices.flatMap((i) => i.allocations.filter((a) => a.eventKey === ev.eventKey).map((a) => `${formatQusdc(a.amount)} to ${labels.get(i.invoiceKey) ?? clean(i.endToEndId)} (${a.label})`));
       return `That transfer cannot cover this. It moved ${formatQusdc(ev.value)} QUSDC and ${formatQusdc(ev.allocated)} of it is already allocated${holders.length ? ` (${holders.join(", ")})` : ""}, leaving ${formatQusdc(ev.remaining)}${asked ? `, but ${asked} was asked` : ""}. A transfer can settle invoices only up to its own value.`;
     }
     case "invoice_overallocated": {
       if (!inv) break;
-      return `${labels.get(inv.invoiceKey) ?? inv.endToEndId} is worth ${formatQusdc(inv.amount)} QUSDC and already has ${formatQusdc(inv.allocated)} allocated, leaving ${formatQusdc(inv.remaining)}${asked ? `, but ${asked} was asked` : ""}. An invoice cannot be settled for more than it is worth.`;
+      return `${labels.get(inv.invoiceKey) ?? clean(inv.endToEndId)} is worth ${formatQusdc(inv.amount)} QUSDC and already has ${formatQusdc(inv.allocated)} allocated, leaving ${formatQusdc(inv.remaining)}${asked ? `, but ${asked} was asked` : ""}. An invoice cannot be settled for more than it is worth.`;
     }
     case "duplicate_pair_conflict":
       return "A different allocation is already signed for this invoice and transfer. There can be only one per invoice and transfer; the earlier one stands.";
@@ -55,7 +57,8 @@ export function explainReject(code: string, detail: string, c: RejectContext): s
 }
 
 /** One plain sentence for a chain-read failure code (see @remitweft/chain). */
-export function explainChainFailure(code: string, detail: string): string {
+export function explainChainFailure(code: string, rawDetail: string): string {
+  const detail = clean(rawDetail);
   switch (code) {
     case "not_enough_confirmations":
       return `Not final yet: ${detail}. Wait until it has 2 confirmations, then run this again.`;
@@ -90,7 +93,7 @@ export function explainImportConflict(code: string, instruction: Instruction | u
     const labels = invoiceLabels(state);
     const holder = instruction ? getInstructions(state).find((i) => i.uetr === instruction.uetr && i.invoiceKey !== instruction.invoiceKey) : undefined;
     const uetr = instruction ? hex16ToUuid(instruction.uetr) : "this UETR";
-    const owner = holder ? `${labels.get(holder.invoiceKey) ?? holder.endToEndId} (MsgId ${holder.msgId})` : "another invoice";
+    const owner = holder ? `${labels.get(holder.invoiceKey) ?? clean(holder.endToEndId)} (MsgId ${clean(holder.msgId)})` : "another invoice";
     return `duplicate_uetr: its UETR ${uetr} already belongs to ${owner} in this ledger. A UETR must be unique per ledger, otherwise a payment's reference could mean either invoice; NOT imported. Give it its own UETR, or leave it out of the file.`;
   }
   return `${code}: NOT imported`;

@@ -31,7 +31,7 @@ describe("displaced signatures: the words", () => {
 
   it("says whose reference the payment carries and the exact command that withdraws the signature", () => {
     expect(displacedNotes(inv("reference_displaced"), [ev], label)).toEqual([
-      `Signature for INV-A is displaced: this payment carries INV-P's reference. Withdraw it with \`remitweft allocate remove --invoice INV-A --event ${txh("ref1")}:0\`.`,
+      `Signature for INV-A is displaced: this payment carries INV-P's reference. Withdraw it with \`remitweft allocate remove --invoice-key ${A} --event ${txh("ref1")}:0\`.`,
     ]);
   });
 
@@ -42,7 +42,7 @@ describe("displaced signatures: the words", () => {
   it("still gives the command when the event has gone missing from the view", () => {
     const [note] = displacedNotes(inv("reference_displaced"), [], label);
     expect(note).toContain("another invoice's reference");
-    expect(note).toContain("allocate remove --invoice INV-A --event <txHash>:<logIndex>");
+    expect(note).toContain(`allocate remove --invoice-key ${A} --event <txHash>:<logIndex>`);
   });
 });
 
@@ -128,7 +128,8 @@ describe("allocate remove", () => {
     expect((await env.run(["import", "p.xml", "--source", "sample"])).code).toBe(0);
     const st = await env.run(["status", "--offline"]);
     expect(st.code).toBe(1);
-    expect(st.out).toContain(`Signature for INV-A is displaced: this payment carries INV-P's reference. Withdraw it with \`remitweft allocate remove --invoice INV-A --event ${txh("ref1")}:0\`.`);
+    expect(st.out).toContain("Signature for INV-A is displaced: this payment carries INV-P's reference. Withdraw it with `remitweft allocate remove --invoice-key 0x");
+    expect(st.out).toMatch(new RegExp(`allocate remove --invoice-key 0x[0-9a-f]{64} --event ${txh("ref1")}:0\``));
     expect(st.out).toContain("reference_displaced");
     const refused = await env.run(["report", "build", "--seq", "1"]);
     expect(refused.code).toBe(1);

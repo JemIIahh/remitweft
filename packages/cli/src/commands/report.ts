@@ -7,7 +7,8 @@ import { castCall, castSendCall, printedRpc, signerFlags } from "../castcmd.js";
 import { CliError, UsageError, type Ctx } from "../context.js";
 import { explainChainFailure } from "../explain.js";
 import { checksum, plural } from "../format.js";
-import { allBoundHere, bindingWarnings, readPayerBindings } from "../payers.js";
+import { clean, pathArg } from "../shell.js";
+import { allBoundHere, bindingProblems, readPayerBindings } from "../payers.js";
 import { invoiceLabels } from "../resolve.js";
 import { ZERO_HASH, readWorkspace, writeTextAtomic } from "../workspace.js";
 
@@ -48,14 +49,14 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
   const draft = toReport(state, { seq: 1, prevReportHash: null, nonce: ZERO_HASH, createdAt: "1970-01-01T00:00:00.000Z" });
   const rules = await checkReportRules(draft);
   if (!rules.ok) {
-    throw new CliError(`this ledger fails its own consistency rules, so it will not be anchored:\n${rules.failures.map((f) => `  - ${f.code}: ${f.message}`).join("\n")}`, { code: "rules_failed" });
+    throw new CliError(`this ledger fails its own consistency rules, so it will not be anchored:\n${rules.failures.map((f) => `  - ${f.code}: ${clean(f.message)}`).join("\n")}`, { code: "rules_failed" });
   }
 
   // 2. every payer wallet must have bound itself to this ledger on the contract, or the verifier will reject the report
   const rpcs = listOption(values.rpc);
   const reader = ctx.deps.makeReader(rpcs.length > 0 ? rpcs : undefined);
   const bindings = await readPayerBindings(reader, cfg);
-  const unboundWarnings = allBoundHere(bindings) ? [] : bindingWarnings(bindings);
+  const unboundWarnings = allBoundHere(bindings) ? [] : bindingProblems(bindings);
   if (unboundWarnings.length > 0 && values["allow-unbound"] !== true) {
     throw new CliError(
       `the verifier will reject this report: payer_not_bound. Nothing was written.\n${unboundWarnings.map((w) => `  - ${w}`).join("\n")}\nBind each payer (remitweft payer bind), wait for 2 confirmations, and build again. To build it anyway pass --allow-unbound.`,
@@ -111,13 +112,15 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
   const out = (values.out as string | undefined) ?? "report.json";
   const outPath = resolve(ctx.deps.cwd, out);
   if (existsSync(outPath) && !values.force) {
-    throw new CliError(`${out} already exists. Use another --out, or --force to overwrite it (do not overwrite a report you have already disclosed or anchored).`, { code: "exists" });
+    throw new CliError(`${clean(out)} already exists. Use another --out, or --force to overwrite it (do not overwrite a report you have already disclosed or anchored).`, { code: "exists" });
   }
-  writeTextAtomic(outPath, text);
-
+  // build (and so validate) every printed command BEFORE anything is written
   const env = { rpcUrl: printedRpc(listOption(values.rpc)), signer: signerFlags({ castSigner: values["cast-signer"], account: values.account }), legacy: values.legacy === true };
   const anchorCmd = castSendCall(cfg.verifier, "anchor(bytes32,bytes32,uint64)", [cfg.ledger.salt, hash, String(seq)], env);
   const readBack = castCall(cfg.verifier, "anchorOf(bytes32,uint64)(bytes32)", [cfg.ledger.id, String(seq)], env.rpcUrl);
+  const verifyCmd = `pnpm verify ${pathArg(out)}`;
+  writeTextAtomic(outPath, text);
+
   const view = summarize(state);
   const labels = invoiceLabels(state);
   const statuses = view.invoices.map((i) => `${labels.get(i.invoiceKey)} ${i.status}`);
@@ -125,11 +128,11 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
   if (ctx.json) {
     ctx.emit({
       ok: true, file: outPath, hash, seq, prevReportHash: prev, nonce, mode: cfg.mode, ledgerId: cfg.ledger.id, salt: cfg.ledger.salt, verifier: cfg.verifier, owner: cfg.ledger.owner,
-      seqSource, payerBindings: bindings, payerWarnings: unboundWarnings, invoices: statuses, anchorCommand: anchorCmd, readBackCommand: readBack, verifyCommand: `pnpm verify ${out}`,
+      seqSource, payerBindings: bindings, payerWarnings: unboundWarnings, invoices: statuses, anchorCommand: anchorCmd, readBackCommand: readBack, verifyCommand: verifyCmd,
     });
     return 0;
   }
-  ctx.say(`Report built: ${out}   (mode ${cfg.mode})`);
+  ctx.say(`Report built: ${clean(out)}   (mode ${cfg.mode})`);
   ctx.say(`  hash      ${hash}   (keccak256 of the file's exact bytes)`);
   ctx.say(`  seq       ${seq}   ${seqSource}`);
   ctx.say(`  prev      ${prev ?? "none (first report in this ledger)"}`);
@@ -144,6 +147,6 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
   ctx.say(`  ${anchorCmd}`);
   ctx.say(`After 2 confirmations, read it back (must print ${hash}):`);
   ctx.say(`  ${readBack}`);
-  ctx.say(`Then verify: pnpm verify ${out}`);
+  ctx.say(`Then verify: ${verifyCmd}`);
   return 0;
 }

@@ -243,6 +243,7 @@ export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainRea
 
   return {
     kind: "live",
+    trustedAnchor: null, // a live chain never tells you whom to trust
 
     async chainId() {
       await requireChain();

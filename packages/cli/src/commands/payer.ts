@@ -45,10 +45,10 @@ async function bind(args: string[], ctx: Ctx): Promise<number> {
   }
   const env = { rpcUrl: printedRpc(listOption(values.rpc)), signer: signerFlags({ castSigner: values["cast-signer"], account: values.account }), legacy: values.legacy === true };
   const commands = payers.map((p) => ({ payer: p, castCommand: castSendCall(cfg.verifier, "bindPayer(bytes32)", [cfg.ledger.id], env) }));
-  const check = castCall(cfg.verifier, "ledgerOfPayer(address)(bytes32)", ["<payer>"], env.rpcUrl);
+  const checks = payers.map((p) => castCall(cfg.verifier, "ledgerOfPayer(address)(bytes32)", [p], env.rpcUrl));
 
   if (ctx.json) {
-    ctx.emit({ ok: true, ledgerId: cfg.ledger.id, verifier: cfg.verifier, permanent: true, commands, readBackCommand: check });
+    ctx.emit({ ok: true, ledgerId: cfg.ledger.id, verifier: cfg.verifier, permanent: true, commands, readBackCommands: checks });
     return 0;
   }
   ctx.say(`Bind ${payers.length === 1 ? "this payer" : `these ${payers.length} payers`} to ledger ${cfg.ledger.id} on the ReportAnchor ${checksum(cfg.verifier)}.`);
@@ -60,6 +60,8 @@ async function bind(args: string[], ctx: Ctx): Promise<number> {
   }
   ctx.say();
   ctx.say("When it has 2 confirmations, check: remitweft payer status");
+  ctx.say(`Or read it yourself (must print ${cfg.ledger.id}):`);
+  for (const c of checks) ctx.say(`  ${c}`);
   return 0;
 }
 

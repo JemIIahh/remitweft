@@ -4,10 +4,11 @@ import { castSendRaw, printedRpc, signerFlags } from "../castcmd.js";
 import { CliError, type Ctx } from "../context.js";
 import { AmountError, formatQusdc, parseQusdc } from "../amount.js";
 import { byteLength, checksum } from "../format.js";
-import { findInvoice, invoiceLabels } from "../resolve.js";
+import { pickInvoice, invoiceLabels } from "../resolve.js";
+import { clean } from "../shell.js";
 import { readWorkspace } from "../workspace.js";
 
-export const PAY_USAGE = `remitweft pay <endToEndId> [--amount <QUSDC>] [--plain] [--msg-id <id>] [--pmt-inf-id <id>]
+export const PAY_USAGE = `remitweft pay <endToEndId> | --invoice-key <0x…32 bytes> [--amount <QUSDC>] [--plain] [--msg-id <id>] [--pmt-inf-id <id>]
                  [--rpc <url>] [--account <keystore> | --cast-signer "<cast flags>"] [--legacy]
 
 Prints the exact calldata for paying one invoice, and the \`cast send\` command that sends it. It NEVER sends.
@@ -18,8 +19,8 @@ payment is tied to the invoice on chain. --plain sends a bare 68-byte transfer i
 export async function pay(args: string[], ctx: Ctx): Promise<number> {
   const { values, positionals } = parse(
     args,
-    { ...CAST_OPTIONS, amount: { type: "string" }, plain: { type: "boolean" }, "msg-id": { type: "string" }, "pmt-inf-id": { type: "string" } },
-    { min: 1, max: 1, names: "<endToEndId>" },
+    { ...CAST_OPTIONS, amount: { type: "string" }, plain: { type: "boolean" }, "invoice-key": { type: "string" }, "msg-id": { type: "string" }, "pmt-inf-id": { type: "string" } },
+    { min: 0, max: 1, names: "<endToEndId>" },
   );
   if (values.help) {
     ctx.say(PAY_USAGE);
@@ -27,9 +28,10 @@ export async function pay(args: string[], ctx: Ctx): Promise<number> {
   }
   const state = readWorkspace(ctx.ledgerFile);
   const cfg = getConfig(state);
-  const ins = findInvoice(state, positionals[0] as string, { msgId: values["msg-id"], pmtInfId: values["pmt-inf-id"] });
+  const ins = pickInvoice(state, values, positionals[0]);
   const view = summarize(state).invoices.find((i) => i.invoiceKey === ins.invoiceKey);
-  const label = invoiceLabels(state).get(ins.invoiceKey) ?? ins.endToEndId;
+  const labels = invoiceLabels(state);
+  const label = labels.get(ins.invoiceKey) ?? clean(ins.endToEndId);
   const warnings: string[] = [];
 
   let amount: bigint;
@@ -57,7 +59,7 @@ export async function pay(args: string[], ctx: Ctx): Promise<number> {
     const rivals = summarize(state).invoices.filter((i) => i.invoiceKey !== ins.invoiceKey && i.creditorWallet === ins.creditorWallet && BigInt(i.remaining) > 0n);
     warnings.push(
       rivals.length > 0
-        ? `A plain transfer carries no reference, and ${rivals.length === 1 ? "another invoice is" : `${rivals.length} other invoices are`} open to the same supplier (${rivals.map((r) => r.endToEndId).join(", ")}): it will stay unresolved until a signer allocates it.`
+        ? `A plain transfer carries no reference, and ${rivals.length === 1 ? "another invoice is" : `${rivals.length} other invoices are`} open to the same supplier (${rivals.map((r) => labels.get(r.invoiceKey) ?? clean(r.endToEndId)).join(", ")}): it will stay unresolved until a signer allocates it.`
         : "A plain transfer carries no reference: it settles nothing by itself until a signer allocates it to an invoice.",
     );
   }
@@ -80,7 +82,7 @@ export async function pay(args: string[], ctx: Ctx): Promise<number> {
     });
     return 0;
   }
-  ctx.say(`Pay ${label}: ${formatQusdc(amount)} QUSDC to ${ins.creditorName}`);
+  ctx.say(`Pay ${label}: ${formatQusdc(amount)} QUSDC to ${clean(ins.creditorName)}`);
   ctx.say(`  token      QUSDC ${checksum(QUSDC)} (chain 1990)`);
   ctx.say(`  to         ${checksum(ins.creditorWallet)}`);
   ctx.say(`  invoice    ${formatQusdc(ins.amount)} QUSDC${view ? `, ${formatQusdc(view.allocated)} allocated so far` : ""}`);

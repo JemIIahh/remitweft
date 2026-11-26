@@ -14,11 +14,11 @@ RemitWeft zero-funds rehearsal
 
 
 
-    ok: single-file bundle with shebang: 481711 bytes, runs on bare Node v22.22.2
+    ok: single-file bundle with shebang: 486718 bytes, runs on bare Node v22.22.2
 
 ==> [2] start anvil (chain id 1990, paris) on http://127.0.0.1:8545
     ok: chain id = 1990
-    anvil pid 84357 (will be stopped by exact PID on exit)
+    anvil pid 20172 (will be stopped by exact PID on exit)
 
 ==> [3] put MockQUSDC (LOCAL REHEARSAL ONLY) at the pinned QUSDC address and fund the treasury with 100 QUSDC
     $ cast rpc anvil_setCode 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 <MockQUSDC runtime, 2806 hex chars>
@@ -36,7 +36,7 @@ RemitWeft zero-funds rehearsal
 
 ==> [6] init: ledger owned by the treasury, payer = signer = treasury, verifier = the deployed ReportAnchor, mode mainnet (as in the real run; anvil answers as chain 1990)
     $ remitweft init --owner 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --payer 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --signer 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --verifier 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 --salt 0xabababababababababababababababababababababababababababababababab --mode mainnet
-Ledger created: remitweft.ledger.json
+Ledger created: $WORK/remitweft.ledger.json
   ledgerId  0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de
   salt      0xabababababababababababababababababababababababababababababababab
   owner     0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266   (only this address can anchor reports for this ledger)
@@ -83,6 +83,8 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
           cast send 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "bindPayer(bytes32)" 0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de --rpc-url http://127.0.0.1:8545 --private-key $TREASURY_KEY
         
         When it has 2 confirmations, check: remitweft payer status
+        Or read it yourself (must print 0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de):
+          cast call 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "ledgerOfPayer(address)(bytes32)" 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --rpc-url http://127.0.0.1:8545
     ok: bind says it is permanent contains [PERMANENT]
     $ (running the printed line)
     sent tx 0x30e98f96ba3e9082c03ad17fa78d9f916292b8bd23a9052ec02584788756e606
@@ -206,7 +208,7 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
         
         TOTALS  due 15.00 · allocated 5.00 · outstanding 10.00 · transferred 10.00 · unallocated on chain 5.00
         ISSUES  none
-        To resolve an ambiguous transfer a signer must choose the invoice: remitweft allocate request --invoice <id> --event <txHash>:<logIndex> --amount <QUSDC>
+        To resolve an ambiguous transfer a signer must choose the invoice: remitweft allocate request --invoice-key <invoiceKey> --event <txHash>:<logIndex> --amount <QUSDC>
     ok: INV-A status = unresolved
     ok: INV-B status = unresolved
     ok: INV-P status = settled
@@ -286,29 +288,29 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
 ==> [16] report build: seq and previous hash come from the contract on the node; then run the printed anchor command
     $ remitweft report build --rpc http://127.0.0.1:8545 --out report.json --cast-signer='--private-key $TREASURY_KEY'
         Report built: report.json   (mode mainnet)
-          hash      0x10f2aae53770b79124849434da573bef7941534133b4a42573514c3e1b3fb13a   (keccak256 of the file's exact bytes)
+          hash      0x5e49ac47c33b81481467270a50b5e71b10255f17905463fad18785206d72351e   (keccak256 of the file's exact bytes)
           seq       1   read from the contract at block 14 (1 RPC): latestSeq 0
           prev      none (first report in this ledger)
           contents  3 invoices, 3 transfers, 1 signed allocation, 2 chain references
           invoices  INV-A settled, INV-B outstanding, INV-P settled
         Anchor it from the ledger owner 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (the ledger id is derived from the sender, so any other account writes to a different ledger). This spends gas:
-          cast send 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "anchor(bytes32,bytes32,uint64)" 0xabababababababababababababababababababababababababababababababab 0x10f2aae53770b79124849434da573bef7941534133b4a42573514c3e1b3fb13a 1 --rpc-url http://127.0.0.1:8545 --private-key $TREASURY_KEY
-        After 2 confirmations, read it back (must print 0x10f2aae53770b79124849434da573bef7941534133b4a42573514c3e1b3fb13a):
+          cast send 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "anchor(bytes32,bytes32,uint64)" 0xabababababababababababababababababababababababababababababababab 0x5e49ac47c33b81481467270a50b5e71b10255f17905463fad18785206d72351e 1 --rpc-url http://127.0.0.1:8545 --private-key $TREASURY_KEY
+        After 2 confirmations, read it back (must print 0x5e49ac47c33b81481467270a50b5e71b10255f17905463fad18785206d72351e):
           cast call 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "anchorOf(bytes32,uint64)(bytes32)" 0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de 1 --rpc-url http://127.0.0.1:8545
         Then verify: pnpm verify report.json
     ok: first report contains [seq       1]
     ok: no predecessor contains [prev      none]
-    ok: hash = keccak256 of the exact bytes of report.json = 0x10f2aae53770b79124849434da573bef7941534133b4a42573514c3e1b3fb13a
+    ok: hash = keccak256 of the exact bytes of report.json = 0x5e49ac47c33b81481467270a50b5e71b10255f17905463fad18785206d72351e
     ok: report mode = mainnet
     $ (running the printed anchor line)
-    anchor tx 0x6b2692436531eda2daae9e9ef9248e29f7d0d5de17f239a16e8c0a65e8b852e2
-    ok: cast call anchorOf(ledgerId, 1) = 0x10f2aae53770b79124849434da573bef7941534133b4a42573514c3e1b3fb13a
+    anchor tx 0x8e55444888039679fc416ac340fa09bf18c1e1af38e2e6c8b2c4cb78ee981971
+    ok: cast call anchorOf(ledgerId, 1) = 0x5e49ac47c33b81481467270a50b5e71b10255f17905463fad18785206d72351e
     ok: cast call latestSeq(ledgerId) = 1
 
 ==> [17] a second report build now reads seq 2 and prevReportHash = the anchored hash (chain pick, no transaction sent)
     ok: second report contains [seq       2]
-    ok: predecessor contains [prev      0x10f2aae53770b79124849434da573bef7941534133b4a42573514c3e1b3fb13a]
-    ok: report2.prevReportHash = 0x10f2aae53770b79124849434da573bef7941534133b4a42573514c3e1b3fb13a
+    ok: predecessor contains [prev      0x5e49ac47c33b81481467270a50b5e71b10255f17905463fad18785206d72351e]
+    ok: report2.prevReportHash = 0x5e49ac47c33b81481467270a50b5e71b10255f17905463fad18785206d72351e
 
 ==> [18] negative act: a second ledger; sign a payment that carries INV-P's reference to INV-A BEFORE INV-P is imported
     $ remitweft init (a second ledger, same wallets, another salt)
@@ -363,8 +365,8 @@ REHEARSAL PASS: 67 checks
   payer binding     report build refused while unbound; bindPayer (0x30e98f96ba3e9082c03ad17fa78d9f916292b8bd23a9052ec02584788756e606) then bound_here; a 2nd bind refused; bound_elsewhere in a 2nd ledger
   negative act      PENDING (the engine does not apply chain references first yet): NOT exercised in this run
   real verifier     PENDING (no --anchor flag yet): NOT exercised in this run
-  anchored report   0x10f2aae53770b79124849434da573bef7941534133b4a42573514c3e1b3fb13a (seq 1), anchorOf == report hash, keccak256(report.json) == hash
+  anchored report   0x5e49ac47c33b81481467270a50b5e71b10255f17905463fad18785206d72351e (seq 1), anchorOf == report hash, keccak256(report.json) == hash
 ================================================================================
 
-stopped the anvil this script started (pid 84357)
+stopped the anvil this script started (pid 20172)
 work directory (ledger, requests, report, anvil log): $WORK

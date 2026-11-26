@@ -57,7 +57,8 @@ describe("payer bind (prints, never sends)", () => {
     expect(j.commands).toHaveLength(2);
     expect(j.commands[0].castCommand).toContain(`"bindPayer(bytes32)" ${STD_LEDGER_ID}`);
     expect(j.commands[0].castCommand).toContain("--account <keystore>");
-    expect(j.readBackCommand).toContain("ledgerOfPayer(address)(bytes32)");
+    expect(j.readBackCommands).toHaveLength(2);
+    for (const c of j.readBackCommands as string[]) expect(c).toMatch(/^cast call 0x[0-9a-fA-F]{40} "ledgerOfPayer\(address\)\(bytes32\)" 0x[0-9a-fA-F]{40} --rpc-url /);
   });
 });
 
@@ -116,6 +117,72 @@ describe("status warns when a payer is not bound", () => {
     expect(r.code).toBe(0); // a warning, not a ledger inconsistency
   });
 
+  describe("a failed read degrades to one plain line and never fails status or hides the ledger", () => {
+    async function twoInvoiceLedger(init: string[] = []): Promise<Env> {
+      const env = makeEnv();
+      await env.init(init);
+      env.write("two.xml", TWO_EQUAL);
+      await env.run(["import", "two.xml", "--source", "sample"]);
+      return env;
+    }
+
+    it("RPC down: exactly one 'could not check payer binding: <reason>' line, same exit code as --offline, tables intact", async () => {
+      const env = await twoInvoiceLedger();
+      const offline = await env.run(["status", "--offline"]);
+      withBindings(env, () => "rpc-down");
+      const r = await env.run(["status"]);
+      expect(r.code).toBe(offline.code);
+      expect(r.err).toBe("");
+      expect(r.out.match(/could not check payer binding:/g)).toHaveLength(1);
+      expect(r.out).toMatch(/could not check payer binding: .+\[rpc_unavailable\]/);
+      expect(r.out).not.toContain("WARNING payer binding");
+      expect(r.out).not.toContain("payer_not_bound"); // we do not know that it is unbound, so we do not say so
+      for (const want of ["INVOICES", "INV-A", "INV-B", "TRANSFERS"]) expect(r.out).toContain(want);
+      // everything below the binding line is the same as without the check
+      expect(r.out.split("\n").slice(r.out.split("\n").findIndex((l) => l.startsWith("INVOICES")))).toEqual(
+        offline.out.split("\n").slice(offline.out.split("\n").findIndex((l) => l.startsWith("INVOICES"))),
+      );
+    });
+
+    it("two payers failing the same way still give one line; --json marks them unreadable and keeps the view", async () => {
+      const env = await twoInvoiceLedger(["--payer", SECOND]);
+      withBindings(env, () => "rpc-down");
+      expect((await env.run(["status"])).out.match(/could not check payer binding:/g)).toHaveLength(1);
+      const j = (await env.run(["status", "--json"])).json();
+      expect(j.payerBindings.map((b: { state: string }) => b.state)).toEqual(["unreadable", "unreadable"]);
+      expect(j.view.invoices).toHaveLength(2);
+    });
+
+    it("one payer unbound and one unreadable: the WARNING for the first, one plain line for the second", async () => {
+      const env = await twoInvoiceLedger(["--payer", SECOND]);
+      withBindings(env, (p) => (p === PAYER ? null : "rpc-down"));
+      const r = await env.run(["status"]);
+      expect(r.out).toContain("WARNING payer binding:");
+      expect(r.out.match(/payer_not_bound/g)).toHaveLength(1);
+      expect(r.out.match(/could not check payer binding:/g)).toHaveLength(1);
+      expect(r.out).toContain("INVOICES");
+    });
+
+    it("a reader that cannot even be built (a bad --rpc) is the same one line, not a crash", async () => {
+      const env = await twoInvoiceLedger();
+      env.deps.makeReader = () => {
+        throw new Error("--rpc must be an http(s) URL");
+      };
+      const r = await env.run(["status", "--rpc", "nonsense"]);
+      expect(r.err).toBe("");
+      expect(r.out).toContain("could not check payer binding: --rpc must be an http(s) URL");
+      expect(r.out).toContain("INV-A");
+    });
+
+    it("report build still refuses on a failed read (it cannot anchor what it could not check) and says why in the same words", async () => {
+      const env = await twoInvoiceLedger();
+      withBindings(env, () => "rpc-down");
+      const r = await env.run(["report", "build", "--seq", "1", "--out", "never.json"]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("could not check payer binding:");
+    });
+  });
+
   it("--offline never touches the chain and says it did not check", async () => {
     const env = makeEnv();
     await env.init();
@@ -167,7 +234,7 @@ describe("report build needs every payer bound", () => {
     withBindings(env, () => "rpc-down");
     const b = await env.run(["report", "build", "--seq", "1"]);
     expect(b.code).toBe(1);
-    expect(b.err).toContain("could not read the binding");
+    expect(b.err).toContain("could not check payer binding:");
   });
 
   it("--allow-unbound builds it with a loud warning, and --json carries the warning", async () => {

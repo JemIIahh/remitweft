@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { cleanOutput } from "./shell.js";
 import { run } from "./cli.js";
 import { realDeps } from "./context.js";
 
@@ -13,7 +14,7 @@ run(process.argv.slice(2), realDeps()).then(
     process.exitCode = code;
   },
   (e) => {
-    process.stderr.write(`error: ${e instanceof Error ? e.message : String(e)}\n`);
+    process.stderr.write(cleanOutput(`error: ${e instanceof Error ? e.message : String(e)}\n`));
     process.exitCode = 70;
   },
 );

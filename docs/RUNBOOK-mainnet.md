@@ -247,10 +247,12 @@ Explorer pages: `https://mainnet.qie.digital/tx/<hash>` for each transaction has
 A payment that carries an invoice's reference always counts for that invoice, and a signature can never take it away (SPEC §6.2). If you signed a payment for invoice A *before* invoice B (whose reference the payment carries) was imported, then importing B displaces your signature. `remitweft status` says so in plain words:
 
 ```text
-Signature for INV-A is displaced: this payment carries INV-B's reference. Withdraw it with `remitweft allocate remove --invoice INV-A --event <tx>:<log>`.
+Signature for INV-A is displaced: this payment carries INV-B's reference. Withdraw it with `remitweft allocate remove --invoice-key 0x<64 hex digits> --event <tx>:<log>`.
 ```
 
 Until you withdraw it, `report build` refuses (`reference_displaced`). Run the printed `allocate remove` command: it withdraws only a signed allocation from your draft (never a chain reference), and a report you already anchored is unaffected. The rehearsal does exactly this.
+
+The command names the invoice by its key, not its free-text id: ids come from the file you imported and may contain characters a shell treats as code, so no printed command contains one. The key is `0x` plus 64 hex digits (`remitweft status --json` shows each invoice's `invoiceKey`); the printed line already has the right one.
 
 ## What can go wrong
 

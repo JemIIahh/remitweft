@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { clean } from "./shell.js";
 import {
   ReportFormatError, createLedger, fromReport, parseReport, toReport,
   type Hex32, type LedgerState, type Report,
@@ -42,16 +43,16 @@ export function serializeWorkspace(state: LedgerState): string {
 
 export function readWorkspace(path: string): LedgerState {
   if (!existsSync(path)) {
-    throw new CliError(`no ledger workspace at ${path}. Create one with \`remitweft init\` (or point --ledger-file at it).`, { code: "no_workspace" });
+    throw new CliError(`no ledger workspace at ${clean(path)}. Create one with \`remitweft init\` (or point --ledger-file at it).`, { code: "no_workspace" });
   }
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(path, "utf8"));
   } catch {
-    throw new CliError(`${path} is not valid JSON, so it is not a RemitWeft workspace.`, { code: "bad_workspace" });
+    throw new CliError(`${clean(path)} is not valid JSON, so it is not a RemitWeft workspace.`, { code: "bad_workspace" });
   }
   if (typeof raw !== "object" || raw === null || (raw as WorkspaceFile).schema !== WORKSPACE_SCHEMA) {
-    throw new CliError(`${path} is not a RemitWeft workspace (expected schema "${WORKSPACE_SCHEMA}"). A finished report.json cannot be used as a workspace.`, { code: "bad_workspace" });
+    throw new CliError(`${clean(path)} is not a RemitWeft workspace (expected schema "${WORKSPACE_SCHEMA}"). A finished report.json cannot be used as a workspace.`, { code: "bad_workspace" });
   }
   try {
     const report = parseReport(JSON.stringify((raw as WorkspaceFile).report));
@@ -60,7 +61,7 @@ export function readWorkspace(path: string): LedgerState {
     return state;
   } catch (e) {
     const why = e instanceof ReportFormatError || e instanceof Error ? e.message : String(e);
-    throw new CliError(`${path} is damaged: ${why}`, { code: "bad_workspace" });
+    throw new CliError(`${clean(path)} is damaged: ${why}`, { code: "bad_workspace" });
   }
 }
 
