@@ -216,7 +216,7 @@ export function LedgerBoard({ view, flash, rejection, onInvoice, onEvent, onPair
                   : cs.kind === "displaced"
                     ? `${pair}: a signed allocation here is not counted (${CONFLICT_WORD[conflictOf(cs.displaced[0] ?? {}) ?? "other"].toLowerCase()}). Open it to withdraw.`
                     : cs.kind === "allocated"
-                      ? `${pair}: ${formatQusdc(cs.amount)} QUSDC assigned, ${cs.labels.join(" and ")}${cs.displaced.length > 0 ? ", and a displaced signature to withdraw" : ""}. Open evidence.`
+                      ? `${pair}: ${formatQusdc(cs.amount)} QUSDC assigned, ${cs.labels.join(" and ")}${cs.displaced.length > 0 ? ", and a signature that is not counted, to withdraw" : ""}. Open evidence.`
                     : cs.kind === "hint"
                       ? `${pair}: could fit, but that is a hint, not evidence. Open details.`
                       : `${pair}: no link. Open details.`;

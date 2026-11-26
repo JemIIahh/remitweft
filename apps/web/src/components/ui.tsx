@@ -553,6 +553,25 @@ export function Notice({ tone = "plain", icon, children, className = "" }: { ton
   );
 }
 
+/**
+ * A shell command that wraps between its words and never inside one: "--fixture" stays whole.
+ * The text a person selects is the command, unchanged.
+ */
+export function CommandText({ text }: { text: string }) {
+  const words = text.split(" ");
+  return (
+    <>
+      {words.map((word, i) => (
+        <span key={i}>
+          {/* a box of its own: it moves to the next line whole, and breaks only if it is wider than the line */}
+          <span className="inline-block max-w-full align-top wrap-anywhere">{word}</span>
+          {i < words.length - 1 ? " " : null}
+        </span>
+      ))}
+    </>
+  );
+}
+
 // ---- Page furniture ----------------------------------------------------------------------------
 
 /** A numbered section's head: "01  Invoices", a hairline to the right edge, and a few words at its end. */

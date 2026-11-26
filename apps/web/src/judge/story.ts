@@ -76,10 +76,10 @@ export function stepMessage(action: ActionKind, { view, rejection, report }: Ste
       return { head: "Change one thing.", body: "Pick a tamper below. The verifier runs on a modified copy, and your ledger is never changed.", tone: "plain" };
     }
 
-    case "verify-bundled":
+    case "download-pair":
       return {
         head: "Don't take our word for it.",
-        body: "This scenario ships with the repository as a report and its recorded chain. Verify that pair in the browser, or with the command line.",
+        body: "Save the report and the chain file it was checked against, then run one command. It runs the same checks as this page.",
         tone: "plain",
       };
   }

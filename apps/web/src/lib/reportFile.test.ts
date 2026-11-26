@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { engine } from "../engine";
 import { ANCHOR_NOT_DEPLOYED, TRUST_MEANING, TRUST_WORD, anchorAddress, trustedAnchor } from "./anchor";
-import { classifyFile, parseReportFile } from "./reportFile";
+import { chainFileOf, classifyFile, pairSavedNote, parseReportFile } from "./reportFile";
 
 describe("parseReportFile", () => {
   it("reads the report the app downloads", async () => {
@@ -60,5 +60,36 @@ describe("the trusted anchor", () => {
       expect(TRUST_WORD[trust].length).toBeGreaterThan(3);
       expect(TRUST_MEANING[trust].endsWith(".")).toBe(true);
     }
+  });
+});
+
+describe("a fixture ledger's pair of files", () => {
+  it("is the session's report and its chain file: together VALID, the report alone not", async () => {
+    const session = await engine.open("S6");
+    const chain = chainFileOf(session);
+    expect(chain).not.toBeNull();
+    expect(classifyFile("chain.json", chain!)).toBe("chain");
+    const report = `${JSON.stringify(session.report(), null, 2)}\n`;
+    expect(classifyFile("report.json", report)).toBe("report");
+    expect((await engine.verifyReportText(report, { chainFixtureText: chain! })).verdict).toBe("valid");
+    expect((await engine.verifyReportText(report)).verdict).not.toBe("valid");
+  });
+  it("is absent where a session has no chain file, and never throws", () => {
+    expect(chainFileOf(null)).toBeNull();
+    expect(chainFileOf({})).toBeNull();
+    expect(chainFileOf({ chainFixtureText: () => null })).toBeNull();
+    expect(chainFileOf({ chainFixtureText: () => "  " })).toBeNull();
+    expect(
+      chainFileOf({
+        chainFixtureText: () => {
+          throw new Error("no");
+        },
+      }),
+    ).toBeNull();
+  });
+  it("says which file is still missing, and which to save again after a change", () => {
+    expect(pairSavedNote("report.json", { saved: false, stale: false })).toBe("Saved report.json. Save chain.json too: the command reads both.");
+    expect(pairSavedNote("chain.json", { saved: true, stale: false })).toBe("Saved chain.json. With report.json, that is the pair the command reads.");
+    expect(pairSavedNote("chain.json", { saved: true, stale: true })).toBe("Saved chain.json. The ledger changed since report.json was saved: save that again, so the two match.");
   });
 });

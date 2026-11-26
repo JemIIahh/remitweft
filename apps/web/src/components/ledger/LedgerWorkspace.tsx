@@ -161,11 +161,7 @@ export function LedgerWorkspace({ ledger: w, aside }: { ledger: Ledger; aside: R
           </div>
           <div className="grid grid-cols-1 gap-4">
             <TamperCards active={report?.tampered?.kind} disabled={w.verify.phase === "running" || !session} hasSigned={hasSigned} pulse={w.pulseTamper > 0} onTamper={(kind) => void w.runTamper(kind)} />
-            <CliCard
-              onDownload={w.downloadReport}
-              fixture={info?.mode === "local-fixture"}
-              {...(info?.mode === "local-fixture" ? { downloadNote: "The report made on this page is a fixture with no chain file of its own: this page can check it, and it is there to be read." } : {})}
-            />
+            <CliCard onDownload={w.downloadReport} onDownloadChain={w.hasChainFile ? w.downloadChain : undefined} fixture={info?.mode === "local-fixture"} />
           </div>
         </div>
       </section>

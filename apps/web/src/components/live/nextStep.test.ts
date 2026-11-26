@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Address, AllocationView, EventView, InvoiceView, LedgerView } from "@remitweft/core";
+import type { Address, AllocationView, EventView, Hex16, Hex32, InvoiceView, LedgerView } from "@remitweft/core";
+import { buildPain001 } from "../../engine/sample-pain001";
 import { boardCells } from "../board/boardModel";
 import { CONFLICT_WORD, cellState, conflictOf, invoiceEvidenceLabel } from "../../lib/status";
 import { HEADLINE_ATTACKS, failedCodes } from "../../lib/verify";
@@ -99,13 +100,71 @@ describe("nextStep, on the real workspace", () => {
     expect(r.state().anchoring.status).toBe("off");
   });
 
-  it("puts a displaced signature before everything else", async () => {
+  it("reaches a displaced signature for real: signed first, then the invoice the payment names is imported", async () => {
+    const r = rig();
+    const UETR = "7c1d9e52-3a4b-4f60-9d21-5e8a0b6c4f13";
+    const TX = ("0x" + "b2".repeat(32)) as Hex32;
+    // a payment that carries a reference to an invoice this ledger does not hold yet
+    r.qie.addTransfer({ txHash: TX, from: r.qie.address, to: SUPPLIER as Address, value: 25_000_000n, uetr: `0x${UETR.replace(/-/g, "")}` as Hex16 });
+    await r.actions().connect();
+    r.actions().createLedger();
+    await r.actions().useSample({ ...SAMPLE, lines: [{ id: "INV-2041", amount: "25" }] });
+    expect((await r.actions().addTransfer(TX)).ok).toBe(true);
+    r.actions().dismissOperation();
+    const ev = r.state().view!.events[0]!;
+    expect((await r.actions().allocate(key(r.state(), "INV-2041"), ev.eventKey, "25000000")).ok).toBe(true);
+    r.actions().dismissOperation();
+    expect(r.state().displaced).toEqual([]);
+    expect(cellState(r.state().view!.invoices[0]!, ev)).toMatchObject({ kind: "allocated", labels: ["SIGNER"] });
+
+    const xml = buildPain001({
+      msgId: "RW-REFERENCED",
+      debtorName: "Your treasury",
+      debtorWallet: r.qie.address,
+      createdAt: "2026-11-26T10:00:00Z",
+      groups: [{ pmtInfId: "PMT-R", rows: [{ pmtInfId: "PMT-R", endToEndId: "INV-2050", uetr: UETR, creditorName: "Kestrel Textiles Ltd", creditorWallet: SUPPLIER, amount: 25_000_000n }] }],
+    });
+    expect((await r.actions().importXml(xml)).ok).toBe(true);
+    r.actions().dismissOperation();
+
+    const s = r.state();
+    expect(s.displaced).toHaveLength(1);
+    expect(s.displaced[0]).toMatchObject({ reason: "reference_displaced", invoiceKey: key(s, "INV-2041"), amount: "25000000" });
+    expect(s.displaced[0]!.plain).toContain("INV-2041");
+    // the next card puts it before everything else and gives the rule; the notice says which signature, in the workspace's sentence
+    const step = nextStep(s);
+    expect(step).toMatchObject({ id: "displaced", head: "A signature no longer counts.", code: "reference_displaced", action: { kind: "withdraw" }, tone: "bad" });
+    expect(step.body).toContain("wins over a signer's word");
+    // on the board the payment's own invoice holds the crossing, and the signature's crossing is struck out
+    const seen = s.view!.events[0]!;
+    const cell = (id: string) => cellState(s.view!.invoices.find((i) => i.endToEndId === id)!, seen);
+    expect(cell("INV-2050")).toMatchObject({ kind: "allocated", amount: 25000000n, labels: ["CHAIN"] });
+    expect(cell("INV-2041")).toMatchObject({ kind: "displaced", amount: 0n, labels: [] });
+    expect(conflictOf(cell("INV-2041").displaced[0]!)).toBe("reference_displaced");
+    expect(s.gates.buildReport).toMatchObject({ ok: false, code: "allocation_displaced" });
+
+    expect(r.actions().withdrawAllocation(s.displaced[0]!.digest).ok).toBe(true);
+    expect(r.state().displaced).toEqual([]);
+    expect(cell("INV-2041").kind).toBe("displaced"); // the old view, untouched
+    expect(cellState(r.state().view!.invoices.find((i) => i.endToEndId === "INV-2041")!, seen).kind).toBe("empty");
+    expect(nextStep(r.state()).id).not.toBe("displaced");
+    expect(r.state().gates.buildReport).not.toMatchObject({ code: "allocation_displaced" });
+  });
+
+  it("says why a signature stopped counting when the page never offered a way to make it: over a cap", async () => {
     const r = rig();
     await r.actions().connect();
     r.actions().createLedger();
     await r.actions().useSample(SAMPLE);
-    const state: WorkspaceState = { ...r.state(), displaced: [{ digest: ("0x" + "d1".repeat(32)) as `0x${string}`, invoiceKey: key(r.state(), "INV-2041"), eventKey: "1990:0x:0x:0", amount: "25000000", plain: "It no longer counts." }] };
-    expect(nextStep(state)).toMatchObject({ id: "displaced", head: "A signature no longer counts.", body: "It no longer counts.", action: { kind: "withdraw" }, tone: "bad" });
+    const one = { digest: ("0x" + "d1".repeat(32)) as Hex32, invoiceKey: key(r.state(), "INV-2041"), eventKey: "1990:0x:0x:0", amount: "25000000" };
+    const over: WorkspaceState = { ...r.state(), displaced: [{ ...one, reason: "over_cap", plain: "It does not fit." }] };
+    const step = nextStep(over);
+    expect(step).toMatchObject({ id: "displaced", head: "A signature no longer counts.", code: "over_cap", action: { kind: "withdraw" }, tone: "bad" });
+    expect(step.body).toContain("No payment reference is involved");
+    expect(step.body).not.toContain("wins over");
+    // an older workspace that names no reason is read as a reference's doing, as before
+    expect(nextStep({ ...r.state(), displaced: [{ ...one, plain: "It no longer counts." }] })).toMatchObject({ id: "displaced", code: "reference_displaced" });
+    expect(nextStep({ ...over, displaced: [...over.displaced, { ...one, digest: ("0x" + "d2".repeat(32)) as Hex32, plain: "x" }] }).head).toBe("2 signatures no longer count.");
   });
 });
 

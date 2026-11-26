@@ -5,7 +5,7 @@ import { checksum, formatQusdc, shortHex, splitEventKey } from "../lib/format";
 import { CONFLICT_TEXT, cellState, conflictOf, eventStatusInfo, invoiceEvidenceLabel, invoiceStatusInfo, isDisplaced } from "../lib/status";
 import { DisplacedChip } from "./ledger/cards";
 import type { AllocatePreset, DrawerTarget } from "../state/useLedger";
-import { Amount, DialogHead, DotChip, EvidenceChip, Fact, Hash, Icon, MICRO, Notice, PRIMARY, PRIMARY_SM, SECONDARY_SM, StatusChip, useDialog } from "./ui";
+import { Amount, DialogHead, DotChip, EvidenceChip, Fact, Hash, Icon, MICRO, Notice, PRIMARY, PRIMARY_SM, SECONDARY, SECONDARY_SM, StatusChip, useDialog } from "./ui";
 
 /** What the drawer needs to know about the ledger it shows: a fixture or mainnet, and who may sign. */
 export type DrawerInfo = Pick<SessionInfo, "mode" | "authorizedSigners">;
@@ -52,6 +52,14 @@ const HintTag = () => (
     Hint, not evidence
   </span>
 );
+
+/** One heading for the signatures at a crossing that count for nothing: by a reference, over a cap, or both. */
+function uncountedTitle(list: AllocationView[]): string {
+  const kinds = new Set(list.map((a) => conflictOf(a)));
+  if (kinds.size === 1 && kinds.has("reference_displaced")) return "Displaced by a chain reference";
+  if (kinds.size === 1 && kinds.has("over_cap")) return "Signed, and over a cap";
+  return "Signed, and not counted";
+}
 
 function AllocationCard({ a, view, info, onWithdraw }: { a: AllocationView; view: LedgerView; info: DrawerInfo; onWithdraw?: Props["onWithdraw"] }) {
   const inv = view.invoices.find((i) => i.invoiceKey === a.invoiceKey);
@@ -333,7 +341,7 @@ function PairBody({ inv, ev, view, info, onOpen, onAllocate, onWithdraw }: { inv
         </Section>
       ) : null}
       {cs.displaced.length > 0 ? (
-        <Section title={conflictOf(cs.displaced[0] ?? {}) === "reference_displaced" ? "Displaced by a chain reference" : "Signed, and not counted"} aside={<DisplacedChip count={cs.displaced.length} kind={conflictOf(cs.displaced[0] ?? {}) ?? "other"} />}>
+        <Section title={uncountedTitle(cs.displaced)} aside={<DisplacedChip count={cs.displaced.length} kind={conflictOf(cs.displaced[0] ?? {}) ?? "other"} />}>
           <ul className="grid grid-cols-1 gap-3">
             {cs.displaced.map((a, i) => (
               <AllocationCard key={i} a={a} view={view} info={info} onWithdraw={onWithdraw} />
@@ -362,7 +370,7 @@ function PairBody({ inv, ev, view, info, onOpen, onAllocate, onWithdraw }: { inv
         </Section>
       ) : null}
       <div>
-        <button type="button" className={PRIMARY} onClick={() => onAllocate({ invoiceKey: inv.invoiceKey, eventKey: ev.eventKey })}>
+        <button type="button" className={cs.displaced.length > 0 ? SECONDARY : PRIMARY} onClick={() => onAllocate({ invoiceKey: inv.invoiceKey, eventKey: ev.eventKey })}>
           <Icon name="pen" size={14} />
           Allocate
         </button>

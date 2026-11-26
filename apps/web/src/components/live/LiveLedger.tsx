@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import type { ImportResult, VerifyReport } from "../../engine";
 import { TRUST_MEANING } from "../../lib/anchor";
 import { checksum, explorerTx, plural } from "../../lib/format";
+import { prefersReducedMotion } from "../WeaveCanvas";
 import type { AllocatePreset, DrawerTarget } from "../../state/useLedger";
 import type { Gate, Outcome, PayerBinding, Workspace, WorkspaceState } from "../../workspace/api";
 import { AllocateDialog, type AllocateOutcome, type LiveAllocate } from "../AllocateDialog";
@@ -24,18 +25,29 @@ const BINDING_DOT: Record<PayerBinding, string> = { unknown: "bg-current opacity
 const BINDING_INK: Record<PayerBinding, string> = { unknown: "text-muted", unbound: "text-hint", "bound-here": "text-bone", "bound-elsewhere": "text-bad" };
 
 /** A button that says why it is closed: the gate's own sentence sits under it. */
-function Gated({ gate, children, className = "" }: { gate: Gate; children: ReactNode; className?: string }) {
+/** A control with, when it is closed, the reason under it. `reason` replaces the gate's sentence where the page already says it in full. */
+function Gated({ gate, children, reason, className = "" }: { gate: Gate; children: ReactNode; reason?: ReactNode; className?: string }) {
   return (
     <div className={`grid grid-cols-1 justify-items-start gap-2 ${className}`}>
       {children}
       {gate.ok ? null : (
         <p data-testid="gate-reason" data-code={gate.code} className="flex max-w-md items-start gap-2 text-[13px] leading-relaxed text-muted">
           <Icon name="alert" size={13} className="mt-[3px] text-hint" />
-          {gate.plain}
+          <span>{reason ?? gate.plain}</span>
         </p>
       )}
     </div>
   );
+}
+
+const DISPLACED_NOTICE_ID = "displaced-notice";
+
+/** Brings the notice that lists the signatures to withdraw into view, and puts the keyboard there. */
+function showDisplaced() {
+  const el = document.getElementById(DISPLACED_NOTICE_ID);
+  if (!el) return;
+  el.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+  el.focus({ preventScroll: true });
 }
 
 /** The strip that says, wherever the live ledger is shown, that what is sent from here is real. */
@@ -426,6 +438,20 @@ function AddTransfer({ gate, busy, onAdd, inputRef }: { gate: Gate; busy: boolea
 function ReportPanel({ state, busy, onBuild, onAnchor, onDownload }: { state: WorkspaceState; busy: boolean; onBuild(): void; onAnchor(): void; onDownload(): void }) {
   const draft = state.reportDraft;
   const { anchoring, gates } = state;
+  const uncounted = state.displaced.length;
+  // The notice above the board already says which signature and why: here, only that it is in the way.
+  const buildReason =
+    !gates.buildReport.ok && gates.buildReport.code === "allocation_displaced" && uncounted > 0 ? (
+      <>
+        {uncounted === 1 ? "A signature no longer counts" : `${uncounted} signatures no longer count`}, so no report can be built.{" "}
+        <button type="button" onClick={showDisplaced} data-testid="show-displaced" className="text-bone underline decoration-bone/40 underline-offset-4 transition-colors hover:decoration-bone motion-reduce:transition-none">
+          Withdraw {uncounted === 1 ? "it" : "them"} first
+        </button>
+        .
+      </>
+    ) : undefined;
+  // Anchoring waits on the same thing as building whenever nothing of its own is in the way: say it once.
+  const sameReason = !gates.anchor.ok && !gates.buildReport.ok && gates.anchor.code === gates.buildReport.code && gates.anchor.plain === gates.buildReport.plain;
   return (
     <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]" data-testid="report-panel">
       <div className={`${CARD} grid grid-cols-1 gap-5 p-5 sm:p-7`}>
@@ -466,7 +492,7 @@ function ReportPanel({ state, busy, onBuild, onAnchor, onDownload }: { state: Wo
         ) : null}
       </div>
       <div className={`${CARD} grid grid-cols-1 content-start gap-4 p-5`}>
-        <Gated gate={gates.buildReport}>
+        <Gated gate={gates.buildReport} reason={buildReason}>
           <button type="button" className={draft ? SECONDARY_SM : PRIMARY_SM} disabled={busy || !gates.buildReport.ok} onClick={onBuild} data-testid="build-report">
             <Icon name="doc" size={13} />
             {draft ? "Build it again" : "Build the report"}
@@ -479,7 +505,7 @@ function ReportPanel({ state, busy, onBuild, onAnchor, onDownload }: { state: Wo
           </p>
         ) : (
           <div className="border-t border-line pt-4">
-            <Gated gate={gates.anchor}>
+            <Gated gate={gates.anchor} reason={sameReason ? "For the same reason." : undefined}>
               <button type="button" className={PRIMARY_SM} disabled={busy || !gates.anchor.ok} onClick={onAnchor} data-testid="anchor">
                 <Icon name="chain" size={13} />
                 Anchor on QIE
@@ -587,6 +613,45 @@ function Details({ state, onSetAnchor, onReset }: { state: WorkspaceState; onSet
 }
 
 /** "Make a sample file": the import window's extra form on a live ledger. What it builds is IMPORTED like any other file. */
+/**
+ * A draft saved in this browser that could not be opened. It is still there (nothing is destroyed
+ * unasked), so the notice that tells the person to reset it also carries the way to do it.
+ */
+function DraftProblem({ draft, onReset }: { draft: WorkspaceState["draft"]; onReset(): void }) {
+  const [sure, setSure] = useState(false);
+  if (!draft.problem) return null;
+  return (
+    <Notice tone="hint" icon="alert">
+      <div data-testid="draft-problem" data-code={draft.problemCode ?? ""} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <p className="max-w-3xl">{draft.problem}</p>
+        {!draft.canReset ? null : sure ? (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <p className="text-[13.5px] text-bone">Remove it from this browser? Nothing on chain is affected.</p>
+            <button
+              type="button"
+              className={SECONDARY_SM}
+              data-testid="draft-reset-confirm"
+              onClick={() => {
+                setSure(false);
+                onReset();
+              }}
+            >
+              Remove it
+            </button>
+            <button type="button" className={SECONDARY_SM} onClick={() => setSure(false)}>
+              Keep it
+            </button>
+          </div>
+        ) : (
+          <button type="button" className={SECONDARY_SM} data-testid="draft-reset" onClick={() => setSure(true)}>
+            Reset the saved draft
+          </button>
+        )}
+      </div>
+    </Notice>
+  );
+}
+
 function SampleForm({ onUse }: { onUse(spec: { supplierName: string; supplierWallet: string; lines: Array<{ id: string; amount: string }> }): Promise<Outcome<object>> }) {
   const [name, setName] = useState("");
   const [wallet, setWallet] = useState("");
@@ -790,11 +855,13 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
         Import what you instructed, add the payments that settled it, and sign only what the chain cannot say. Nothing here is a fixture.
       </PageHead>
 
-      {state.draft.problem ? (
-        <Notice tone="hint" icon="alert">
-          {state.draft.problem}
-        </Notice>
-      ) : null}
+      <DraftProblem
+        draft={state.draft}
+        onReset={() => {
+          actions.reset();
+          say("ok", "The saved draft was removed from this browser.");
+        }}
+      />
 
       {walletReady ? null : (
         <WalletGate
@@ -815,14 +882,14 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
       {ledger && view ? (
         <>
           {state.displaced.length > 0 ? (
-            <div role="alert" data-testid="displaced-notice" className="grid grid-cols-1 gap-3 rounded-2xl border border-bad/50 bg-bad/[0.06] p-5">
+            <div role="alert" id={DISPLACED_NOTICE_ID} tabIndex={-1} data-testid="displaced-notice" className="grid grid-cols-1 gap-3 rounded-2xl border border-bad/50 bg-bad/[0.06] p-5 outline-offset-4">
               <p className="flex items-center gap-2 font-mono text-[10.5px] tracking-[0.14em] text-bad uppercase">
                 <Icon name="cross" size={13} />
                 {plural(state.displaced.length, "signature")} no longer {state.displaced.length === 1 ? "counts" : "count"}
               </p>
               <ul className="grid grid-cols-1 gap-2.5">
                 {state.displaced.map((d) => (
-                  <li key={d.digest} className="flex flex-wrap items-center justify-between gap-3">
+                  <li key={d.digest} data-reason={d.reason ?? "reference_displaced"} className="flex flex-wrap items-center justify-between gap-3">
                     <p className="max-w-3xl text-[14px] leading-relaxed text-bone">{d.plain}</p>
                     <button type="button" className={PRIMARY_SM} onClick={() => withdraw(d.digest)} data-testid="withdraw-displaced">
                       Withdraw it

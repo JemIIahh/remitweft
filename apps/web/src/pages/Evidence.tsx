@@ -8,7 +8,11 @@ import { ANCHOR_NOT_DEPLOYED, trustedAnchor } from "../lib/anchor";
 import { NO_GATEWAY } from "../lib/copy";
 import { checksum } from "../lib/format";
 
-type State = "measured" | "gated" | "configured";
+type State = "measured" | "gated" | "configured" | "rehearsed";
+
+const STATE_WORD: Record<State, string> = { measured: "Measured", configured: "Configured", gated: "Owner-gated", rehearsed: "Local rehearsal" };
+/** Jade for what was read from mainnet, amber for what is local, a quiet dot for what waits. */
+const STATE_DOT: Record<State, string> = { measured: "bg-chain", configured: "bg-current", gated: "bg-current opacity-35", rehearsed: "bg-hint" };
 
 interface Item {
   title: string;
@@ -16,7 +20,7 @@ interface Item {
   text: string;
 }
 
-/** What has been measured against QIE mainnet and what still waits on the owner (docs/EVIDENCE.md, 2026-11-26). */
+/** What has been measured against QIE mainnet, what was rehearsed locally, and what still waits on the owner. It mirrors docs/EVIDENCE.md §0 (2026-11-26). */
 const ITEMS = (anchor: string | null): Item[] => [
   {
     title: "Can a gateway instruction be traced to a mainnet transfer?",
@@ -41,7 +45,12 @@ const ITEMS = (anchor: string | null): Item[] => [
   {
     title: "ReportAnchor on QIE mainnet",
     state: anchor ? "configured" : "gated",
-    text: anchor ? "This build trusts an address for it. That is configuration, not a measurement: every verification asks the chain whether a contract answers there." : `${ANCHOR_NOT_DEPLOYED[0]?.toUpperCase()}${ANCHOR_NOT_DEPLOYED.slice(1)}. The contract passes its tests locally; deploying it needs the treasury signer.`,
+    text: anchor ? "This build trusts an address for it. That is configuration, not a measurement: every verification asks the chain whether a contract answers there." : `${ANCHOR_NOT_DEPLOYED[0]?.toUpperCase()}${ANCHOR_NOT_DEPLOYED.slice(1)}. A read-only deploy simulation against QIE returns the compiled contract's bytecode; deploying it needs the treasury signer.`,
+  },
+  {
+    title: "The same flow, end to end, on a local chain",
+    state: "rehearsed",
+    text: "With zero funds: the real command line and the real verifier say VALID, then INVALID on a tampered copy, and this app's real actions run in a headless browser. Both are local rehearsals, and nothing in them is on QIE mainnet.",
   },
 ];
 
@@ -89,8 +98,8 @@ export default function Evidence() {
           {ITEMS(anchor).map((item) => (
             <li key={item.title} className="grid grid-cols-1 gap-x-8 gap-y-2 border-t border-line p-5 first:border-t-0 sm:px-7 md:grid-cols-[9.5rem_minmax(0,1fr)]">
               <div>
-                <DotChip dot={item.state === "measured" ? "bg-chain" : item.state === "configured" ? "bg-current" : "bg-current opacity-35"} className={item.state === "gated" ? "text-muted" : "text-bone"}>
-                  {item.state === "measured" ? "Measured" : item.state === "configured" ? "Configured" : "Owner-gated"}
+                <DotChip dot={STATE_DOT[item.state]} className={item.state === "gated" ? "text-muted" : "text-bone"}>
+                  {STATE_WORD[item.state]}
                 </DotChip>
               </div>
               <div className="grid grid-cols-1 gap-1.5">

@@ -35,17 +35,28 @@ export function bindingSummary(state: Pick<WorkspaceState, "ledger" | "payerBind
   return "bound-here";
 }
 
+/**
+ * The rule behind a signature that stopped counting, in two sentences. Which signature, which transfer
+ * and which invoice is said once, by the notice above the board, in the workspace's own words.
+ */
+const DISPLACED_RULE = {
+  reference_displaced: "A payment that names its own invoice wins over a signer's word. Withdraw the signature it displaced, and a report can be built again.",
+  over_cap: "It does not fit the amount left on its transfer or its invoice. No payment reference is involved. Withdraw it, and a report can be built again.",
+} as const;
+
 export function nextStep(state: WorkspaceState): NextStep {
   const { view, ledger, gates } = state;
   const account = state.wallet.status === "connected" ? state.wallet.account : null;
 
   if (state.displaced.length > 0) {
     const first = state.displaced[0];
+    // why the first one stopped counting: a reference won its place, or it runs over a cap with no reference involved
+    const reason = first?.reason ?? "reference_displaced";
     return {
       id: "displaced",
       head: state.displaced.length === 1 ? "A signature no longer counts." : `${state.displaced.length} signatures no longer count.`,
-      body: first?.plain ?? "A payment that names its own invoice wins over a signer's word. Withdraw the signature it displaced.",
-      code: "reference_displaced",
+      body: DISPLACED_RULE[reason],
+      code: reason,
       action: { kind: "withdraw", label: "Withdraw it" },
       gate: OPEN,
       tone: "bad",

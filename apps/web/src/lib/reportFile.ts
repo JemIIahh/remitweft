@@ -70,3 +70,32 @@ export function classifyFile(name: string, text: string): "report" | "chain" | "
   }
   return /\.chain\.json$/i.test(name) ? "chain" : "other";
 }
+
+/**
+ * The chain file that goes with a session's report, as text, where the session has one: a
+ * local-fixture ledger records the chain it was checked against. Null for a mainnet session (a
+ * live chain has no file) and for an engine that cannot give one. Never throws.
+ */
+export function chainFileOf(session: { chainFixtureText?: (() => string | null) | undefined } | null | undefined): string | null {
+  if (!session || typeof session.chainFixtureText !== "function") return null;
+  try {
+    const text = session.chainFixtureText();
+    return typeof text === "string" && text.trim() !== "" ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+export type PairFile = "report.json" | "chain.json";
+
+/**
+ * What to say after one file of a fixture's pair is saved. The chain file records the anchor of
+ * the report as it stood, so a report saved before a change and a chain file saved after it do
+ * not go together: say so, and say which one to save again.
+ */
+export function pairSavedNote(savedNow: PairFile, other: { saved: boolean; stale: boolean }): string {
+  const twin: PairFile = savedNow === "report.json" ? "chain.json" : "report.json";
+  if (!other.saved) return `Saved ${savedNow}. Save ${twin} too: the command reads both.`;
+  if (other.stale) return `Saved ${savedNow}. The ledger changed since ${twin} was saved: save that again, so the two match.`;
+  return `Saved ${savedNow}. With ${twin}, that is the pair the command reads.`;
+}

@@ -1,10 +1,10 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { InvoiceStatus } from "@remitweft/core";
 import type { TamperKind, VerifyCheck, VerifyReport } from "../engine";
-import { CLI_COMMAND, CLI_FIXTURE_COMMAND, CLI_HINT } from "../lib/copy";
+import { CLI_COMMAND, CLI_FIXTURE_COMMAND, CLI_HINT, cliFilesHint } from "../lib/copy";
 import { invoiceStatusInfo } from "../lib/status";
 import { VERDICT_WORD, checkStatus, countChecks, limitLines, verdictOf, type CheckStatus, type Verdict } from "../lib/verify";
-import { CodePill, CopyButton, EvidenceChip, Icon, MICRO, Micro, PRIMARY_SM, SECONDARY_SM, Skeleton, StatusChip, type IconName } from "./ui";
+import { CodePill, CommandText, CopyButton, EvidenceChip, Icon, MICRO, Micro, PRIMARY_SM, SECONDARY_SM, Skeleton, StatusChip, type IconName } from "./ui";
 
 /** How far a run has got: the transfers it has re-read from the chain so far. */
 export interface VerifyProgressLike {
@@ -21,9 +21,9 @@ export const CHECK_PREVIEW: ReadonlyArray<readonly [string, string]> = [
   ["Ledger identity and registry", "The ledger id must equal keccak256(owner, salt), and the report must name the trusted ReportAnchor, never one of its own."],
   ["Paying wallets bound on chain", "A wallet counts as a payer of this ledger only if it bound itself to it on the registry."],
   ["Transfers re-read from QIE", "Every cited transfer is fetched by transaction hash and compared field by field."],
-  ["Chain references", "Allocations implied by a reference in the payment's calldata are recomputed and must equal the report's."],
+  ["Chain references", "Allocations implied by a reference in the payment's calldata are recomputed and must equal the report's. No signature may hold what a reference is entitled to."],
   ["Signed allocations", "Each EIP-712 signature is recovered and must come from an authorized signer."],
-  ["Accounting rules", "No transfer is assigned more than it carries, no invoice more than it is for, no pair twice, and no signature a reference has displaced."],
+  ["Accounting rules", "No transfer is assigned more than it carries, no invoice more than it is for, no pair twice, and no two invoices share one reference."],
   ["On-chain anchor", "The report must hash to what the owner anchored at its position, after the report it says it follows."],
   ["Invoice result", "Statuses come from allocations only, never from raw transfer amounts. Shown only when everything above passed."],
 ];
@@ -354,11 +354,11 @@ export function TamperCards({ active, disabled, hasSigned, pulse, onTamper }: { 
 }
 
 /**
- * Run it on your own machine: the command, and the report to run it on. For a local fixture the
- * command names the chain file too, and the card says why a report made in the browser cannot be
- * checked anywhere else.
+ * Run it on your own machine: the command, and the files to run it on. A report from mainnet is
+ * all the command needs. A local fixture's report goes with the chain file it was checked against,
+ * so the card gives both and the command names both.
  */
-export function CliCard({ onDownload, downloadNote, fixture = false }: { onDownload?: (() => void) | undefined; downloadNote?: string; fixture?: boolean }) {
+export function CliCard({ onDownload, onDownloadChain, fixture = false }: { onDownload?: (() => void) | undefined; onDownloadChain?: (() => void) | undefined; fixture?: boolean }) {
   const command = fixture ? CLI_FIXTURE_COMMAND : CLI_COMMAND;
   return (
     <div className="grid grid-cols-1 gap-3 rounded-2xl border border-line bg-panel p-4 sm:p-5" data-testid="cli-card">
@@ -367,25 +367,35 @@ export function CliCard({ onDownload, downloadNote, fixture = false }: { onDownl
         <p className="text-[13px] leading-relaxed text-muted">Read-only. No wallet, no key, no gas.</p>
       </div>
       <div className="flex items-start justify-between gap-2 rounded-xl border border-line bg-ink py-2 pr-1.5 pl-3.5">
-        <code translate="no" data-testid="cli-command" className="min-w-0 py-1 font-mono text-[12px] leading-relaxed break-all text-bone">
+        <code translate="no" data-testid="cli-command" className="min-w-0 py-1 font-mono text-[12px] leading-relaxed wrap-anywhere text-bone">
           <span aria-hidden="true" className="text-chain">
             ${" "}
           </span>
-          {command}
+          <CommandText text={command} />
         </code>
         <CopyButton value={command} label="the command" />
       </div>
       <p className="text-[12.5px] leading-relaxed text-muted">
         {CLI_HINT ? `${CLI_HINT} ` : ""}
-        {fixture ? "A local fixture is checked against the recorded chain file that goes with it." : "It reads QIE mainnet itself."}
+        {onDownload || onDownloadChain ? `${cliFilesHint(onDownloadChain ? 2 : 1) ?? ""} ` : ""}
+        {fixture ? "A local fixture is checked against the chain file saved with it." : "It reads QIE mainnet itself."}
       </p>
-      {onDownload ? (
-        <button type="button" className={`${SECONDARY_SM} w-fit`} onClick={onDownload} data-testid="download-report">
-          <Icon name="download" size={13} />
-          Download report.json
-        </button>
+      {onDownload || onDownloadChain ? (
+        <div className="flex flex-wrap gap-2">
+          {onDownload ? (
+            <button type="button" className={SECONDARY_SM} onClick={onDownload} data-testid="download-report">
+              <Icon name="download" size={13} />
+              {onDownloadChain ? "report.json" : "Download report.json"}
+            </button>
+          ) : null}
+          {onDownloadChain ? (
+            <button type="button" className={SECONDARY_SM} onClick={onDownloadChain} data-testid="download-chain">
+              <Icon name="download" size={13} />
+              chain.json
+            </button>
+          ) : null}
+        </div>
       ) : null}
-      {downloadNote ? <p className="text-[12.5px] leading-relaxed text-muted">{downloadNote}</p> : null}
     </div>
   );
 }

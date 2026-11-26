@@ -15,7 +15,7 @@ pnpm --filter @remitweft/web typecheck
 | Path | What it is |
 |---|---|
 | `/` | Landing: headline, the interactive woven hero (five stage chips, a what-if for the signer), the three kinds of fact, the calldata reference, a real verifier run, the limits |
-| `/app/demo` | The judge path: six steps (`#step-1` … `#step-6` deep-link a step) |
+| `/app/demo` | The judge path: six steps (`#step-1` … `#step-6` deep-link a step). The last one saves the pair, `report.json` and `chain.json` (`session.chainFixtureText()`), and prints the one command that checks them |
 | `/app/board` | The ledger board on its own, with any fixture scenario |
 | `/app/ledger` | Your ledger, live on QIE mainnet, drawn from `useWorkspace()`: connect, create, import, bind the paying wallet, pay, add a transfer by hash, sign, withdraw, build, anchor, verify, download |
 | `/app/verify` | Verify a report: drop a `report.json` (with its `chain.json`, for a local fixture), or pick a bundled fixture (`?fixture=s3-signed` opens one) |
@@ -43,7 +43,7 @@ Every unknown path is rewritten to `index.html` (`vercel.json`), and the app is 
 
 ### Looking at the live ledger without a wallet (development only)
 
-`/app/ledger?preview=fake` runs the REAL workspace controller on the functional layer's fake wallet and fake chain (`src/workspace/fake-qie.ts`), under a "Dev preview" banner. Options are listed at the top of `src/components/live/PreviewLedger.tsx` (`&anchor=none`, `&wallet=none`, `&net=wrong`, `&bound=here|elsewhere`, `&decline=connect|send|sign`, `&slow=700`, `&displaced=1`). It is imported only behind `import.meta.env.DEV`: a build contains neither that file nor the test support it uses, and the URL parameter does nothing there. `scripts/check-dist.mjs` runs after every build and fails if `dist/` holds any of five marker strings (`scripts/dist-guard.mjs`: two from `fake-qie.ts`, two from the preview, and the page's reading of `?preview=`); `src/lib/distGuard.test.ts` keeps those markers true to the source.
+`/app/ledger?preview=fake` runs the REAL workspace controller on the functional layer's fake wallet and fake chain (`src/workspace/fake-qie.ts`), under a "Dev preview" banner. Options are listed at the top of `src/components/live/PreviewLedger.tsx` (`&anchor=none`, `&wallet=none`, `&net=wrong`, `&bound=here|elsewhere`, `&decline=connect|send|sign`, `&slow=700`, `&draft=broken`, and `&displaced=cap` for the one state the page cannot be driven into, a signature over a cap). A signature displaced by a chain reference is reached for real, through the page's own controls: the fake chain holds a payment (`PREVIEW_REFERENCED_TX`) that carries a reference to an invoice the ledger does not hold; add it by hash, sign it to another invoice, then import a pain.001 whose invoice has `PREVIEW_REFERENCED_UETR`. It is imported only behind `import.meta.env.DEV`: a build contains neither that file nor the test support it uses, and the URL parameter does nothing there. `scripts/check-dist.mjs` runs after every build and fails if `dist/` holds any of five marker strings (`scripts/dist-guard.mjs`: two from `fake-qie.ts`, two from the preview, and the page's reading of `?preview=`); `src/lib/distGuard.test.ts` keeps those markers true to the source.
 
 `.shots/` is git-ignored.
 

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { engine } from "../engine";
 import type { Hex32 } from "@remitweft/core";
 import type { AllocateResult, LedgerView, ScenarioId, Session, SessionInfo, TamperKind, VerifyReport } from "../engine";
 import { demoSigner } from "../wallet/signer";
 import { STEPS } from "../judge/steps";
 import { artNow, prefersReducedMotion } from "../components/WeaveCanvas";
+import { chainFileOf, pairSavedNote, type PairFile } from "../lib/reportFile";
 
 export type DrawerTarget =
   | { kind: "invoice"; invoiceKey: string }
@@ -297,23 +298,43 @@ export function useLedger({ guided }: { guided: boolean }) {
     [session, refresh, markChanged, toast],
   );
 
-  const downloadReport = useCallback(() => {
-    if (!session) return;
-    const blob = new Blob([JSON.stringify(session.report(), null, 2) + "\n"], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "report.json";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
-    toast("info", "Saved report.json. Run the command below against it.");
-  }, [session, toast]);
+  // A fixture ledger's report is checked against the chain file saved with it. The chain file
+  // records the anchor of the report as it stands, so the two are a pair only from one state:
+  // what was saved last is remembered, to say when the other half has gone stale.
+  const hasChainFile = useMemo(() => chainFileOf(session) !== null, [session, view]);
+  const savedPair = useRef<Record<PairFile, string | null>>({ "report.json": null, "chain.json": null });
+  useEffect(() => {
+    savedPair.current = { "report.json": null, "chain.json": null };
+  }, [session]);
+
+  const savePairFile = useCallback(
+    (name: PairFile) => {
+      if (!session) return;
+      const now: Record<PairFile, string | null> = { "report.json": `${JSON.stringify(session.report(), null, 2)}\n`, "chain.json": chainFileOf(session) };
+      const text = now[name];
+      if (text === null) return toast("bad", "This ledger has no chain file: its report is checked against QIE mainnet itself.");
+      const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      savedPair.current[name] = text;
+      const twin: PairFile = name === "report.json" ? "chain.json" : "report.json";
+      if (now[twin] === null) return toast("info", "Saved report.json. Run the command below against it.");
+      const before = savedPair.current[twin];
+      toast("info", pairSavedNote(name, { saved: before !== null, stale: before !== null && before !== now[twin] }));
+    },
+    [session, toast],
+  );
+  const downloadReport = useCallback(() => savePairFile("report.json"), [savePairFile]);
+  const downloadChain = useCallback(() => savePairFile("chain.json"), [savePairFile]);
 
   return {
     guided, scenario, openScenario, loadError, retry: () => (guided ? goStep(stepIndex) : openScenario(scenario)),
     stepIndex, step: STEPS[stepIndex]!, session, view, info, loading, drawer, setDrawer, allocate, setAllocate,
     verify, runVerify: () => (session ? runVerify(session) : undefined), runTamper, trace, flash, rejection, setRejection, toasts, busy,
-    goStep, commitAllocate, playDoubleAssign, importXml, downloadReport, withdraw, verifyRef, scrollToVerify, pulseTamper, setPulseTamper, toast,
+    goStep, commitAllocate, playDoubleAssign, importXml, downloadReport, downloadChain, hasChainFile, withdraw, verifyRef, scrollToVerify, pulseTamper, setPulseTamper, toast,
   };
 }
 

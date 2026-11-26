@@ -40,13 +40,18 @@ export const CLI_RUNNER = CLI_PUBLISHED ? "npx remitweft-verify" : "pnpm verify"
 /** One line under the command, where it needs saying. */
 export const CLI_HINT: string | null = CLI_PUBLISHED ? null : "From a clone of the repository.";
 
+/**
+ * Said next to a download: from a clone, the command's paths are read from the clone's folder,
+ * and a browser saves files somewhere else.
+ */
+export const cliFilesHint = (files: 1 | 2): string | null =>
+  CLI_PUBLISHED ? null : files === 1 ? "Save the file into that folder, or give its path." : "Save both files into that folder, or give their paths.";
+
 /** For a report from QIE mainnet: the verifier reads the chain itself. */
 export const CLI_COMMAND = `${CLI_RUNNER} ./report.json`;
 
 /**
- * For a local fixture: it is checked against the recorded chain file that goes with it. From a
- * clone, the pair that ships with the repository; otherwise a pair the person has.
+ * For a local fixture: the report is checked against the chain file saved with it. A fixture
+ * ledger on these pages gives both files, so the command names the pair the person just saved.
  */
-export const CLI_FIXTURE_COMMAND = CLI_PUBLISHED
-  ? `${CLI_RUNNER} ./report.json --fixture ./chain.json`
-  : `${CLI_RUNNER} fixtures/local/s3-signed.report.json --fixture fixtures/local/s3-signed.chain.json`;
+export const CLI_FIXTURE_COMMAND = `${CLI_RUNNER} ./report.json --fixture ./chain.json`;

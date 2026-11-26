@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { engine } from "../engine";
-import { CLI_COMMAND, CLI_FIXTURE_COMMAND, CLI_HINT, CLI_PUBLISHED, CLI_RUNNER, LIMITS } from "./copy";
+import { CLI_COMMAND, CLI_FIXTURE_COMMAND, CLI_HINT, CLI_PUBLISHED, CLI_RUNNER, LIMITS, cliFilesHint } from "./copy";
 import { countChecks, limitLines, terminalLines, verdictOf } from "./verify";
 
 const check = (status: string, extra: object = {}) => ({ id: status, title: `A ${status} check`, status: status as "pass", plain: "", ...extra });
@@ -83,7 +83,11 @@ describe("the command line the pages print", () => {
     expect(CLI_COMMAND).toBe("pnpm verify ./report.json");
     expect(CLI_HINT).toBe("From a clone of the repository.");
   });
-  it("gives a fixture its chain file, from the pair that ships with the repository", () => {
-    expect(CLI_FIXTURE_COMMAND).toBe("pnpm verify fixtures/local/s3-signed.report.json --fixture fixtures/local/s3-signed.chain.json");
+  it("gives a fixture its chain file: the pair a fixture ledger saves", () => {
+    expect(CLI_FIXTURE_COMMAND).toBe("pnpm verify ./report.json --fixture ./chain.json");
+  });
+  it("says where the from-source command looks for the saved files", () => {
+    expect(cliFilesHint(1)).toBe("Save the file into that folder, or give its path.");
+    expect(cliFilesHint(2)).toBe("Save both files into that folder, or give their paths.");
   });
 });
