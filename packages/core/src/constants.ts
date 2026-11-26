@@ -6,6 +6,14 @@ export const MIN_CONFIRMATIONS = 2 as const;
 export const RPC_URLS = ["https://rpc1mainnet.qie.digital", "https://evm-rpc.qie.digital"] as const;
 export const EXPLORER_URL = "https://mainnet.qie.digital";
 
+/**
+ * The ONE ReportAnchor contract on QIE mainnet (docs/SPEC.md §1, §7). Pinned like QUSDC: a report naming any other
+ * contract is rejected, because the address inside a report is attacker-controlled input and a lookalike contract
+ * (even with identical runtime code and constructor-written storage) could "anchor" a forged report.
+ * `null` until the contract is deployed; set it in the same commit that records the deployment.
+ */
+export const REPORT_ANCHOR: `0x${string}` | null = null;
+
 export const TRANSFER_TOPIC0 = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as const;
 export const TRANSFER_SELECTOR = "0xa9059cbb" as const;
 /** "RWFT": marks the 16 bytes after it as an instruction UETR. */

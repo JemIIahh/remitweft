@@ -13,6 +13,11 @@ export interface AllocationView {
   amount: string;
   signer?: Address;
   digest?: Hex32;
+  /**
+   * Set on a signed allocation that no longer fits once chain references are applied (SPEC §6.2). It is shown,
+   * excluded from every total, and makes a report INVALID until the treasury withdraws it.
+   */
+  conflict?: "reference_displaced";
 }
 
 export interface InvoiceView {
@@ -53,7 +58,7 @@ export interface EventView {
 }
 
 export interface LedgerIssue {
-  code: RejectCode | "overpaid_surplus";
+  code: RejectCode | "overpaid_surplus" | "reference_displaced" | "duplicate_uetr";
   message: string;
   invoiceKey?: Hex32;
   eventKey?: string;
