@@ -1,15 +1,20 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { ImportResult } from "../engine";
-import { SAMPLE_PAIN001 } from "../engine/sample-pain001";
 import { Icon, useDialog } from "./ui";
+
+type Source = "sample" | "uploaded";
 
 interface Props {
   open: boolean;
   onClose(): void;
-  onImport(xml: string): Promise<ImportResult>;
+  onImport(xml: string, opts?: { source?: Source }): Promise<ImportResult>;
+  /** a ready-made file offered as "Use sample" (the fixture walkthrough) */
+  sampleXml?: string;
+  /** anything extra under the drop area; gets `run` to import a generated file */
+  extra?(run: (xml: string, label: string, source: Source) => Promise<void>): ReactNode;
 }
 
-export function ImportDialog({ open, onClose, onImport }: Props) {
+export function ImportDialog({ open, onClose, onImport, sampleXml, extra }: Props) {
   const ref = useDialog(open, onClose);
   const input = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
@@ -17,16 +22,16 @@ export function ImportDialog({ open, onClose, onImport }: Props) {
   const [done, setDone] = useState<string | null>(null);
   const [name, setName] = useState<string | null>(null);
 
-  const run = async (xml: string, label: string) => {
+  const run = async (xml: string, label: string, source: Source = "uploaded") => {
     setError(null);
     setDone(null);
     setName(label);
-    const r = await onImport(xml);
+    const r = await onImport(xml, { source });
     if (!r.ok) return setError(r.error);
     const s = r.summary;
     setDone(
       s
-        ? `${s.added} added, ${s.unchanged} already on the ledger (unchanged). Importing the same file again changes nothing.`
+        ? `${s.added} added, ${s.unchanged} already on the ledger (unchanged).${s.conflicts.length > 0 ? ` Not imported: ${s.conflicts.join(", ")} ${s.conflicts.length === 1 ? "is" : "are"} already here with different content (instruction_conflict).` : " Importing the same file again changes nothing."}`
         : "Imported.",
     );
   };
@@ -60,10 +65,12 @@ export function ImportDialog({ open, onClose, onImport }: Props) {
               <p className="faint">or</p>
               <div className="drop-actions">
                 <button type="button" className="btn" onClick={() => input.current?.click()}>Choose a file</button>
-                <button type="button" className="btn btn-primary" onClick={() => void run(SAMPLE_PAIN001, "sample-pain001.xml")}>Use sample</button>
+                {sampleXml && <button type="button" className="btn btn-primary" onClick={() => void run(sampleXml, "sample-pain001.xml", "sample")}>Use sample</button>}
               </div>
               <input ref={input} type="file" accept=".xml,text/xml,application/xml" hidden onChange={(e) => { void readFile(e.target.files?.[0]); e.target.value = ""; }} />
             </div>
+
+            {extra?.(run)}
 
             {error && (
               <div className="callout callout-reject" role="alert">

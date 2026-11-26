@@ -8,6 +8,7 @@ import { AllocateDialog } from "./components/AllocateDialog";
 import { VerifyPanel } from "./components/VerifyPanel";
 import { ImportDialog } from "./components/ImportDialog";
 import { Icon, LabelChip } from "./components/ui";
+import { SAMPLE_PAIN001 } from "./engine/sample-pain001";
 
 export default function App() {
   const w = useWeave();
@@ -80,7 +81,7 @@ export default function App() {
           <AllocateDialog open={w.allocate.open} session={session} view={view} info={info} preset={w.allocate.preset} onClose={() => w.setAllocate({ open: false, preset: {} })} onCommit={w.commitAllocate} />
         </>
       )}
-      <ImportDialog open={w.importOpen} onClose={() => w.setImportOpen(false)} onImport={w.importXml} />
+      <ImportDialog open={w.importOpen} onClose={() => w.setImportOpen(false)} onImport={w.importXml} sampleXml={SAMPLE_PAIN001} />
 
       <div className="toasts" role="status" aria-live="polite">
         {w.toasts.map((t) => (

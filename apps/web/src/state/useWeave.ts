@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { engine } from "../engine";
 import type { Hex32 } from "@remitweft/core";
-import type { AllocateResult, LedgerView, ScenarioId, Session, SessionInfo, TamperKind, VerifyReport } from "../engine";
+import type { AllocateResult, LedgerView, Session, SessionInfo, TamperKind, VerifyProgress, VerifyReport } from "../engine";
 import { demoSigner } from "../wallet/signer";
 import { STEPS } from "../judge/steps";
 
@@ -44,7 +44,7 @@ export interface AllocatePreset {
 
 export type VerifyState =
   | { phase: "idle" }
-  | { phase: "running"; tampered?: TamperKind }
+  | { phase: "running"; tampered?: TamperKind; progress?: VerifyProgress }
   | { phase: "done"; report: VerifyReport };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -89,7 +89,7 @@ export function useWeave() {
   const runVerify = useCallback(
     async (s: Session) => {
       setVerify({ phase: "running" });
-      const [report] = await Promise.all([s.verify(), sleep(prefersReducedMotion() ? 0 : 350)]);
+      const [report] = await Promise.all([s.verify({ onProgress: (progress) => setVerify({ phase: "running", progress }) }), sleep(prefersReducedMotion() ? 0 : 350)]);
       setVerify({ phase: "done", report });
     },
     [],
@@ -207,7 +207,7 @@ export function useWeave() {
     await sleep(pace / 2);
     const vr = await session.tamper("extra-allocation");
     setVerify({ phase: "done", report: vr });
-    const failed = vr.checks.find((c) => c.status === "fail" && c.code === "event_overallocated") ?? vr.checks.find((c) => c.status === "fail");
+    const failed = vr.checks.find((c) => c.status === "fail" && c.codes?.includes("event_overallocated")) ?? vr.checks.find((c) => c.status === "fail");
     push({ tone: vr.ok ? "info" : "bad", text: vr.ok ? "Verified." : `Rejected: ${failed?.plain ?? vr.summary}`, ...(failed?.code ? { code: failed.code } : {}) });
     scrollToVerify();
     setBusy(false);
@@ -217,16 +217,16 @@ export function useWeave() {
     async (kind: TamperKind) => {
       if (!session) return;
       setVerify({ phase: "running", tampered: kind });
-      const [report] = await Promise.all([session.tamper(kind), sleep(prefersReducedMotion() ? 0 : 450)]);
+      const [report] = await Promise.all([session.tamper(kind, { onProgress: (progress) => setVerify({ phase: "running", tampered: kind, progress }) }), sleep(prefersReducedMotion() ? 0 : 450)]);
       setVerify({ phase: "done", report });
     },
     [session],
   );
 
   const importXml = useCallback(
-    async (xml: string) => {
+    async (xml: string, opts?: { source?: "sample" | "uploaded" }) => {
       if (!session) return { ok: false as const, error: "No ledger is open." };
-      const r = await session.importXml(xml);
+      const r = await session.importXml(xml, opts);
       if (r.ok) {
         refresh(session);
         markChanged();

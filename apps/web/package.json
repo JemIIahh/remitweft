@@ -15,8 +15,10 @@
     "@fontsource-variable/instrument-sans": "^5.2.0",
     "@fontsource/ibm-plex-mono": "^5.2.0",
     "@fontsource/young-serif": "^5.2.0",
+    "@remitweft/chain": "workspace:*",
     "@remitweft/core": "workspace:*",
     "fast-xml-parser": "^5.2.0",
+    "remitweft-verify": "workspace:*",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "viem": "^2.38.0"

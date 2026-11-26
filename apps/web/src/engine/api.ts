@@ -1,8 +1,7 @@
 /**
  * THE ADAPTER BOUNDARY between the web app and the reconciliation engine.
  *
- * `mock.ts` implements this in memory. The lead adds `real.ts` (packages/core reconcile + pain.001
- * parser + chain reader + verifier) and switches the one line in `engine/index.ts`.
+ * `real.ts` implements this on top of packages/core (reconcile, pain.001 parser, EIP-712) and the chain reader.
  * Nothing under src/components or src/state imports anything engine-specific except this file.
  *
  * Conventions: amounts are integer base-unit decimal strings (1 QUSDC = "1000000"); addresses and
@@ -39,7 +38,7 @@ export interface SessionInfo {
   mode: ReportMode;
   chainId: 1990;
   token: Address;
-  /** ReportAnchor contract = EIP-712 verifyingContract */
+  /** ReportAnchor contract = EIP-712 verifyingContract. The zero address means "not configured". */
   verifier: Address;
   ledgerId: Hex32;
   owner: Address;
@@ -48,9 +47,11 @@ export interface SessionInfo {
   authorizedSigners: Address[];
   /** where the instructions came from. "gateway" is only legal with a real gateway record. */
   sources: InstructionSource[];
-  /** report seq / anchor state, informational */
+  /** seq the report carries (anchored position), informational */
   seq: number;
   reportHash: Hex32;
+  /** a published report: nothing can be imported, paid or signed */
+  readOnly?: boolean;
 }
 
 /** A pre-check or a commit that the engine refused. `plain` is a human sentence for the UI. */
@@ -71,30 +72,42 @@ export type AllocateResult =
     }
   | Rejection;
 
+/** "unknown" = the check could not be carried out (RPC down, ...): neither a pass nor a fail. */
+export type VerifyCheckStatus = "pass" | "fail" | "skip" | "unknown";
+export type Verdict = "valid" | "invalid" | "undetermined";
+
 export interface VerifyCheck {
-  /** stable id, e.g. "events-on-chain" */
+  /** stable id, e.g. "events" */
   id: string;
   title: string;
-  status: "pass" | "fail" | "skip";
+  status: VerifyCheckStatus;
   /** which kind of fact this check is about, when it is about one */
   label?: EvidenceLabel;
   /** plain sentence. On failure: the exact reason. */
   plain: string;
-  /** stable machine code on failure, e.g. "event_overallocated", "report_hash_mismatch" */
+  /** first stable machine code on failure, e.g. "event_overallocated", "report_hash_mismatch" */
   code?: string;
+  /** every code the check found */
+  codes?: string[];
 }
 
 export interface VerifyReport {
+  verdict: Verdict;
+  /** verdict === "valid". Kept for callers that only need a boolean. */
   ok: boolean;
   mode: ReportMode;
   /** one sentence WITHOUT the verdict word (the UI prints Verified / Rejected itself): "7 checks passed, 2 not applicable." / "2 of 9 checks failed." */
   summary: string;
   checks: VerifyCheck[];
-  /** invoice statuses as the verifier recomputed them, each flagged by label */
+  /** invoice statuses as the verifier recomputed them, each flagged by label. Present only when the verdict is "valid". */
   statuses: Array<{ invoice: string; status: string; label: EvidenceLabel }>;
   /** verbatim SPEC §8 text, printed at the end of every run */
-  limits: { proves: string; cannotProve: string };
-  reportHash: Hex32;
+  limits: { proves: string[]; cannotProve: string[] };
+  reportHash: Hex32 | null;
+  /** how many independent RPC endpoints backed the chain reads (fewest..most); null when no chain read succeeded */
+  sources: { min: number; max: number } | null;
+  /** how many RPCs were asked / could be reached from this browser, when known */
+  rpc?: { configured: number; reachable: number; blocked: string[] };
   /** set when this run was on a deliberately modified copy */
   tampered?: { kind: TamperKind; what: string };
 }
@@ -106,9 +119,19 @@ export type ImportResult =
       ok: true;
       view: LedgerView;
       /** optional: how the import landed (idempotency is a feature worth showing) */
-      summary?: { added: number; unchanged: number; conflicts: string[] };
+      summary?: { added: number; unchanged: number; conflicts: string[]; /** the same conflicts, one sentence each with a stable code */ conflictDetails?: Array<{ code: string; plain: string }> };
     }
-  | { ok: false; error: string };
+  | { ok: false; error: string; /** a stable code when the engine has one, e.g. a pain.001 error code */ code?: string };
+
+export interface VerifyProgress {
+  /** transfers re-read so far */
+  done: number;
+  total: number;
+}
+
+export interface VerifyOptions {
+  onProgress?(p: VerifyProgress): void;
+}
 
 export interface Session {
   mode: ReportMode;
@@ -130,17 +153,48 @@ export interface Session {
   allocateWith(signer: AllocationSigner, invoiceKey: Hex32, eventKey: string, amount: string): Promise<AllocateResult>;
 
   /** Verifies the report as disclosed (re-reads chain, recomputes references, recovers signatures, checks anchor). */
-  verify(): Promise<VerifyReport>;
+  verify(opts?: VerifyOptions): Promise<VerifyReport>;
   /** Verifies a deliberately modified COPY of the report and returns the failures. Never changes the ledger. */
-  tamper(kind: TamperKind): Promise<VerifyReport>;
+  tamper(kind: TamperKind, opts?: VerifyOptions): Promise<VerifyReport>;
 
-  importXml(xml: string): Promise<ImportResult>;
+  /** `source` says where the file came from: "sample" for files the app generated, "uploaded" (default) for anything the person supplied. */
+  importXml(xml: string, opts?: { source?: "sample" | "uploaded" }): Promise<ImportResult>;
   /** The disclosed report JSON (`remitweft.report/v1`) for download / `npx remitweft-verify`. */
   report(): unknown;
 }
 
+/** One bundled LOCAL fixture for a "pick a fixture" list. Nothing here came from QIE mainnet. */
+export interface FixtureEntry {
+  id: string;
+  title: string;
+  /** what the verifier is expected to say */
+  expect: "valid" | "invalid";
+  /** one sentence about what it shows */
+  shows: string;
+  report: unknown;
+  chainFixture: unknown;
+  /** the files as bundled, for `verifyReportText` (which rejects duplicate keys) */
+  reportText: string;
+  chainFixtureText: string;
+}
+
 export interface EngineApi {
   scenarios(): ScenarioMeta[];
+  /**
+   * Verifies ANY report object, not only a session's own. Untrusted input: never throws; a malformed shape comes back as an
+   * invalid report with the format check failed. mode "mainnet" is checked live against QIE and only ever against the
+   * trusted ReportAnchor (pinned / configured), never the address written in the report; with none, the verdict is
+   * "undetermined". mode "local-fixture" needs `opts.chainFixture` (the recorded chain); without it the verdict is
+   * "undetermined" and the plain text says the chain file is needed.
+   */
+  verifyReport(report: unknown, opts?: { chainFixture?: unknown }): Promise<VerifyReport>;
+  /**
+   * The same, on the RAW TEXT the person dropped: a key that appears twice in one object is a format failure (JSON.parse would
+   * silently keep the last). Text that is not JSON is an invalid report, not an exception.
+   */
+  verifyReportText(text: string, opts?: { chainFixtureText?: string }): Promise<VerifyReport>;
+  /** The bundled local fixtures (fixtures/local), in a fixed order; empty if the folder is empty. */
+  fixtures(): Promise<FixtureEntry[]>;
   /**
    * Opens a fresh ledger.
    * S1: two 50.00 invoices (INV-A, INV-B) to one supplier + one plain 50.00 transfer.

@@ -7,8 +7,7 @@
  *
  * Both return the same shape so the Session never cares which one signed.
  */
-import { getAddress, keccak256, toBytes, type Address, type Hex } from "viem";
-import { privateKeyToAccount } from "viem/accounts";
+import { getAddress, type Address, type Hex } from "viem";
 import {
   CHAIN_ID,
   EXPLORER_URL,
@@ -19,6 +18,7 @@ import {
   signAllocation as signWithLocalAccount,
   type AllocationMessage,
 } from "@remitweft/core";
+import { accounts } from "@remitweft/core/testkit";
 
 export interface TypedAllocation {
   /** ReportAnchor contract = EIP-712 verifyingContract */
@@ -38,6 +38,22 @@ export interface AllocationSigner {
 /** Minimal EIP-1193 provider surface. */
 export interface Eip1193Provider {
   request(args: { method: string; params?: unknown[] | object }): Promise<unknown>;
+  /** most wallets emit "accountsChanged" and "chainChanged" */
+  on?(event: string, handler: () => void): void;
+  removeListener?(event: string, handler: () => void): void;
+}
+
+/** A name for the page to show: window.qie is the QIE wallet; otherwise whatever the injected wallet says it is. */
+export function providerNameOf(provider: Eip1193Provider | null): string | null {
+  if (!provider) return null;
+  const w = (typeof window === "undefined" ? undefined : window) as (Window & { qie?: unknown }) | undefined;
+  if (w?.qie && w.qie === provider) return "QIE Wallet";
+  const flags = provider as unknown as { isMetaMask?: boolean; isRabby?: boolean; isCoinbaseWallet?: boolean; isBraveWallet?: boolean };
+  if (flags.isRabby) return "Rabby";
+  if (flags.isCoinbaseWallet) return "Coinbase Wallet";
+  if (flags.isBraveWallet) return "Brave Wallet";
+  if (flags.isMetaMask) return "MetaMask";
+  return "Browser wallet";
 }
 
 export type WalletErrorCode = "no-wallet" | "wrong-network" | "rejected" | "unknown";
@@ -62,9 +78,11 @@ export const QIE_CHAIN_PARAMS = {
   nativeCurrency: { name: "QIE", symbol: "QIE", decimals: 18 },
 } as const;
 
-/** The public throwaway key behind the demo signer. Anyone can derive it; it must never hold value. */
-const DEMO_KEY = keccak256(toBytes("remitweft/demo-signer/v1"));
-const demoAccount = privateKeyToAccount(DEMO_KEY);
+/**
+ * The public throwaway key behind the demo signer: the engine testkit's `treasury` account, owner and authorized signer
+ * of every fixture ledger. Anyone can derive it; it must never hold value.
+ */
+const demoAccount = accounts.treasury;
 export const DEMO_SIGNER_ADDRESS = demoAccount.address.toLowerCase() as Address;
 export const DEMO_SIGNER_LABEL = "Demo signer — local fixture key";
 
