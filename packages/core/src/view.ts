@@ -14,10 +14,13 @@ export interface AllocationView {
   signer?: Address;
   digest?: Hex32;
   /**
-   * Set on a signed allocation that no longer fits once chain references are applied (SPEC §6.2). It is shown,
-   * excluded from every total, and makes a report INVALID until the treasury withdraws it.
+   * Set on a signed allocation that does not fit (SPEC §6.2). It is shown, excluded from every total, and makes a
+   * report INVALID until the treasury withdraws it. `reference_displaced`: a chain reference is a claimant (the
+   * allocation would have fit without the references, or a reference holds capacity where it is short; when it
+   * ALSO overflows without them, the issue list carries the cap code as well). `over_cap`: a pure overflow
+   * (signed against signed, or against the invoice), no reference involved; the issue carries the cap code.
    */
-  conflict?: "reference_displaced";
+  conflict?: "reference_displaced" | "over_cap";
 }
 
 export interface InvoiceView {

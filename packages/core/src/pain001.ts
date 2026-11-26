@@ -4,6 +4,7 @@ import { canonicalJson } from "./canonical.js";
 import { CHAIN_ID, PAIN001_VERSION, QUSDC_DECIMALS } from "./constants.js";
 import { instructionHashOf, invoiceKeyOf, keccakUtf8 } from "./hash.js";
 import { deriveUetr, uuidToHex16 } from "./reference.js";
+import { displayText } from "./report.js";
 import type { Address, Batch, Hex32, Instruction, InstructionSource } from "./types.js";
 
 /**
@@ -26,7 +27,11 @@ export const PAIN001_NAMESPACE = "urn:iso:std:iso:20022:tech:xsd:pain.001.001.09
 
 /** Hard cap on input size (characters). Instruction files for a treasury run are a few KB. */
 export const MAX_PAIN001_CHARS = 5_000_000;
-/** Largest accepted instruction amount in base units (10^30): far below uint256, far above any real payment. */
+/**
+ * Largest instruction amount the PARSER accepts, in base units (10^30): far above any real payment. The engine's
+ * own bound (importBatch, checkReportRules) is uint256 max, the EIP-712 `amount` type; this sanity cap is stricter,
+ * so every amount the parser lets through is one the engine accepts (pinned by a test in report-strict.test.ts).
+ */
 export const MAX_AMOUNT_BASE_UNITS = 10n ** 30n;
 /** Sanity cap for any single text field. ISO limits are shorter (35/140); we only guard against abuse. */
 const MAX_FIELD_CHARS = 256;
@@ -110,7 +115,8 @@ export function parseDecimalAmount(raw: string, opts: { allowZero?: boolean; wha
   return units;
 }
 
-const clip = (s: string) => (s.length > 40 ? s.slice(0, 40) + "…" : s);
+/** a quoted file value inside a message: escaped (displayText) and cut to 40 code points */
+const clip = (s: string) => displayText(s, 40);
 
 /** XML 1.0 `Char` production: the only code points a character reference may name. */
 const isXmlChar = (cp: number) =>
@@ -287,7 +293,7 @@ export function parsePain001(xml: string, opts: ParsePain001Options): { batch: B
   if (typeof xml !== "string") return fail("xml_malformed", "input must be a string");
   if (xml.length > MAX_PAIN001_CHARS) return fail("input_too_large", `input exceeds ${MAX_PAIN001_CHARS} characters`);
   if (opts.source !== "sample" && opts.source !== "uploaded" && opts.source !== "gateway") {
-    return fail("source_invalid", `unknown instruction source "${String(opts.source)}"`);
+    return fail("source_invalid", `unknown instruction source "${displayText(opts.source)}"`);
   }
   if (opts.source === "gateway") {
     if (!opts.gatewayRecordId) return fail("gateway_record_missing", 'source "gateway" requires a gatewayRecordId');
@@ -302,7 +308,7 @@ export function parsePain001(xml: string, opts: ParsePain001Options): { batch: B
   try {
     const wellFormed = XMLValidator.validate(text);
     if (wellFormed !== true) {
-      return fail("xml_malformed", `not well-formed XML: ${wellFormed.err.msg} (line ${wellFormed.err.line})`);
+      return fail("xml_malformed", `not well-formed XML: ${displayText(wellFormed.err.msg, 160)} (line ${Number(wellFormed.err.line)})`);
     }
     tree = new XMLParser({
       ignoreAttributes: false,
@@ -316,7 +322,7 @@ export function parsePain001(xml: string, opts: ParsePain001Options): { batch: B
     }).parse(text) as Node;
   } catch (e) {
     if (e instanceof Pain001Error) throw e;
-    return fail("xml_malformed", `the XML parser refused the document: ${e instanceof Error ? e.message : String(e)}`);
+    return fail("xml_malformed", `the XML parser refused the document: ${displayText(e instanceof Error ? e.message : String(e), 160)}`);
   }
 
   // the validator tolerates trailing top-level elements; an XML document has exactly one root
@@ -331,7 +337,7 @@ export function parsePain001(xml: string, opts: ParsePain001Options): { batch: B
   const nsAttr = root[m[1] ? `@_xmlns:${m[1]}` : "@_xmlns"];
   if (nsAttr !== PAIN001_NAMESPACE) {
     if (typeof nsAttr === "string" && /^urn:iso:std:iso:20022:tech:xsd:pain\.001\.001\.\d{2}$/.test(nsAttr)) {
-      return fail("unsupported_version", `only ${PAIN001_VERSION} is supported, got ${nsAttr.slice(nsAttr.lastIndexOf(":") + 1)}`);
+      return fail("unsupported_version", `only ${PAIN001_VERSION} is supported, got ${displayText(nsAttr.slice(nsAttr.lastIndexOf(":") + 1), 40)}`);
     }
     return fail("wrong_namespace", `<Document> must declare namespace ${PAIN001_NAMESPACE}`);
   }
@@ -428,20 +434,20 @@ export function parsePain001(xml: string, opts: ParsePain001Options): { batch: B
 
     const pCount = r.optPlain(pmtInf, "NbOfTxs", pw);
     if (pCount !== undefined && nbOfTxs(pCount, `${pw}/NbOfTxs`) !== BigInt(txs.length)) {
-      return fail("count_mismatch", `${pw}/NbOfTxs says ${pCount} but it contains ${txs.length} transactions`);
+      return fail("count_mismatch", `${pw}/NbOfTxs says ${displayText(pCount, 40)} but it contains ${txs.length} transactions`);
     }
     const pSum = r.optPlain(pmtInf, "CtrlSum", pw);
     if (pSum !== undefined && parseDecimalAmount(pSum, { allowZero: true, what: `${pw}/CtrlSum` }) !== pmtTotal) {
-      return fail("ctrlsum_mismatch", `${pw}/CtrlSum ${pSum} does not equal the sum of its instructions`);
+      return fail("ctrlsum_mismatch", `${pw}/CtrlSum ${displayText(pSum, 40)} does not equal the sum of its instructions`);
     }
     total += pmtTotal;
   }
 
   if (hdrCount !== undefined && nbOfTxs(hdrCount, "GrpHdr/NbOfTxs") !== BigInt(instructions.length)) {
-    return fail("count_mismatch", `GrpHdr/NbOfTxs says ${hdrCount} but the file contains ${instructions.length} transactions`);
+    return fail("count_mismatch", `GrpHdr/NbOfTxs says ${displayText(hdrCount, 40)} but the file contains ${instructions.length} transactions`);
   }
   if (hdrSum !== undefined && parseDecimalAmount(hdrSum, { allowZero: true, what: "GrpHdr/CtrlSum" }) !== total) {
-    return fail("ctrlsum_mismatch", `GrpHdr/CtrlSum ${hdrSum} does not equal the sum of all instructions`);
+    return fail("ctrlsum_mismatch", `GrpHdr/CtrlSum ${displayText(hdrSum, 40)} does not equal the sum of all instructions`);
   }
 
   const batch: Batch = {

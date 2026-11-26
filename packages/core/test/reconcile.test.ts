@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   LedgerInputError, QUSDC, addEvents, addSignedAllocation, batchIdOf, canonicalJson, checkReportRules, createLedger, decodeRefSuffix, deriveReferences,
   encodeRefSuffix, fromReport, getConfig, getEvents, getInstruction, getInstructions, getSignedAllocations, hashReport, importBatch, ledgerIdOf,
-  parseReport, ReportFormatError, reportHash, serializeReport, summarize, toReport,
+  removeSignedAllocation, parseReport, ReportFormatError, reportHash, serializeReport, summarize, toReport,
   type AddAllocationResult, type Hex32, type Instruction, type LedgerState, type LedgerView, type Report, type SignedAllocation, type TransferEvent,
 } from "../src/index.js";
 import {
@@ -22,6 +22,7 @@ const codes = (r: { failures: { code: string }[] }) => r.failures.map((f) => f.c
 const rejectCode = (r: AddAllocationResult) => (r.ok ? "ok" : r.code);
 const META = TEST_META;
 const report = (s: LedgerState): Report => toReport(s, META);
+const al2 = (s: LedgerState): SignedAllocation => must(getSignedAllocations(s)[0]);
 
 async function ledgerWith(instr: { id: string; amount: bigint; creditor?: Address; msg?: string }[], events: TransferEvent[] = []) {
   const empty = freshLedger();
@@ -81,8 +82,15 @@ describe("S2: the same transfer signed to two invoices", () => {
     expect(r.ok).toBe(false);
     const f = must(r.failures.find((x) => x.code === "event_overallocated"));
     expect(f.eventKey).toBe(keyOf(ev(s, "E1")));
-    // both signatures are individually valid: the ONLY thing wrong is the cap
-    expect(codes(r).filter((c) => c !== "event_overallocated")).toEqual([]);
+    // both signatures are individually valid and NO chain reference exists in this fixture: the only thing wrong is the
+    // cap. The second signature (canonical order) is displaced by the other signature, not by a reference, so the
+    // verifier must not claim that a chain reference is entitled to the capacity
+    expect(codes(r)).toEqual(["event_overallocated"]);
+    expect(forged.references).toEqual([]);
+    const v = summarize(fromReport(forged));
+    expect(v.issues.map((i) => i.code)).toEqual(["event_overallocated"]);
+    expect(v.issues[0]?.message).not.toMatch(/reference/i);
+    expect(v.invoices.flatMap((i) => i.allocations.map((a) => a.conflict)).sort()).toEqual(["over_cap", undefined]);
   });
 
   it("order of signing does not matter: whichever is signed second is the one rejected", async () => {
@@ -306,7 +314,8 @@ describe("S6: a tampered report names the failed rule", () => {
 
     const key = JSON.parse(JSON.stringify(r)) as Report;
     must(key.batches[0]).instructions[0]!.msgId = "OTHER";
-    expect(codes(await checkReportRules(key))).toEqual(expect.arrayContaining(["invoice_key_mismatch", "instruction_hash_mismatch"]));
+    // the instruction no longer agrees with its batch (malformed), and its key and hash no longer match its content
+    expect(codes(await checkReportRules(key))).toEqual(expect.arrayContaining(["malformed_report", "invoice_key_mismatch", "instruction_hash_mismatch"]));
 
     const noSigners = { ...r, ledger: { ...r.ledger, signers: [] } };
     expect(codes(await checkReportRules(noSigners))).toContain("unauthorized_signer");
@@ -729,23 +738,40 @@ describe("chain-reference derivation (SPEC §3, §6.2)", () => {
     expect((await checkReportRules(report(s2))).ok).toBe(true);
   });
 
-  it("a reference to an already-covered invoice allocates nothing and is flagged overpaid", async () => {
-    const s = await scenario.S3(); // A settled by a signature
-    const extra = makeReferencedEvent({ id: "again", value: usdc(50), instruction: s.A, blockNumber: 5_000_020 });
-    const state = addEvents(s.state, [extra]);
-    expect(deriveReferences(state)).toEqual([]);
-    expect(summarize(state).issues.map((i) => i.code)).toEqual(["overpaid_surplus"]);
-    expect((await checkReportRules(report(state))).ok).toBe(true);
+  it("a reference to an invoice already covered by an earlier reference allocates nothing and is flagged overpaid", async () => {
+    const { state, ins } = await ledgerWith([{ id: "A", amount: usdc(50) }]);
+    const a = must(ins[0]);
+    const first = makeReferencedEvent({ id: "first", value: usdc(50), instruction: a, blockNumber: 5_000_010 });
+    const again = makeReferencedEvent({ id: "again", value: usdc(50), instruction: a, blockNumber: 5_000_020 });
+    const s = addEvents(state, [again, first]);
+    expect(deriveReferences(s).map((r) => [r.txHash, r.amount])).toEqual([[first.txHash, "50000000"]]); // the earlier event is the one that counts
+    expect(summarize(s).issues).toEqual([expect.objectContaining({ code: "overpaid_surplus", invoiceKey: a.invoiceKey, eventKey: keyOf(again) })]);
+    expect((await checkReportRules(report(s))).ok).toBe(true);
   });
 
-  it("signed allocations win capacity over references, so late evidence can never push an invoice over its cap", async () => {
+  it("chain references win: a reference that arrives after a signature takes the capacity and the signature is displaced", async () => {
     const { state, ins } = await ledgerWith([{ id: "A", amount: usdc(50) }], [makeEvent({ id: "plain", value: usdc(50) })]);
     const a = must(ins[0]);
-    const signedFirst = await mustSign(state, await signFor(state, a.invoiceKey, getEvents(state)[0] as TransferEvent, usdc(30)));
+    const plain = getEvents(state)[0] as TransferEvent;
+    const signedFirst = await mustSign(state, await signFor(state, a.invoiceKey, plain, usdc(30)));
+    expect(invoice(summarize(signedFirst), a.invoiceKey)).toMatchObject({ status: "partial", allocated: "30000000" });
+
     const withRef = addEvents(signedFirst, [makeReferencedEvent({ id: "ref-late", value: usdc(50), instruction: a, blockNumber: 5_000_030 })]);
-    expect(deriveReferences(withRef).map((r) => r.amount)).toEqual(["20000000"]); // only the 20 that is still free
-    expect(invoice(summarize(withRef), a.invoiceKey)).toMatchObject({ status: "settled", allocated: "50000000" });
-    expect((await checkReportRules(report(withRef))).ok).toBe(true);
+    expect(deriveReferences(withRef).map((r) => r.amount)).toEqual(["50000000"]); // the reference is NOT reduced by the signature
+    const v = summarize(withRef);
+    expect(invoice(v, a.invoiceKey)).toMatchObject({ status: "settled", allocated: "50000000", remaining: "0" });
+    expect(invoice(v, a.invoiceKey).allocations.map((x) => [x.kind, x.amount, x.conflict])).toEqual(
+      expect.arrayContaining([["chain-reference", "50000000", undefined], ["treasury-decision", "30000000", "reference_displaced"]]),
+    );
+    expect(event(v, plain)).toMatchObject({ allocated: "0", status: "unallocated" }); // the displaced 30 counts nowhere
+    expect(v.issues.filter((i) => i.code === "reference_displaced")).toEqual([expect.objectContaining({ eventKey: keyOf(plain) })]);
+    const r = await checkReportRules(report(withRef));
+    expect(r.ok).toBe(false);
+    expect(codes(r)).toContain("reference_displaced");
+    // withdrawing the displaced signature makes the very same ledger valid again
+    const healed = removeSignedAllocation(withRef, al2(withRef).digest).state;
+    expect((await checkReportRules(report(healed))).failures).toEqual([]);
+    expect(invoice(summarize(healed), a.invoiceKey)).toMatchObject({ status: "settled", allocated: "50000000" });
   });
 
   it("a signature cannot be stacked on top of a reference past either cap", async () => {
@@ -780,20 +806,44 @@ describe("chain-reference derivation (SPEC §3, §6.2)", () => {
     expect(invoice(v, a.invoiceKey).candidateEvents).toEqual([unknownUetr, badTag, short].map(keyOf));
   });
 
-  it("an ambiguous UETR (two invoices, same creditor) references nothing; different creditors disambiguate", async () => {
+  it("a UETR belongs to one invoice per ledger: a second invoice with the same UETR is refused as duplicate_uetr, whatever its creditor", async () => {
     const empty = freshLedger();
     const id = empty.cfg.ledger.id;
     const shared = ("0x" + "5a".repeat(16)) as Hex32;
     const b1 = makeBatch(id, "M1", [{ endToEndId: "A", amount: usdc(50), uetr: shared }]);
     const b2 = makeBatch(id, "M2", [{ endToEndId: "B", amount: usdc(50), uetr: shared }]);
     const b3 = makeBatch(id, "M3", [{ endToEndId: "C", amount: usdc(50), uetr: shared, creditor: SUPPLIER2 }]);
+    const s1 = importBatch(empty, b1).state;
+    for (const dup of [b2, b3]) {
+      const r = importBatch(s1, dup);
+      expect(r.added).toEqual([]);
+      expect(r.conflicts).toEqual([{ invoiceKey: must(dup.instructions[0]).invoiceKey, code: "duplicate_uetr" }]);
+      expect(r.state).toBe(s1);
+    }
+    // the reference still reaches the invoice that owns the UETR
     const e = makeEvent({ id: "dup-uetr", value: usdc(50), refSuffix: encodeRefSuffix(shared) });
-    const both = addEvents(importBatch(importBatch(empty, b1).state, b2).state, [e]);
-    expect(deriveReferences(both)).toEqual([]);
-    expect(event(summarize(both), e).referencedInvoice).toBeUndefined();
-    expect(event(summarize(both), e).ambiguous).toBe(true);
-    const split = addEvents(importBatch(importBatch(empty, b1).state, b3).state, [e]);
-    expect(deriveReferences(split)).toEqual([{ invoiceKey: must(b1.instructions[0]).invoiceKey, txHash: e.txHash, logIndex: 0, amount: "50000000" }]);
+    const refs = deriveReferences(addEvents(importBatch(s1, b2).state, [e]));
+    expect(refs).toEqual([{ invoiceKey: must(b1.instructions[0]).invoiceKey, txHash: e.txHash, logIndex: 0, amount: "50000000" }]);
+  });
+
+  it("only a hand-built report can carry two invoices with one UETR: it fails duplicate_uetr and its references are ignored", async () => {
+    const empty = freshLedger();
+    const id = empty.cfg.ledger.id;
+    const shared = ("0x" + "5a".repeat(16)) as Hex32;
+    const b1 = makeBatch(id, "M1", [{ endToEndId: "A", amount: usdc(50), uetr: shared }]);
+    const b2 = makeBatch(id, "M2", [{ endToEndId: "B", amount: usdc(50), uetr: shared }]);
+    const e = makeEvent({ id: "dup-uetr", value: usdc(50), refSuffix: encodeRefSuffix(shared) });
+    const honest = report(addEvents(importBatch(empty, b1).state, [e]));
+    const forged: Report = { ...honest, batches: [...honest.batches, b2].sort((x, y) => (x.batchId < y.batchId ? -1 : 1)) };
+    const state = fromReport(forged);
+    expect(deriveReferences(state)).toEqual([]); // ambiguous: references nothing (safety net)
+    const v = summarize(state);
+    expect(event(v, e).referencedInvoice).toBeUndefined();
+    expect(event(v, e).ambiguous).toBe(true);
+    expect(v.issues.map((i) => i.code)).toEqual(["duplicate_uetr"]);
+    const r = await checkReportRules(forged);
+    expect(codes(r)).toContain("duplicate_uetr");
+    expect(r.failures.find((f) => f.code === "duplicate_uetr")?.invoiceKey).toBeDefined();
   });
 
   it("the QUSDC token constant is what events are keyed on", () => {
@@ -936,14 +986,38 @@ describe("immutability and determinism", () => {
     }
   });
 
-  it("fromReport does not validate: a tampered report still loads and summarizes without throwing", async () => {
+  it("fromReport does not judge the rules: a tampered report still loads and summarizes without throwing", async () => {
     const s = await scenario.S6();
     let t = tamper.allocationAmount(report(s.state), 0, usdc(80));
     t = tamper.instructionAmount(t, s.A.invoiceKey, usdc(10));
     t = tamper.addAllocation(t, { ...al(s, "toA"), invoiceKey: ("0x" + "11".repeat(32)) as Hex32, txHash: ("0x" + "22".repeat(32)) as Hex32 });
     const v = summarize(fromReport(t));
     const codesSeen = v.issues.map((i) => i.code);
-    expect(codesSeen).toEqual(expect.arrayContaining(["invoice_overallocated", "unknown_invoice", "unknown_event"]));
+    // the 80 on a 50 transfer and a 10 invoice overflows both caps ON ITS OWN: no reference is involved
+    expect(codesSeen).toEqual(expect.arrayContaining(["event_overallocated", "invoice_overallocated", "unknown_invoice", "unknown_event"]));
+    expect(codesSeen).not.toContain("reference_displaced");
+    // whatever a tampered report claims, the view never counts more than a cap allows
+    for (const i of v.invoices) expect(BigInt(i.allocated)).toBeLessThanOrEqual(BigInt(i.amount));
+    for (const e of v.events) expect(BigInt(e.allocated)).toBeLessThanOrEqual(BigInt(e.value));
+  });
+
+  it("fromReport refuses a structurally malformed report instead of reading garbage as zero", async () => {
+    const s = await scenario.S6();
+    const r = report(s.state);
+    const huge = JSON.parse(JSON.stringify(r)) as Report;
+    huge.batches[0]!.instructions[0]!.amount = (1n << 256n).toString();
+    expect(() => fromReport(huge)).toThrow(LedgerInputError);
+    expect(() => fromReport(huge)).toThrow(/batches\[0\]\.instructions\[0\].*amount/);
+    const junkEvent = JSON.parse(JSON.stringify(r)) as Report;
+    junkEvent.events[0]!.value = "12abc";
+    expect(() => fromReport(junkEvent)).toThrow(/events\[0\]/);
+    const junkAlloc = JSON.parse(JSON.stringify(r)) as Report;
+    junkAlloc.allocations[0]!.amount = "0x10";
+    expect(() => fromReport(junkAlloc)).toThrow(/allocations\[0\]/);
+    for (const bad of [null, {}, "x", { ...r, batches: null }]) expect(() => fromReport(bad as never)).toThrow(LedgerInputError);
+    // everything checkReportRules accepts loads
+    expect((await checkReportRules(r)).ok).toBe(true);
+    expect(() => fromReport(r)).not.toThrow();
   });
 
   it("fromReport does not alias its input", async () => {
