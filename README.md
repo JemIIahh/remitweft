@@ -34,7 +34,16 @@ pnpm verify fixtures/local/s2-double-allocation.report.json --fixture fixtures/l
 pnpm verify fixtures/local/s6-tampered-amount.report.json --fixture fixtures/local/s6-tampered-amount.chain.json
 ```
 
-Exit code `0` = VALID, `1` = INVALID, `2` = could not be determined (for example the chain was unreachable). The exit code is the machine-readable truth; the last printed line says the same thing in words.
+Exit codes (the machine-readable truth; the last printed line says the same thing in words):
+
+| Code | Meaning |
+|---|---|
+| `0` | VALID against the **pinned** ReportAnchor, read from the live QIE chain. Nothing weaker ever exits 0 |
+| `3` | Valid, but only against a **simulated** registry (a local fixture's chain file) or a registry that is **not pinned** (supplied with `--anchor`, or a local chain). The last line says which, e.g. `VALID (SIMULATED: local fixture, registry named by the chain file)` |
+| `1` | INVALID, with the check that caught it |
+| `2` | Could not be determined (for example the chain was unreachable), or a usage error |
+
+The fixture commands above therefore exit `3`: they are simulated.
 
 These are **local fixtures**: the verifier prints a banner saying the chain facts come from a recorded file, not QIE mainnet. A `mode: "mainnet"` report is only ever checked against live QIE RPC and against one trusted `ReportAnchor` address; until that contract is deployed and pinned, the verifier refuses mainnet reports unless you name the registry you trust with `--anchor <address>`.
 
