@@ -127,7 +127,7 @@ describe("allocate remove", () => {
     const st = await env.run(["status", "--offline"]);
     expect(st.code).toBe(1);
     expect(st.out).toContain("Signature for INV-A is displaced: this payment carries INV-P's reference. Withdraw it with `remitweft allocate remove --invoice-key 0x");
-    expect(st.out).toMatch(new RegExp(`allocate remove --invoice-key 0x[0-9a-f]{64} --event ${txh("ref1")}:0\``));
+    expect(st.out).toMatch(new RegExp(`allocate remove --invoice-key 0x[0-9a-f]{64} --event ${txh("ref1")}:0 --local-fixture\``));
     expect(st.out).toContain("reference_displaced");
     const refused = await env.run(["report", "build", "--seq", "1"]);
     expect(refused.code).toBe(1);
@@ -137,7 +137,7 @@ describe("allocate remove", () => {
     expect(st.out.match(/- reference_displaced:/g)).toHaveLength(1);
     // run exactly what status printed (the invoice key, never the free-text id)
     const printed = /`(remitweft allocate remove [^`]+)`/.exec(st.out)?.[1] as string;
-    expect(printed).toMatch(/^remitweft allocate remove --invoice-key 0x[0-9a-f]{64} --event 0x[0-9a-f]{64}:0$/);
+    expect(printed).toMatch(/^remitweft allocate remove --invoice-key 0x[0-9a-f]{64} --event 0x[0-9a-f]{64}:0 --local-fixture$/);
     const rm = await env.run(printed.split(" ").slice(1));
     expect(rm.code, rm.err).toBe(0);
     expect(rm.out).toContain("Withdrawn: the signed allocation of 2.50 QUSDC");
@@ -200,7 +200,7 @@ describe("over_cap: a signature that does not fit and has no reference behind it
     const env = await handEditedLedger();
     const st = await env.run(["status", "--offline"]);
     expect(st.code).toBe(1);
-    expect(st.out).toMatch(/Signature for INV-[AB] does not fit: it asks for 5\.00 QUSDC, more than 0x[0-9a-f]+….*#0 has left or INV-[AB] is still owed\. No payment reference is involved; it counts for nothing\. Withdraw it with `remitweft allocate remove --invoice-key 0x[0-9a-f]{64} --event 0x[0-9a-f]{64}:0`\./);
+    expect(st.out).toMatch(/Signature for INV-[AB] does not fit: it asks for 5\.00 QUSDC, more than 0x[0-9a-f]+….*#0 has left or INV-[AB] is still owed\. No payment reference is involved; it counts for nothing\. Withdraw it with `remitweft allocate remove --invoice-key 0x[0-9a-f]{64} --event 0x[0-9a-f]{64}:0 --local-fixture`\./);
     expect(st.out).not.toContain("is displaced"); // that is the other case
     expect(st.out).not.toContain("reference_displaced");
     expect(st.out).toMatch(/event_overallocated|invoice_overallocated/); // the engine's cap code is in the issue list

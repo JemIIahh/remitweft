@@ -15,7 +15,7 @@ pnpm --filter remitweft dev -- --help    # run from source with vite-node
 
 | Command | What it does |
 |---|---|
-| `init --owner A --payer A... --signer A... [--verifier A] [--salt H] [--mode mainnet\|local-fixture]` | create `./remitweft.ledger.json`; prints the ledger id. `--verifier` defaults to the ReportAnchor pinned in `@remitweft/core` once there is one; until then it is required |
+| `init --owner A --payer A... --signer A... [--verifier A] [--salt H] [--mode mainnet\|local-fixture] [--local-fixture]` | create `./remitweft.ledger.json`; prints the ledger id. `--verifier` defaults to the ReportAnchor pinned in `@remitweft/core` once there is one; until then it is required |
 | `payer bind [--payer A]` / `payer status` | prints the `cast send <ReportAnchor> "bindPayer(bytes32)" <ledgerId>` each payer wallet must send itself (permanent, one wallet = one ledger); reads whether each payer is bound to this ledger, to another, or not at all |
 | `import <pain001.xml> --source sample\|uploaded` | idempotent import; prints added / ignored / conflicts and parser warnings |
 | `pay <endToEndId> \| --invoice-key 0x… [--amount Q] [--plain] [--payer A]` | prints the 88-byte (reference) or 68-byte (plain) calldata and the `cast send` line, which carries `--from <payer>`; a ledger with several payers needs `--payer` |
@@ -39,7 +39,18 @@ Walk-through on a local node with no funds: `scripts/rehearsal/run.sh`. The real
 
 Rules cannot tell a transfer that happened from one written into the file, so the chain is asked: `report build` re-reads **every** transfer the report would cite (`readTransferEvent`, by transaction hash, the same fields the verifier compares, including the calldata reference) before it writes a report or prints an anchor command, and `status` does the same unless `--offline`. A transfer the chain does not show, or shows differently, refuses the build and turns the invoices resting on it into `unverified`.
 
-A mainnet workspace whose verifier is not the `REPORT_ANCHOR` pinned in this build is refused (`wrong_verifier`); with nothing pinned yet, every command that targets the registry prints `(not pinned in this build ...)` next to its address.
+A workspace whose verifier is not the `REPORT_ANCHOR` pinned in this build is refused (`wrong_verifier`) by **every** command that acts on it (`status` lists it among its failures instead); with nothing pinned yet, every command that targets the registry prints `(not pinned in this build ...)` next to its address.
+
+## Rehearsal or real: the operator and the build decide, never the file
+
+The workspace file records a `mode` (`mainnet` or `local-fixture`), but anyone who can edit the file can flip it, so the file's `mode` never switches a check off. Two things decide:
+
+- **The build**: when `REPORT_ANCHOR` is pinned in `@remitweft/core`, every workspace must name it.
+- **The operator**: only an explicit `--local-fixture` on **this invocation** skips the pin, because a rehearsal uses a contract of its own. It must agree with the mode `init` recorded (`init --local-fixture`, or `--mode local-fixture` together with the flag). A file that says `local-fixture` without the flag, or a mainnet ledger with the flag, is refused (`mode_not_allowed`) by every command, pinned or not. With the flag, every RPC in use must be on this machine (`http://127.0.0.1:<port>`, `localhost` or `[::1]`, and the default QIE RPCs count as in use when `--rpc` is left out), otherwise it is refused (`rpc_not_loopback`): a rehearsal workspace is never given a printed command for a real network.
+
+Every command of a rehearsal begins its output with the `LOCAL FIXTURE MODE` banner (and `--json` documents carry `localFixture` and `banner`), and the commands it prints include `--local-fixture` so a pasted line is accepted as printed. A refusal prints nothing on stdout. With nothing pinned (today), a mainnet workspace still prints `(not pinned in this build ...)`, and the mode still cannot change silently, for the same reason.
+
+**What the anchored report commits to.** `mode` and `verifier` are fields of the report, so they are inside the hash that `report build` prints and `anchor` writes to the chain: the anchored report commits to both. A report built from a rehearsal says `local-fixture`, and a verifier treats it as such (it prints the banner and never calls it mainnet evidence); a mainnet report names the registry it was anchored on, and the verifier checks that against the one registry it trusts.
 
 ## Printed `cast send` lines name their sender
 

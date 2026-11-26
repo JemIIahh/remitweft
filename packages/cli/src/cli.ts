@@ -1,4 +1,5 @@
 import { CliError, UsageError, VERSION, type Ctx, type Deps } from "./context.js";
+import { LOCAL_FIXTURE_BANNER } from "./guard.js";
 import { resolveLedgerFile } from "./workspace.js";
 import { clean, cleanOutput } from "./shell.js";
 import { init, INIT_USAGE } from "./commands/init.js";
@@ -27,6 +28,8 @@ Commands:
   report     build the report and print the anchor command
 
 Every command takes --ledger-file <path> (default ./remitweft.ledger.json), --json and --help.
+A local rehearsal workspace (init --mode local-fixture) is only used when EVERY command says --local-fixture, and only
+against a node on this machine (--rpc http://127.0.0.1:<port>): the mode written in the file is never trusted by itself.
 Run \`remitweft <command> --help\` for details.`;
 
 const USAGES: Record<string, string> = {
@@ -66,20 +69,32 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
 
   // --json and --ledger-file are read here only to build the Ctx; each command re-parses its full option list
   const json = rest.includes("--json");
+  // only the flag itself, and only before a bare `--` (after it everything is a positional argument)
+  const dd = rest.indexOf("--");
+  const localFixture = (dd < 0 ? rest : rest.slice(0, dd)).includes("--local-fixture");
   const lf = (() => {
     const i = rest.indexOf("--ledger-file");
     if (i >= 0) return rest[i + 1];
     const eq = rest.find((a) => a.startsWith("--ledger-file="));
     return eq ? eq.slice("--ledger-file=".length) : undefined;
   })();
+  let bannered = false;
   const ctx: Ctx = {
     deps,
     ledgerFile: resolveLedgerFile(deps.cwd, lf),
     json,
+    localFixture,
     say: (line = "") => {
-      if (!json) out(line + "\n");
+      if (json) return;
+      // the first line of every rehearsal command's output; a refusal says nothing on stdout, so it has none
+      if (localFixture && !bannered) {
+        bannered = true;
+        out(LOCAL_FIXTURE_BANNER + "\n");
+      }
+      out(line + "\n");
     },
-    emit: (value) => out(JSON.stringify(value, null, 2) + "\n"),
+    // every machine-readable document of a rehearsal carries the banner too
+    emit: (value) => out(JSON.stringify(localFixture && typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value, localFixture: true, banner: LOCAL_FIXTURE_BANNER } : value, null, 2) + "\n"),
   };
   try {
     return await command(rest, ctx);

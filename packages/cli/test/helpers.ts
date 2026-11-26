@@ -5,8 +5,10 @@ import { keccak256, toBytes } from "viem";
 import { ChainError, fixtureReader, normalizeReceipt, normalizeTx, syntheticFixture, type ChainFixture, type PayerLedgerRead } from "@remitweft/chain";
 import { PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, usdc } from "@remitweft/core/testkit";
 import { QUSDC, allocationDigest, allocationMessage, ledgerIdOf, type Address, type Hex32 } from "@remitweft/core";
+import { getConfig } from "@remitweft/core";
 import { run } from "../src/cli.js";
 import type { CliReader, Deps } from "../src/context.js";
+import { readWorkspace } from "../src/workspace.js";
 import { formatQusdc, parseQusdc } from "../src/amount.js";
 
 export { PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, usdc };
@@ -109,6 +111,33 @@ export function cliReader(fx: ChainFixture, payerLedger: PayerLedgerFn = default
   };
 }
 
+/** the rehearsal banner every `--local-fixture` command prints first; tests that look at the first line of output skip it */
+export const stripBanner = (out: string): string => out.replace(/^LOCAL FIXTURE MODE:[^\n]*\n/, "");
+
+export const LOOPBACK_RPC = "http://127.0.0.1:8545";
+const NODE_COMMANDS = new Set(["pay", "payer", "event", "status", "report"]);
+
+/** The flags an operator rehearsing against a local node adds; nothing for a mainnet workspace. */
+function operatorArgs(dir: string, args: string[]): string[] {
+  const name = args[0];
+  if (name === undefined || args.includes("--help") || args.includes("--local-fixture")) return args;
+  let fixture = false;
+  if (name === "init") {
+    const i = args.lastIndexOf("--mode");
+    fixture = i >= 0 && args[i + 1] === "local-fixture";
+  } else {
+    const lf = args.find((a) => a.startsWith("--ledger-file="))?.slice("--ledger-file=".length) ?? (args.includes("--ledger-file") ? args[args.indexOf("--ledger-file") + 1] : undefined);
+    try {
+      fixture = getConfig(readWorkspace(join(dir, lf ?? "remitweft.ledger.json"))).mode === "local-fixture";
+    } catch {
+      fixture = false;
+    }
+  }
+  if (!fixture) return args;
+  const withRpc = NODE_COMMANDS.has(name) && !args.some((a) => a === "--rpc" || a.startsWith("--rpc="));
+  return [...args, "--local-fixture", ...(withRpc ? [`--rpc=${LOOPBACK_RPC}`] : [])];
+}
+
 export interface EnvOptions {
   fixture?: ChainFixture;
   now?: string;
@@ -121,7 +150,14 @@ export interface Env {
   deps: Deps;
   /** swap what the chain says between commands */
   setReader: (r: CliReader) => void;
+  /**
+   * Runs one command the way an operator rehearsing against a local node types it: for a local-fixture workspace it adds
+   * `--local-fixture` and (for commands that talk to a node) `--rpc=http://127.0.0.1:8545` unless the test gave its own.
+   * A mainnet workspace gets nothing added.
+   */
   run: (args: string[]) => Promise<Result>;
+  /** Runs EXACTLY these arguments (the tests of the mode guard use this: nothing is added for the operator). */
+  runRaw: (args: string[]) => Promise<Result>;
   path: (name: string) => string;
   write: (name: string, text: string) => string;
   read: (name: string) => string;
@@ -148,12 +184,15 @@ export function makeEnv(opts: EnvOptions = {}): Env {
     dir,
     deps,
     setReader: (r) => void (reader = r),
-    async run(args) {
+    async runRaw(args) {
       out = "";
       err = "";
       const code = await run(args, deps);
       const o = out;
       return { code, out: o, err, json: () => JSON.parse(o) };
+    },
+    async run(args) {
+      return env.runRaw(operatorArgs(dir, args));
     },
     path: (name) => join(dir, name),
     write: (name, text) => {

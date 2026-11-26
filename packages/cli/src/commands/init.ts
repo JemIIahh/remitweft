@@ -4,9 +4,10 @@ import { createLedger, ledgerIdOf, type Address, type Hex32, type ReportMode } f
 import { listOption, parse } from "../args.js";
 import { CliError, UsageError, type Ctx } from "../context.js";
 import { checksum } from "../format.js";
+import { hint } from "../guard.js";
 import { workspaceExists, writeWorkspace } from "../workspace.js";
 
-export const INIT_USAGE = `remitweft init --owner <addr> --payer <addr>... --signer <addr>... [--verifier <ReportAnchor addr>] [--salt <hex32>] [--mode mainnet|local-fixture] [--force]
+export const INIT_USAGE = `remitweft init --owner <addr> --payer <addr>... --signer <addr>... [--verifier <ReportAnchor addr>] [--salt <hex32>] [--mode mainnet|local-fixture] [--local-fixture] [--force]
 
 Creates the ledger workspace (default ./remitweft.ledger.json).
   --owner     the address that will anchor reports (the ledger id is keccak256(owner, salt))
@@ -16,7 +17,8 @@ Creates the ledger workspace (default ./remitweft.ledger.json).
               in this build (REPORT_ANCHOR in @remitweft/core) once that exists; until then it is required, and a
               mainnet report naming it is checked by the verifier only with --anchor <address>
   --salt      32-byte hex; a random one is used if omitted (it is saved in the workspace)
-  --mode      mainnet (default) or local-fixture (rehearsals; every output is labeled)
+  --mode      mainnet (default) or local-fixture (rehearsals; every output is labeled). A rehearsal also needs the
+              --local-fixture flag, here and on every later command, and only works against a node on this machine
   --force     overwrite an existing workspace`;
 
 const HEX32 = /^0x[0-9a-fA-F]{64}$/;
@@ -54,8 +56,18 @@ export async function init(args: string[], ctx: Ctx): Promise<number> {
   if (payersRaw.length === 0) throw new UsageError("at least one --payer is required (the address(es) that send the QUSDC payments)");
   if (signersRaw.length === 0) throw new UsageError("at least one --signer is required (the address(es) allowed to sign allocations)");
 
-  const mode = (values.mode ?? "mainnet") as string;
+  // the mode is recorded here, once; every later command must say the same (guard.ts enforceMode), and a rehearsal is
+  // chosen by the operator's --local-fixture flag, so `--mode` may only repeat what the flag says
+  const mode = (values.mode ?? (ctx.localFixture ? "local-fixture" : "mainnet")) as string;
   if (mode !== "mainnet" && mode !== "local-fixture") throw new UsageError(`--mode must be mainnet or local-fixture, got "${mode}"`);
+  if ((mode === "local-fixture") !== ctx.localFixture) {
+    throw new CliError(
+      mode === "local-fixture"
+        ? "--mode local-fixture needs --local-fixture too: a rehearsal workspace is only ever used when the operator says so on every command."
+        : "--local-fixture was given but --mode is mainnet: a mainnet ledger is never operated as a rehearsal.",
+      { code: "mode_not_allowed" },
+    );
+  }
   const salt = (values.salt ?? ctx.deps.randomHex32()) as string;
   if (!HEX32.test(salt)) throw new CliError(`--salt must be 32 bytes of hex (0x + 64 hex digits)`, { code: "bad_salt" });
   const owner = addr(values.owner, "--owner");
@@ -100,8 +112,7 @@ export async function init(args: string[], ctx: Ctx): Promise<number> {
   ctx.say(`  signers   ${cfg.ledger.signers.map(checksum).join(", ")}`);
   ctx.say(`  verifier  ${checksum(cfg.verifier)}   (ReportAnchor, also the EIP-712 verifyingContract; ${verifierNote})`);
   ctx.say(`  mode      ${cfg.mode}`);
-  if (cfg.mode === "local-fixture") ctx.say("LOCAL FIXTURE MODE: nothing in this ledger is mainnet evidence; reports say so and verifiers print a banner.");
-  ctx.say("Next: remitweft import <pain001.xml> --source sample|uploaded");
-  ctx.say(`Then, before any payment: remitweft payer bind   (each payer wallet binds itself to this ledger on the ReportAnchor; permanent)`);
+  ctx.say(`Next: ${hint(ctx, "remitweft import <pain001.xml> --source sample|uploaded")}`);
+  ctx.say(`Then, before any payment: ${hint(ctx, "remitweft payer bind")}   (each payer wallet binds itself to this ledger on the ReportAnchor; permanent)`);
   return 0;
 }

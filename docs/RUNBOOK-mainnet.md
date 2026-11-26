@@ -281,7 +281,7 @@ The command names the invoice by its key, not its free-text id: ids come from th
 | `import` shows `duplicate_uetr` for an invoice | its UETR already belongs to another invoice in this ledger (a UETR must be unique per ledger) | fix the file so each invoice has its own UETR, or leave the duplicate out; nothing was imported for it |
 | `status` shows `Signature for ... is displaced` / `report build` says `reference_displaced` | a payment's own reference now claims what you had signed | see "If a signature is displaced" above |
 | `init` says `--verifier is required` | the ReportAnchor address is not pinned in this build yet | pass `--verifier $ANCHOR` |
-| `init` says the verifier "is not the ReportAnchor pinned in this build" | a mainnet ledger must name the pinned contract | leave `--verifier` out; use `--mode local-fixture` only for rehearsals |
+| `init` says the verifier "is not the ReportAnchor pinned in this build" | a mainnet ledger must name the pinned contract | leave `--verifier` out; a rehearsal against a local node uses `--local-fixture` (on every command) instead |
 | `init` says the address is not valid | mixed-case address with a wrong checksum | paste it exactly as `cast` printed it, or use all lowercase. |
 | `cast` says `The specified sender via CLI/env vars does not match the sender configured via the hardware wallet's HD Path` | the keystore/ledger/key you gave is not the account the printed line names in `--from` | use the keystore of the address named in the line above it (`Send it FROM ...`); nothing was sent |
 | `pay`, `payer bind`, `allocate request` or `report build` says `this workspace fails the engine's own consistency rules` | `remitweft.ledger.json` was edited by hand or is damaged (the codes say how: `instruction_hash_mismatch`, `bad_signature`, `wrong_verifier`, ...) | do not use it: restore a copy you trust, or re-create it with `init`, `import`, `event add`. `remitweft status` shows the failures at the top |
@@ -291,7 +291,9 @@ The command names the invoice by its key, not its free-text id: ids come from th
 | `Keystore file ... does not exist` | wrong `KS` name | `ls ~/.foundry/keystores`; use `--account <that name>`. |
 | `insufficient funds` | not enough QIE for gas, or not enough QUSDC | top up; check step 1 balances. |
 | `cannot allocate: ... event_overallocated` | the transfer is already allocated (this is the intended rejection for INV-B) | none: it is the engine doing its job. |
-| `status` or `report build` prints `LOCAL FIXTURE MODE` | the ledger was created with `--mode local-fixture` | for the real run use `--mode mainnet` (the default). |
+| a command prints `LOCAL FIXTURE MODE` | the ledger was created as a rehearsal (`--local-fixture`) | for the real run use `init` without it (`--mode mainnet` is the default); never add `--local-fixture` to a real ledger. |
+| a command says `... is a LOCAL FIXTURE rehearsal, but this command was not given --local-fixture` (`mode_not_allowed`) | the workspace file says `local-fixture` and you did not: on a real ledger the file was edited (anyone who can edit it could flip the mode to switch off the registry check) | do not use the file; re-create it with `init`. If it really is a rehearsal, add `--local-fixture` and `--rpc http://127.0.0.1:<port>`. |
+| a command says `--local-fixture only works against a node on this machine` (`rpc_not_loopback`) | a rehearsal workspace was pointed at a real RPC (or no `--rpc`, which means the QIE one) | give `--rpc http://127.0.0.1:<port>`; a real ledger needs no `--local-fixture` at all. |
 
 ## Rules this run keeps
 

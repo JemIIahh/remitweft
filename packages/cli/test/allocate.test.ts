@@ -6,7 +6,7 @@ import { accounts, OUTSIDER, SUPPLIER2, signFor } from "@remitweft/core/testkit"
 import {
   allocationDigest, allocationMessage, allocationTypes, domainFor, fromReport, getInstructions, QUSDC, summarize, type Hex, type Instruction,
 } from "@remitweft/core";
-import { ONE_P, PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, TWO_EQUAL, digestOfRequest, makeEnv, txh, usdc, type Env } from "./helpers.js";
+import { ONE_P, PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, TWO_EQUAL, digestOfRequest, makeEnv, stripBanner, txh, usdc, type Env } from "./helpers.js";
 
 const fixture = () =>
   syntheticFixture({
@@ -89,7 +89,7 @@ describe("allocate request", () => {
     expect(a.out).toContain("it would be settled");
     const b = await env.run(["allocate", "request", "--invoice", "INV-A", "--event", txh("plain"), "--amount", "5", "--out", "req.json", "--account", "qie-treasury", "--json"]);
     expect(b.json().signCommand).toBe(`cast wallet sign --data '${JSON.stringify(b.json().typedData)}' --account qie-treasury`);
-    expect(b.json().addCommand).toBe(`remitweft allocate add --request req.json --digest ${b.json().digest} --signature <the 0x… printed above>`);
+    expect(b.json().addCommand).toBe(`remitweft allocate add --request req.json --digest ${b.json().digest} --signature <the 0x… printed above> --local-fixture`);
   });
 
   it("infers the log index when the transaction has exactly one recorded transfer", async () => {
@@ -196,7 +196,7 @@ describe("allocate add", () => {
     const env = await ledger();
     const sig = await request(env, "INV-A", "5.00");
     const r = await env.run(["allocate", "add", "--request", "req.json", "--digest", digestOfRequest(env.read("req.json")), "--signature", sig]);
-    expect(r.out).toMatch(/^Accepted: 5\.00 QUSDC of 0x[0-9a-f…]+#0 allocated to INV-A, signed by 0x[0-9a-fA-F]{40} \(SIGNER\)\./);
+    expect(stripBanner(r.out)).toMatch(/^Accepted: 5\.00 QUSDC of 0x[0-9a-f…]+#0 allocated to INV-A, signed by 0x[0-9a-fA-F]{40} \(SIGNER\)\./);
     expect(r.out).toContain("INV-A is now settled (5.00 of 5.00 allocated).");
   });
 

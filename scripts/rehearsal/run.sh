@@ -546,6 +546,42 @@ assert_contains "the candidates are listed with their invoice keys" "$OUT" "invo
 show "pay INV-7 --msg-id M1 --json   (the unambiguous way pays the real invoice)"
 assert_eq "the real invoice pays the supplier, not the decoy's wallet" "$(rwf "$DECOY_LEDGER" pay INV-7 --msg-id M1 --rpc "$RPC" --json | jq -er '.to')" "$SUPPLIER_LC"
 
+# --- 4b. negative act: the workspace file's own `mode` cannot switch the registry pin off ----------------------------
+# The file is plain JSON. Someone who can edit it flips mode to local-fixture and names a registry of their own. The
+# decision to skip the pin must come from the operator (--local-fixture on that invocation) and the node being local,
+# never from the file.
+step "the file's own mode field is not trusted: a mainnet workspace edited to say local-fixture is refused by every command"
+FLIP_LEDGER="$WORK/flipped.ledger.json"
+EVIL_REGISTRY="0x00000000000000000000000000000000000e0e1e"
+jq --arg v "$EVIL_REGISTRY" '.report.mode = "local-fixture" | .report.verifier = $v' "$DECOY_LEDGER" >"$FLIP_LEDGER"
+[[ "$(jq -er '.report.mode' "$FLIP_LEDGER")" == "local-fixture" ]] || fail "could not flip the mode of the throwaway copy"
+rwg() { (cd "$WORK" && node "$CLI" "$@" --ledger-file "$FLIP_LEDGER"); }
+show "pay INV-7 --msg-id M1 --rpc $RPC   (file says local-fixture; the operator did not)"
+if OUT="$(rwg pay INV-7 --msg-id M1 --rpc "$RPC" 2>&1)"; then fail "pay ran on a workspace whose mode was flipped in the file"; fi
+say "$OUT" | cut -c1-200 | sed 's/^/        /'
+assert_contains "refused: the mode in the file is not trusted on its own" "$OUT" "LOCAL FIXTURE rehearsal, but this command was not given --local-fixture"
+[[ "$OUT" != *"cast send"* ]] || fail "a payment command was printed from a workspace whose mode was flipped"
+for CMD in "status --offline" "payer bind --rpc $RPC" "event add $TX_PLAIN --rpc $RPC" "report build --rpc $RPC --out flipped.json"; do
+  show "$CMD"
+  # shellcheck disable=SC2086
+  if OUT="$(rwg $CMD 2>&1)"; then fail "'$CMD' ran on a workspace whose mode was flipped"; fi
+  assert_contains "'${CMD%% *}' refused" "$OUT" "not given --local-fixture"
+done
+[[ ! -e "$WORK/flipped.json" ]] || fail "a report was written from a workspace whose mode was flipped"
+show "pay INV-7 --msg-id M1 --local-fixture --rpc https://rpc1mainnet.qie.digital   (the flag, but a real network)"
+if OUT="$(rwg pay INV-7 --msg-id M1 --local-fixture --rpc https://rpc1mainnet.qie.digital 2>&1)"; then fail "a rehearsal workspace was given a command for a real network"; fi
+assert_contains "refused: a rehearsal only talks to a node on this machine" "$OUT" "only works against a node on this machine"
+show "pay INV-7 --msg-id M1 --local-fixture   (no --rpc = the real QIE RPC)"
+if OUT="$(rwg pay INV-7 --msg-id M1 --local-fixture 2>&1)"; then fail "a rehearsal workspace was given the default QIE RPC"; fi
+assert_contains "refused: the default RPC is not this machine either" "$OUT" "only works against a node on this machine"
+show "pay INV-7 --msg-id M1 --local-fixture --rpc $RPC   (what a real rehearsal types: the banner, and a loopback command)"
+OUT="$(rwg pay INV-7 --msg-id M1 --local-fixture --rpc "$RPC" 2>&1)" || fail "the operator's own rehearsal was refused: $OUT"
+assert_contains "rehearsal output starts with the banner" "$(printf '%s\n' "$OUT" | head -1)" "LOCAL FIXTURE MODE"
+[[ "$OUT" != *"qie.digital"* ]] || fail "a rehearsal printed a command naming the real QIE network"
+show "status --offline --local-fixture   on the REAL ledger   (a mainnet ledger is never operated as a rehearsal)"
+if OUT="$(rwf "$DECOY_LEDGER" status --offline --local-fixture 2>&1)"; then fail "a mainnet ledger accepted --local-fixture"; fi
+assert_contains "refused" "$OUT" "recorded as a mainnet ledger"
+
 # --- 5. negative act: a signature displaced by a payment's own reference (SPEC §6.2) --------------------------------
 # A second ledger, with its OWN payer wallet (anvil's PUBLIC account #2: the treasury wallet is bound to the first
 # ledger forever), so this act can end the way a real one does: withdrawn, report built, anchored, VERIFIED.

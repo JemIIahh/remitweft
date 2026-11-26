@@ -14,7 +14,7 @@ import { accounts, makeReferencedEvent, OUTSIDER } from "@remitweft/core/testkit
 import { addEvents, fromReport, getInstructions, summarize, type Address, type Hex } from "@remitweft/core";
 import { serializeWorkspace, writeTextAtomic } from "../src/workspace.js";
 import type { CliReader } from "../src/context.js";
-import { ONE_P, PAYER, STD_SALT, SUPPLIER, TEST_VERIFIER, TREASURY, TWO_EQUAL, UETR_P, cliReader, digestOfRequest, makeEnv, painXml, txh, usdc, type Env } from "./helpers.js";
+import { ONE_P, PAYER, STD_SALT, SUPPLIER, TEST_VERIFIER, TREASURY, TWO_EQUAL, UETR_P, cliReader, digestOfRequest, makeEnv, stripBanner, painXml, txh, usdc, type Env } from "./helpers.js";
 
 const EVIL = "0x00000000000000000000000000000000000e0e1e" as Address;
 const PINNED = "0x00000000000000000000000000000000000000a1" as Address;
@@ -80,7 +80,7 @@ describe("F1 the workspace is a plain file: every money command runs the engine'
     // status is the read-only view: the failures head the output and nothing is shown as settled
     const st = await env.run(["status", "--offline"]);
     expect(st.code).toBe(1);
-    expect(st.out.split("\n")[0]).toContain("WARNING: THIS WORKSPACE FAILS THE ENGINE'S OWN RULES");
+    expect(stripBanner(st.out).split("\n")[0]).toContain("WARNING: THIS WORKSPACE FAILS THE ENGINE'S OWN RULES");
     expect(st.out).toContain("instruction_hash_mismatch");
     expect(st.out).not.toMatch(/\d\.\d\d\s+settled\b/); // no table row says settled
     const sj = (await env.run(["status", "--offline", "--json"])).json();
@@ -188,7 +188,7 @@ describe("F1 the workspace is a plain file: every money command runs the engine'
     }
     const st = await env.run(["status"]);
     expect(st.code).toBe(1);
-    expect(st.out.split("\n")[0]).toContain("FAILS THE ENGINE'S OWN RULES");
+    expect(stripBanner(st.out).split("\n")[0]).toContain("FAILS THE ENGINE'S OWN RULES");
     expect(st.out).toMatch(/bad_signature|unauthorized_signer|digest_mismatch/);
     expect(st.out).not.toMatch(/settled\s+SIGNER/);
     expect(st.out).toMatch(/INV-A\s+Acme Supplies Ltd\s+5\.00\s+5\.00\s+unverified/);
@@ -218,8 +218,8 @@ describe("F1 the workspace is a plain file: every money command runs the engine'
     expect(pay.err).toContain("`remitweft allocate remove`"); // the way out is named
     expect(pay.out).toBe("");
     const st = await env.run(["status"]);
-    expect(st.out.split("\n")[0]).toContain("this ledger has a signature that does not fit");
-    expect(st.out).toMatch(/Withdraw it with `remitweft allocate remove --invoice-key 0x[0-9a-f]{64} --event 0x[0-9a-f]{64}:0`/);
+    expect(stripBanner(st.out).split("\n")[0]).toContain("this ledger has a signature that does not fit");
+    expect(st.out).toMatch(/Withdraw it with `remitweft allocate remove --invoice-key 0x[0-9a-f]{64} --event 0x[0-9a-f]{64}:0 --local-fixture`/);
     const rm = await env.run(["allocate", "remove", "--invoice", "INV-A", "--event", `${txh("ref1")}:0`]);
     expect(rm.code, rm.err).toBe(0);
     expect((await env.run(["pay", "INV-B"])).code).toBe(0); // clean again
@@ -250,7 +250,7 @@ describe("F2 every printed cast send pins its sender with --from, and the text n
     const env = makeEnv();
     await twoInvoices(env);
     const pay = await env.run(["pay", "INV-A", "--account", "qie-treasury"]);
-    expect(pay.out).toContain(`--rpc-url https://rpc1mainnet.qie.digital --from ${getAddress(PAYER)} --account qie-treasury`);
+    expect(pay.out).toContain(`--rpc-url http://127.0.0.1:8545 --from ${getAddress(PAYER)} --account qie-treasury`);
     expect(pay.out).toContain(`Send it yourself FROM ${getAddress(PAYER)}`);
     const rep = await env.run(["report", "build", "--seq", "1", "--account", "qie-treasury", "--json"]);
     expect(rep.json().anchorCommand).toContain(`--from ${getAddress(TREASURY)} --account qie-treasury`);
@@ -295,7 +295,7 @@ describe("F3 the pinned ReportAnchor is enforced by every command, not just init
     }
     const st = await env.run(["status", "--offline"]);
     expect(st.code).toBe(1);
-    expect(st.out.split("\n")[0]).toContain("FAILS THE ENGINE'S OWN RULES");
+    expect(stripBanner(st.out).split("\n")[0]).toContain("FAILS THE ENGINE'S OWN RULES");
     expect(st.out).toContain("wrong_verifier");
     expect(st.out).toContain(`DOES NOT MATCH the ReportAnchor pinned in this build (${getAddress(PINNED)})`);
   });

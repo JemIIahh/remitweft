@@ -4,7 +4,7 @@ import { castCall, castSendCall, printedRpc, signerFlags } from "../castcmd.js";
 import { CliError, UsageError, type Ctx } from "../context.js";
 import { checksum } from "../format.js";
 import { allBoundHere, bindingLabel, readPayerBindings } from "../payers.js";
-import { loadSound, registryLabel, registryNote } from "../guard.js";
+import { hint, loadSound, registryLabel, registryNote } from "../guard.js";
 
 export const PAYER_USAGE = `remitweft payer bind   [--payer <addr>] [--rpc <url>] [--account <keystore> | --cast-signer "<cast flags>"] [--legacy]
 remitweft payer status [--rpc <url>...]
@@ -35,7 +35,7 @@ async function bind(args: string[], ctx: Ctx): Promise<number> {
     ctx.say(PAYER_USAGE);
     return 0;
   }
-  const { cfg } = await loadSound(ctx, "payer bind");
+  const { cfg } = await loadSound(ctx, "payer bind", listOption(values.rpc));
   let payers: Address[] = cfg.ledger.payers;
   if (values.payer !== undefined) {
     const want = (values.payer as string).toLowerCase();
@@ -59,7 +59,7 @@ async function bind(args: string[], ctx: Ctx): Promise<number> {
     ctx.say(`  ${c.castCommand}`);
   }
   ctx.say();
-  ctx.say("When it has 2 confirmations, check: remitweft payer status");
+  ctx.say(`When it has 2 confirmations, check: ${hint(ctx, "remitweft payer status")}`);
   ctx.say(`Or read it yourself (must print ${cfg.ledger.id}):`);
   for (const c of checks) ctx.say(`  ${c}`);
   return 0;
@@ -71,8 +71,8 @@ async function statusCmd(args: string[], ctx: Ctx): Promise<number> {
     ctx.say(PAYER_USAGE);
     return 0;
   }
-  const { cfg } = await loadSound(ctx, "payer status");
   const rpcs = listOption(values.rpc);
+  const { cfg } = await loadSound(ctx, "payer status", rpcs);
   const reader = ctx.deps.makeReader(rpcs.length > 0 ? rpcs : undefined);
   const bindings = await readPayerBindings(reader, cfg);
   const ok = allBoundHere(bindings);

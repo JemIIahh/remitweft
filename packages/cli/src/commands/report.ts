@@ -11,7 +11,7 @@ import { checksum, plural } from "../format.js";
 import { clean, pathArg } from "../shell.js";
 import { allBoundHere, bindingProblems, readPayerBindings } from "../payers.js";
 import { invoiceLabels } from "../resolve.js";
-import { loadSound, registryLabel, registryNote } from "../guard.js";
+import { hint, loadSound, registryLabel, registryNote } from "../guard.js";
 import { ZERO_HASH, writeTextAtomic } from "../workspace.js";
 
 export const REPORT_USAGE = `remitweft report build [--out report.json] [--rpc <url>...] [--seq <n> --prev <hash>] [--nonce <hex32>] [--force] [--allow-unbound]
@@ -48,7 +48,7 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
   }
 
   // 1. nothing that fails the engine's own report rules (or names another registry than the one pinned) may be anchored
-  const { state, cfg } = await loadSound(ctx, "report build");
+  const { state, cfg } = await loadSound(ctx, "report build", listOption(values.rpc));
 
   // 2. the workspace is a cache: every transfer the report would cite is re-read from the chain, field by field
   const rpcs = listOption(values.rpc);
@@ -70,7 +70,7 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
   const unboundWarnings = allBoundHere(bindings) ? [] : bindingProblems(bindings);
   if (unboundWarnings.length > 0 && values["allow-unbound"] !== true) {
     throw new CliError(
-      `the verifier will reject this report: payer_not_bound. Nothing was written.\n${unboundWarnings.map((w) => `  - ${w}`).join("\n")}\nBind each payer (remitweft payer bind), wait for 2 confirmations, and build again. To build it anyway pass --allow-unbound.`,
+      `the verifier will reject this report: payer_not_bound. Nothing was written.\n${unboundWarnings.map((w) => `  - ${w}`).join("\n")}\nBind each payer (${hint(ctx, "remitweft payer bind")}), wait for 2 confirmations, and build again. To build it anyway pass --allow-unbound.`,
       { code: "payer_not_bound" },
     );
   }
@@ -151,7 +151,6 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
   ctx.say(`  chain     ${eventChecks.length === 0 ? "no transfers are cited" : `${plural(eventChecks.length, "cited transfer")} re-read from QIE by transaction hash just now; every field matches the workspace`}`);
   ctx.say(`  contents  ${plural(view.invoices.length, "invoice")}, ${plural(view.events.length, "transfer")}, ${plural(built.allocations.length, "signed allocation")}, ${plural(built.references.length, "chain reference")}`);
   ctx.say(`  invoices  ${statuses.join(", ") || "none"}`);
-  if (cfg.mode === "local-fixture") ctx.say("LOCAL FIXTURE MODE: this report is a rehearsal and is labeled so.");
   if (unboundWarnings.length > 0) {
     ctx.say("WARNING (--allow-unbound): the verifier will reject this report: payer_not_bound.");
     for (const w of unboundWarnings) ctx.say(`  - ${w}`);

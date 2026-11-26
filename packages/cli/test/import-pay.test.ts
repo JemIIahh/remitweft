@@ -104,7 +104,7 @@ describe("pay", () => {
     expect(parsed).toEqual({ to: SUPPLIER, amount: 2_500_000n, suffix: "0x52574654" + UETR_P.slice(2) });
     expect(decodeRefSuffix(parsed!.suffix!)).toBe(UETR_P);
     expect(j.reference).toEqual({ tag: "RWFT", uetr: UETR_P, uetrOrigin: "file" });
-    expect(j.castCommand).toBe(`cast send 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 ${j.calldata} --rpc-url https://rpc1mainnet.qie.digital --from ${getAddress(PAYER)} --account <keystore>`);
+    expect(j.castCommand).toBe(`cast send 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 ${j.calldata} --rpc-url http://127.0.0.1:8545 --from ${getAddress(PAYER)} --account <keystore>`);
     expect(j.from).toBe(PAYER.toLowerCase());
     expect(j.payers).toEqual([PAYER]);
   });

@@ -64,7 +64,7 @@ describe("report build", () => {
     expect(rep.events).toHaveLength(3);
     // the exact anchor command, salt first
     expect(j.anchorCommand).toBe(
-      `cast send ${getAddress(TEST_VERIFIER)} "anchor(bytes32,bytes32,uint64)" ${rep.ledger.salt} ${j.hash} 1 --rpc-url https://rpc1mainnet.qie.digital --from ${getAddress(TREASURY)} --account <keystore>`,
+      `cast send ${getAddress(TEST_VERIFIER)} "anchor(bytes32,bytes32,uint64)" ${rep.ledger.salt} ${j.hash} 1 --rpc-url http://127.0.0.1:8545 --from ${getAddress(TREASURY)} --account <keystore>`,
     );
     expect(j.readBackCommand).toContain(`cast call ${getAddress(TEST_VERIFIER)} "anchorOf(bytes32,uint64)(bytes32)" ${ledgerId} 1`);
     expect(j.invoices).toEqual(["INV-A settled", "INV-B outstanding", "INV-P settled"]);

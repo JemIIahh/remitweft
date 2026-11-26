@@ -171,12 +171,12 @@ describe("status warns when a payer is not bound", () => {
       expect(r.out).toContain("INVOICES");
     });
 
-    it("a reader that cannot even be built (a bad --rpc) is the same one line, not a crash", async () => {
+    it("a reader that cannot even be built (makeReader throws) is the same one line, not a crash", async () => {
       const env = await twoInvoiceLedger();
       env.deps.makeReader = () => {
         throw new Error("--rpc must be an http(s) URL");
       };
-      const r = await env.run(["status", "--rpc", "nonsense"]);
+      const r = await env.run(["status", "--rpc", "http://127.0.0.1:1"]);
       expect(r.err).toBe("");
       expect(r.out).toContain("could not check payer binding: --rpc must be an http(s) URL");
       expect(r.out).toContain("INV-A");

@@ -252,9 +252,9 @@ const HOSTILE_IDS: Array<[string, string]> = [
 const fixture = () =>
   syntheticFixture({ headBlock: 1000, transactions: [syntheticTx({ txHash: txh("plain"), from: PAYER, to: SUPPLIER, value: usdc(5), blockNumber: 100 })] });
 
-async function ledgerWith(id: string, hand?: (ws: string) => string): Promise<{ env: Env; key: string }> {
+async function ledgerWith(id: string, hand?: (ws: string) => string, mainnet = false): Promise<{ env: Env; key: string }> {
   const env = makeEnv({ fixture: fixture() });
-  await env.init();
+  await env.init(mainnet ? ["--mode", "mainnet"] : []); // a rehearsal workspace only ever talks to a loopback node, so a hostile non-loopback RPC needs a mainnet one
   env.write("a.xml", painXml({ msgId: "MSG-1", items: [{ e2e: esc(id), amount: "5.00", uetr: UETR_A }, { e2e: "INV-B", amount: "5.00", uetr: UETR_B }] }));
   const imp = await env.run(["import", "a.xml", "--source", "sample"]);
   expect(imp.code, imp.err).toBe(0);
@@ -402,7 +402,7 @@ describe("paths and RPC URLs the operator types are quoted into one literal argu
 
   for (const rpc of RPCS) {
     it(`--rpc ${JSON.stringify(rpc)}`, async () => {
-      const { env } = await ledgerWith("INV-A");
+      const { env } = await ledgerWith("INV-A", undefined, true);
       const c = await drive(env, [["payer", "bind", "--rpc", rpc], ["pay", "INV-B", "--rpc", rpc], ["report", "build", "--seq", "1", "--rpc", rpc, "--allow-unbound", "--out", "r.json"]]);
       const rpcLines = c.lines.filter((l) => l.text.startsWith("cast "));
       expect(rpcLines.length).toBeGreaterThanOrEqual(3);
@@ -416,7 +416,7 @@ describe("paths and RPC URLs the operator types are quoted into one literal argu
   }
 
   it("an --rpc that is not an http(s) URL is refused, and nothing is printed or written", async () => {
-    const { env, key } = await ledgerWith("INV-A");
+    const { env, key } = await ledgerWith("INV-A", undefined, true);
     for (const bad of ["--evil", "ftp://x", "$(touch x)", "http://has space"]) {
       const r = await env.run(["pay", "--invoice-key", key, `--rpc=${bad}`]);
       expect(r.code).not.toBe(0);

@@ -59,6 +59,11 @@ export interface Ctx {
   /** absolute path of the ledger workspace file */
   ledgerFile: string;
   json: boolean;
+  /**
+   * `--local-fixture` was given on THIS invocation: the operator says the workspace is a local rehearsal. It is the only
+   * thing that can switch off the registry pin, and it must agree with the mode recorded in the workspace (guard.ts).
+   */
+  localFixture: boolean;
   /** human output: one line per call, suppressed with --json */
   say: (line?: string) => void;
   /** machine output: the single JSON document printed with --json */

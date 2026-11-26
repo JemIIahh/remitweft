@@ -10,8 +10,8 @@ import { explainReject } from "../explain.js";
 import { checksum, shortAddr, shortTx } from "../format.js";
 import { invoiceLabels, pickInvoice, resolveKnownEvent } from "../resolve.js";
 import { clean, hex, pathArg } from "../shell.js";
-import { loadSound, registryLabel, registryNote } from "../guard.js";
-import { readWorkspace, writeTextAtomic, writeWorkspace } from "../workspace.js";
+import { hint, loadSound, openWorkspace, registryLabel, registryNote } from "../guard.js";
+import { writeTextAtomic, writeWorkspace } from "../workspace.js";
 
 export const ALLOCATE_USAGE = `remitweft allocate request (--invoice <endToEndId> | --invoice-key <0x…32 bytes>) --event <txHash>:<logIndex> --amount <QUSDC> [--out req.json]
                            [--msg-id <id>] [--pmt-inf-id <id>] [--account <keystore> | --cast-signer "<cast flags>"]
@@ -54,7 +54,7 @@ async function request(args: string[], ctx: Ctx): Promise<number> {
     return 0;
   }
   for (const k of ["event", "amount"] as const) if (values[k] === undefined) throw new UsageError(`--${k} is required`);
-  const { state } = await loadSound(ctx, "allocate request");
+  const { state } = await loadSound(ctx, "allocate request", null);
   const ins = pickInvoice(state, values);
   const ev = resolveKnownEvent(state, values.event);
   let amount: bigint;
@@ -76,7 +76,7 @@ async function request(args: string[], ctx: Ctx): Promise<number> {
   // build (and so validate) every printed command BEFORE anything is written
   const digest = allocationDigest(state.cfg.verifier, m);
   const signCmd = castSignTypedData(JSON.stringify(typed), signerFlags({ castSigner: values["cast-signer"], account: values.account }));
-  const addCmd = `remitweft allocate add --request ${pathArg(out)} --digest ${hex(digest, 32, "the digest")} --signature <the 0x… printed above>`;
+  const addCmd = hint(ctx, `remitweft allocate add --request ${pathArg(out)} --digest ${hex(digest, 32, "the digest")} --signature <the 0x… printed above>`);
   writeTextAtomic(resolve(ctx.deps.cwd, out), JSON.stringify(typed, null, 2) + "\n");
 
   const label = invoiceLabels(state).get(ins.invoiceKey) ?? clean(ins.endToEndId);
@@ -114,7 +114,7 @@ async function add(args: string[], ctx: Ctx): Promise<number> {
   if (!SIGNATURE.test(sigText)) throw new CliError("the signature must be 65 bytes of hex (0x followed by 130 hex digits), as printed by `cast wallet sign`.", { code: "bad_signature" });
   const signature = sigText.toLowerCase() as Hex;
 
-  const state = readWorkspace(ctx.ledgerFile);
+  const state = openWorkspace(ctx, null);
   const file = resolve(ctx.deps.cwd, values.request);
   let json: unknown;
   try {
@@ -173,7 +173,7 @@ async function remove(args: string[], ctx: Ctx): Promise<number> {
     return 0;
   }
   if (values.event === undefined) throw new UsageError("--event is required");
-  const state = readWorkspace(ctx.ledgerFile);
+  const state = openWorkspace(ctx, null);
   const ins = pickInvoice(state, values);
   const ev = resolveKnownEvent(state, values.event);
   const label = invoiceLabels(state).get(ins.invoiceKey) ?? clean(ins.endToEndId);

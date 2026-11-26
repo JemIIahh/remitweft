@@ -7,7 +7,8 @@ import { explainChainFailure } from "../explain.js";
 import { checksum, shortTx } from "../format.js";
 import { invoiceLabels, parseEventRef } from "../resolve.js";
 import { clean } from "../shell.js";
-import { readWorkspace, writeWorkspace } from "../workspace.js";
+import { openWorkspace } from "../guard.js";
+import { writeWorkspace } from "../workspace.js";
 
 export const EVENT_USAGE = `remitweft event add <txHash>[:<logIndex>] [--rpc <url>...]
 
@@ -27,7 +28,7 @@ export async function event(args: string[], ctx: Ctx): Promise<number> {
     ctx.say(EVENT_USAGE);
     return 0;
   }
-  const state = readWorkspace(ctx.ledgerFile);
+  const state = openWorkspace(ctx, listOption(values.rpc));
   const ref = parseEventRef(positionals[0] as string);
   const reader = ctx.deps.makeReader(listOption(values.rpc).length > 0 ? listOption(values.rpc) : undefined);
 

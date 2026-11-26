@@ -6,7 +6,8 @@ import { clean } from "../shell.js";
 import { parse } from "../args.js";
 import { CliError, UsageError, type Ctx } from "../context.js";
 import { formatQusdc } from "../amount.js";
-import { readWorkspace, writeWorkspace } from "../workspace.js";
+import { openWorkspace } from "../guard.js";
+import { writeWorkspace } from "../workspace.js";
 
 export const IMPORT_USAGE = `remitweft import <pain001.xml> --source sample|uploaded
 
@@ -35,7 +36,7 @@ export async function importCmd(args: string[], ctx: Ctx): Promise<number> {
     throw new CliError(`cannot read ${clean(path)}: ${clean(String((e as NodeJS.ErrnoException).code ?? (e as Error).message))}`, { code: "unreadable" });
   }
 
-  const state = readWorkspace(ctx.ledgerFile);
+  const state = openWorkspace(ctx, null);
   let parsed: ReturnType<typeof parsePain001>;
   try {
     parsed = parsePain001(xml, { ledgerId: getConfig(state).ledger.id, source: source as InstructionSource });

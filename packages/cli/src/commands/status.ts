@@ -2,7 +2,7 @@ import { summarize, type EventView, type InvoiceView } from "@remitweft/core";
 import { listOption, parse } from "../args.js";
 import { type Ctx } from "../context.js";
 import { contradicted, notConfirmed, recheckEvents, unreadable, unreadableEvents, type EventCheck } from "../chaincheck.js";
-import { WITHDRAWABLE, formatFailures, loadChecked, registryLabel, registryNote } from "../guard.js";
+import { WITHDRAWABLE, formatFailures, hint, loadChecked, registryLabel, registryNote } from "../guard.js";
 import { formatQusdc } from "../amount.js";
 import { checksum, plural, shortAddr, shortTx, table } from "../format.js";
 import { allBoundHere, bindingCheckFailures, bindingWarnings, readPayerBindings, unreadableBindings, type PayerBinding } from "../payers.js";
@@ -33,7 +33,9 @@ export async function status(args: string[], ctx: Ctx): Promise<number> {
     ctx.say(STATUS_USAGE);
     return 0;
   }
-  const { state, cfg, rules } = await loadChecked(ctx);
+  const rpcsUsed = values.offline === true ? null : listOption(values.rpc);
+  const { state, cfg, rules } = await loadChecked(ctx, rpcsUsed, { pin: false });
+  const flag = ctx.localFixture ? " --local-fixture" : "";
   const view = summarize(state);
   const labels = invoiceLabels(state);
   const label = (k: string) => labels.get(k as `0x${string}`) ?? k;
@@ -87,7 +89,6 @@ export async function status(args: string[], ctx: Ctx): Promise<number> {
     ctx.say();
   }
   ctx.say(`Ledger ${cfg.ledger.id}   mode: ${cfg.mode}`);
-  if (cfg.mode === "local-fixture") ctx.say("LOCAL FIXTURE MODE: this ledger is a rehearsal, not mainnet evidence.");
   ctx.say(`  owner ${checksum(cfg.ledger.owner)}  payers ${cfg.ledger.payers.map(shortAddr).join(", ")}  signers ${cfg.ledger.signers.map(shortAddr).join(", ")}  registry ${registryLabel(ctx, cfg)}`);
   if (payers === null) ctx.say("  payer binding: not checked (--offline)");
   else if (allBoundHere(payers)) ctx.say("  payer binding: every payer is bound to this ledger");
@@ -116,7 +117,7 @@ export async function status(args: string[], ctx: Ctx): Promise<number> {
       ctx.say(lines[n + 1] as string);
       const note = invoiceNote(i, view.events);
       if (note) ctx.say(`      ${note}`);
-      for (const d of [...displacedNotes(i, view.events, label), ...overCapNotes(i, view.events, label)]) ctx.say(`      ${d}`);
+      for (const d of [...displacedNotes(i, view.events, label, flag), ...overCapNotes(i, view.events, label, flag)]) ctx.say(`      ${d}`);
     });
   }
   ctx.say();
@@ -161,7 +162,7 @@ export async function status(args: string[], ctx: Ctx): Promise<number> {
   for (const p of problems) if (!atHead.has(p)) ctx.say(`  - ${p}`);
   if (unread.length > 0) ctx.say(`  could not re-read ${plural(unread.length, "transfer")} from QIE (${unread[0]?.message}); invoices resting on them are shown as unverified.`);
   if (view.events.some((e) => e.ambiguous)) {
-    ctx.say("To resolve an ambiguous transfer a signer must choose the invoice: remitweft allocate request --invoice-key <invoiceKey> --event <txHash>:<logIndex> --amount <QUSDC>");
+    ctx.say(`To resolve an ambiguous transfer a signer must choose the invoice: ${hint(ctx, "remitweft allocate request --invoice-key <invoiceKey> --event <txHash>:<logIndex> --amount <QUSDC>")}`);
   }
   return ok ? 0 : 1;
 }
@@ -171,7 +172,7 @@ export async function status(args: string[], ctx: Ctx): Promise<number> {
  * or against the invoice. The CLI refuses to record such a signature, so it can only appear in a hand-edited
  * workspace; it is shown, counted nowhere, and blocks the report just like a displaced one.
  */
-export function overCapNotes(i: InvoiceView, events: EventView[], label: (k: string) => string): string[] {
+export function overCapNotes(i: InvoiceView, events: EventView[], label: (k: string) => string, flags = ""): string[] {
   return i.allocations
     .filter((a) => a.conflict === "over_cap")
     .map((a) => {
@@ -179,7 +180,7 @@ export function overCapNotes(i: InvoiceView, events: EventView[], label: (k: str
       const mine = label(i.invoiceKey);
       const where = e ? `${hex(e.txHash, 32)}:${uint(e.logIndex)}` : "<txHash>:<logIndex>";
       const on = e ? shortTx(e.txHash, e.logIndex) : "the transfer";
-      return `Signature for ${mine} does not fit: it asks for ${formatQusdc(a.amount)} QUSDC, more than ${on} has left or ${mine} is still owed. No payment reference is involved; it counts for nothing. Withdraw it with \`remitweft allocate remove --invoice-key ${hex(i.invoiceKey, 32)} --event ${where}\`.`;
+      return `Signature for ${mine} does not fit: it asks for ${formatQusdc(a.amount)} QUSDC, more than ${on} has left or ${mine} is still owed. No payment reference is involved; it counts for nothing. Withdraw it with \`remitweft allocate remove --invoice-key ${hex(i.invoiceKey, 32)} --event ${where}${flags}\`.`;
     });
 }
 
@@ -187,7 +188,7 @@ export function overCapNotes(i: InvoiceView, events: EventView[], label: (k: str
  * SPEC §6.2: a signature that no longer fits once the payment's own reference is applied. It is shown, counted
  * nowhere, and blocks the report until the treasury withdraws it.
  */
-export function displacedNotes(i: InvoiceView, events: EventView[], label: (k: string) => string): string[] {
+export function displacedNotes(i: InvoiceView, events: EventView[], label: (k: string) => string, flags = ""): string[] {
   return i.allocations
     .filter((a) => a.conflict === "reference_displaced")
     .map((a) => {
@@ -196,7 +197,7 @@ export function displacedNotes(i: InvoiceView, events: EventView[], label: (k: s
       const carries = e?.referencedInvoice ? `${label(e.referencedInvoice)}'s reference` : "another invoice's reference";
       const where = e ? `${hex(e.txHash, 32)}:${uint(e.logIndex)}` : "<txHash>:<logIndex>";
       // the command carries the invoice KEY (hex, always safe in a shell); the human id is only display text beside it
-      return `Signature for ${mine} is displaced: this payment carries ${carries}. Withdraw it with \`remitweft allocate remove --invoice-key ${hex(i.invoiceKey, 32)} --event ${where}\`.`;
+      return `Signature for ${mine} is displaced: this payment carries ${carries}. Withdraw it with \`remitweft allocate remove --invoice-key ${hex(i.invoiceKey, 32)} --event ${where}${flags}\`.`;
     });
 }
 

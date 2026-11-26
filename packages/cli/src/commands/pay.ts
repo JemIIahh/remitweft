@@ -1,12 +1,12 @@
 import { QUSDC, buildTransferCalldata, hex16ToUuid, summarize, type Address } from "@remitweft/core";
-import { CAST_OPTIONS, parse } from "../args.js";
+import { CAST_OPTIONS, listOption, parse } from "../args.js";
 import { castSendRaw, printedRpc, signerFlags } from "../castcmd.js";
 import { CliError, type Ctx } from "../context.js";
 import { AmountError, formatQusdc, parseQusdc } from "../amount.js";
 import { byteLength, checksum } from "../format.js";
 import { pickInvoice, invoiceLabels } from "../resolve.js";
 import { clean } from "../shell.js";
-import { loadSound } from "../guard.js";
+import { hint, loadSound } from "../guard.js";
 
 export const PAY_USAGE = `remitweft pay <endToEndId> | --invoice-key <0x…32 bytes> [--amount <QUSDC>] [--plain] [--msg-id <id>] [--pmt-inf-id <id>]
                  [--payer <addr>] [--rpc <url>] [--account <keystore> | --cast-signer "<cast flags>"] [--legacy]
@@ -40,7 +40,7 @@ export async function pay(args: string[], ctx: Ctx): Promise<number> {
     ctx.say(PAY_USAGE);
     return 0;
   }
-  const { state, cfg } = await loadSound(ctx, "pay");
+  const { state, cfg } = await loadSound(ctx, "pay", listOption(values.rpc));
   const sender = pickPayer(cfg.ledger.payers, values.payer);
   const ins = pickInvoice(state, values, positionals[0]);
   const view = summarize(state).invoices.find((i) => i.invoiceKey === ins.invoiceKey);
@@ -110,6 +110,6 @@ export async function pay(args: string[], ctx: Ctx): Promise<number> {
   for (const w of warnings) ctx.say(`  note: ${w}`);
   ctx.say(`Send it yourself FROM ${checksum(sender)}${cfg.ledger.payers.length > 1 ? " (one of this ledger's payers)" : " (this ledger's payer)"}. The command carries --from ${checksum(sender)}, so cast refuses to send from any other wallet. RemitWeft never sends anything. This spends QUSDC and gas:`);
   ctx.say(`  ${cast}`);
-  ctx.say("When it has 2 confirmations, record it: remitweft event add <txHash>");
+  ctx.say(`When it has 2 confirmations, record it: ${hint(ctx, "remitweft event add <txHash>")}`);
   return 0;
 }

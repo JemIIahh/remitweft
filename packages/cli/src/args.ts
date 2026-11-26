@@ -8,6 +8,8 @@ export const COMMON: OptionSpec = {
   "ledger-file": { type: "string" },
   json: { type: "boolean" },
   help: { type: "boolean" },
+  /** the OPERATOR says, on this invocation, that the workspace is a local rehearsal (see guard.ts: the file's own `mode` is never trusted for that) */
+  "local-fixture": { type: "boolean" },
 };
 
 /** Options for every command that prints a `cast` command. */
