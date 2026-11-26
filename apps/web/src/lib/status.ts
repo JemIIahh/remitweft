@@ -109,3 +109,6 @@ export function unresolvedNote(view: { invoices: Pick<InvoiceView, "status" | "e
       : `The payment fits ${unresolved[0]!.endToEndId}, but nothing ties it to that invoice.`;
   return `Unresolved: ${fmt(received.toString())} received, ${fmt((owedAfter < 0n ? 0n : owedAfter).toString())} still owed. ${why}`;
 }
+
+/** a signed allocation that counts toward nothing: displaced by a chain reference, or over a cap (SPEC 6.2). Both are listed in `state.displaced`. */
+export const isUncounted = (a: Pick<AllocationView, "conflict">) => a.conflict === "reference_displaced" || a.conflict === "over_cap";

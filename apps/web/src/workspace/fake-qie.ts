@@ -6,7 +6,7 @@
  * are the engine testkit's public, label-derived keys.
  */
 import { decodeFunctionData, toFunctionSelector, type Account } from "viem";
-import { QUSDC, ledgerIdOf, parseTransferCalldata, type Address, type Hex32 } from "@remitweft/core";
+import { QUSDC, ledgerIdOf, parseTransferCalldata, type Address, type Hex16, type Hex32 } from "@remitweft/core";
 import { accounts } from "@remitweft/core/testkit";
 import { fixtureReader, syntheticFixture, syntheticTx, type ChainFixture, type FixtureAnchor, type FixtureTx } from "@remitweft/chain";
 import { fixturePort, type ChainPort } from "../engine/chain";
@@ -65,9 +65,9 @@ export class FakeQie {
   }
 
   /** put a plain transfer on the chain, as if someone else sent it */
-  addTransfer(a: { txHash: Hex32; from: Address; to: Address; value: bigint; logIndex?: number; extraLogs?: Parameters<typeof syntheticTx>[0]["extraLogs"]; blockNumber?: number }) {
+  addTransfer(a: { txHash: Hex32; from: Address; to: Address; value: bigint; /** the invoice reference carried in the calldata */ uetr?: Hex16; logIndex?: number; extraLogs?: Parameters<typeof syntheticTx>[0]["extraLogs"]; blockNumber?: number }) {
     const blockNumber = a.blockNumber ?? this.head - 5;
-    this.txs.push(syntheticTx({ txHash: a.txHash, from: a.from, to: a.to, value: a.value, blockNumber, ...(a.logIndex !== undefined ? { logIndex: a.logIndex } : {}), ...(a.extraLogs ? { extraLogs: a.extraLogs } : {}) }));
+    this.txs.push(syntheticTx({ txHash: a.txHash, from: a.from, to: a.to, value: a.value, blockNumber, ...(a.uetr ? { uetr: a.uetr } : {}), ...(a.logIndex !== undefined ? { logIndex: a.logIndex } : {}), ...(a.extraLogs ? { extraLogs: a.extraLogs } : {}) }));
   }
 
   /** a confirmed transaction to some other contract: succeeded, emitted nothing */

@@ -4,6 +4,7 @@
  * dev server at /e2e/chain/harness.html and is not part of the production build (only index.html is).
  */
 import { createRoot } from "react-dom/client";
+import { buildPain001 } from "../../src/engine/sample-pain001";
 import { WorkspaceDebug } from "../../src/workspace/WorkspaceDebug";
 import { workspaceController } from "../../src/workspace/useWorkspace";
 
@@ -27,6 +28,8 @@ declare global {
       state(): unknown;
       phases: string[];
       reportText(): string | null;
+      /** a pain.001.001.09 document with the given UETRs, so the runner knows the references it will pay with */
+      pain001(a: { msgId: string; debtor: string; creditor: string; rows: Array<{ id: string; uetr: string; amount: string }> }): string;
     };
     __walletLog?: Array<{ method: string }>;
   }
@@ -42,6 +45,14 @@ window.__e2e = {
   state: () => plain(controller.getSnapshot().state),
   phases,
   reportText: () => controller.getSnapshot().actions.reportText(),
+  pain001: (a) =>
+    buildPain001({
+      msgId: a.msgId,
+      debtorName: "E2E Treasury",
+      debtorWallet: a.debtor,
+      createdAt: new Date().toISOString(),
+      groups: [{ pmtInfId: `P-${a.msgId}`, rows: a.rows.map((r) => ({ pmtInfId: `P-${a.msgId}`, endToEndId: r.id, uetr: r.uetr, creditorName: "Kestrel Textiles Ltd", creditorWallet: a.creditor, amount: BigInt(r.amount) })) }],
+    }),
 };
 
 createRoot(document.getElementById("root")!).render(<WorkspaceDebug />);

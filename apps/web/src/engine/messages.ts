@@ -8,7 +8,7 @@
  * Rules: plain words, amounts formatted as QUSDC (never raw base units), no blame, say what to do next.
  */
 import { CODE_PLAIN } from "remitweft-verify";
-import type { Pain001Error, Pain001ErrorCode, RejectCode, ReportMode } from "@remitweft/core";
+import type { LedgerInputError, Pain001Error, Pain001ErrorCode, RejectCode, ReportMode } from "@remitweft/core";
 import type { ChainErrorCode } from "@remitweft/chain";
 import { formatQusdc, shortHex } from "../lib/format";
 
@@ -119,7 +119,47 @@ export const INPUT_PLAIN = {
   instruction_invalid: "An instruction in that batch is malformed, so nothing was imported.",
   event_invalid: "That transfer's data is malformed, so it wasn't recorded.",
   event_conflict: "That transfer is already recorded with different data. Nothing was changed.",
-} as const;
+  allocation_invalid: "That signed allocation is malformed, so it wasn't recorded.",
+  report_invalid: "That isn't a well-formed RemitWeft report, so it couldn't be loaded as a ledger.",
+  // exhaustive by type: a code added to core's LedgerInputError that is missing here fails the build
+} as const satisfies Record<LedgerInputError["code"], string>;
+
+/** a sentence for any ledger-input failure, with the engine's own detail when it has one */
+export const inputPlain = (e: LedgerInputError): string => `${INPUT_PLAIN[e.code]}${e.message ? ` (${e.message.length > 240 ? `${e.message.slice(0, 237)}…` : e.message})` : ""}`;
+
+/** why a ledger fails its own rules, for the one place that refuses to build a report (the first failure is the one shown) */
+export function ruleFailurePlain(code: string): string {
+  switch (code) {
+    case "reference_displaced":
+      return "A signed allocation no longer counts because a payment that carries another invoice's reference has priority for that money. Withdraw it, then build the report.";
+    case "event_overallocated":
+    case "invoice_overallocated":
+      return "A signed allocation doesn't fit the amount left on its transfer or invoice. Withdraw it, then build the report.";
+    case "duplicate_uetr":
+      return "Two invoices share one payment reference (UETR), so a payment could settle the wrong one. Remove one of them before building a report.";
+    default:
+      return "The ledger doesn't pass its own accounting rules, so no report was built.";
+  }
+}
+
+/** an invoice in an import that could not be added to the ledger, and why */
+export function importConflictPlain(code: "instruction_conflict" | "duplicate_uetr", name: string): string {
+  return code === "duplicate_uetr"
+    ? `${name} uses the payment reference (UETR) of another invoice already on this ledger, so it wasn't imported. A reference identifies exactly one invoice; otherwise one payment could settle the wrong one.`
+    : rejectPlain("instruction_conflict", { invoice: { name, amount: "0", allocated: "0" } });
+}
+
+/**
+ * A signed allocation that no longer counts, in a sentence that says what to do.
+ *  - "reference_displaced": a payment that carries another invoice's reference has priority for that money (SPEC 6.2).
+ *  - "over_cap": the allocation doesn't fit the amount left on the transfer or the invoice; no payment reference is involved.
+ */
+export function displacedPlain(reason: "reference_displaced" | "over_cap", a: { amount: string; transfer: string; invoice: string }): string {
+  const head = `The signed allocation of ${a.amount} QUSDC from transfer ${a.transfer} to ${a.invoice} no longer counts`;
+  return reason === "reference_displaced"
+    ? `${head}: a payment that carries another invoice's reference has priority for that money. Withdraw it to make the report valid again.`
+    : `${head}: it doesn't fit the amount left on the transfer or the invoice (no payment reference is involved). Withdraw it to make the report valid again.`;
+}
 
 // -------------------------------------------------------------------------------------------------------------------
 // chain reads

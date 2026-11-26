@@ -13,11 +13,11 @@
 import {
   CHAIN_ID,
   LedgerInputError,
+  type LedgerState,
   QUSDC,
   buildTransferCalldata,
   checkReportRules,
   createLedger,
-  fromReport,
   hashReport,
   ledgerIdOf,
   parseReport,
@@ -30,7 +30,8 @@ import { ChainError, type NormReceipt } from "@remitweft/chain";
 import type { RpcStatus } from "../engine/rpc";
 import type { ChainPort } from "../engine/chain";
 import { resolveTrustedAnchor, type TrustedAnchorInfo } from "../engine/anchor";
-import { chainPlain } from "../engine/messages";
+import { chainPlain, ruleFailurePlain } from "../engine/messages";
+import { stateFromReport } from "../engine/report-state";
 import { NO_VERIFIER, createLedgerSession, type LedgerSession, type ReportMeta } from "../engine/session";
 import type { VerifyReport } from "../engine/api";
 import { formatQusdc, shortHex } from "../lib/format";
@@ -98,6 +99,8 @@ export interface Snapshot {
   restored: boolean;
   /** a saved draft existed but could not be used */
   restoreProblem: string | null;
+  /** a stable code for the problem: report_invalid, rules, version, mode, unreadable, other_anchor */
+  restoreProblemCode: string | null;
   /** where this ledger's ReportAnchor address came from */
   anchorTrust: AnchorTrust;
   payerBindings: Record<string, PayerBinding>;
@@ -167,6 +170,7 @@ export class LedgerWorkspace {
   private built: Snapshot["built"] = null;
   private restored = false;
   private restoreProblem: string | null = null;
+  private restoreProblemCode: string | null = null;
   private wallet: WalletInfo = { status: "none", account: null, chainId: null, message: null };
   private anchorTrust: AnchorTrust = "none";
   private bindings: Record<string, PayerBinding> = {};
@@ -201,6 +205,7 @@ export class LedgerWorkspace {
       built: this.built,
       restored: this.restored,
       restoreProblem: this.restoreProblem,
+      restoreProblemCode: this.restoreProblemCode,
       anchorTrust: this.anchorTrust,
       payerBindings: { ...this.bindings },
       bindingsRead: this.bindingsRead,
@@ -278,7 +283,7 @@ export class LedgerWorkspace {
     return { seq: (last?.seq ?? 0) + 1, prevReportHash: last?.reportHash ?? null, nonce: hexOf(this.rnd(32)) as Hex32, createdAt: this.now().toISOString() };
   }
 
-  private attach(initial: ReturnType<typeof fromReport>, meta: ReportMeta, trust: AnchorTrust) {
+  private attach(initial: LedgerState, meta: ReportMeta, trust: AnchorTrust) {
     const verifier = lc(initial.cfg.verifier) === NO_VERIFIER ? null : initial.cfg.verifier;
     this.anchorTrust = verifier ? trust : "none";
     this.sessionRef = createLedgerSession({
@@ -347,6 +352,7 @@ export class LedgerWorkspace {
       this.built = null;
       this.restored = false;
       this.restoreProblem = null;
+      this.restoreProblemCode = null;
       this.attach(state, this.freshMeta(), trust);
     } catch (e) {
       return no("ledger_invalid", e instanceof LedgerInputError ? "The ledger settings aren't valid. Check the addresses." : "The ledger couldn't be created.");
@@ -363,6 +369,7 @@ export class LedgerWorkspace {
     this.built = null;
     this.restored = false;
     this.restoreProblem = null;
+    this.restoreProblemCode = null;
     this.anchorTrust = "none";
     this.bindings = {};
     this.bindingsRead = null;
@@ -398,22 +405,27 @@ export class LedgerWorkspace {
     const s = this.sessionRef;
     if (!s || !this.deps.storage) return;
     try {
-      this.deps.storage.setItem(DRAFT_KEY, JSON.stringify({ v: 1, report: s.report(), anchors: this.anchors }));
+      const report = s.report();
+      // Save only what this build can read back: canonical, strictly valid data. If the ledger ever produced a report the loader
+      // would refuse, keep the last good draft rather than overwrite it with something that can't be restored.
+      const text = JSON.stringify(report);
+      if (!stateFromReport(parseReport(text)).ok) return;
+      this.deps.storage.setItem(DRAFT_KEY, JSON.stringify({ v: 1, report: JSON.parse(text) as unknown, anchors: this.anchors }));
     } catch {
-      /* private window or full storage: the draft just isn't kept */
+      /* private window, full storage or an unreadable report: the draft just isn't (re)saved */
     }
   }
 
-  private setAside(why: string) {
+  /**
+   * A saved draft that can't be put back. It is LEFT in storage (nothing is destroyed without the person asking) and described in
+   * `restoreProblem`; "Reset" (`reset()`) removes it, and starting a new ledger replaces it.
+   */
+  private cannotRestore(code: string, why: string) {
     this.restoreProblem = why;
-    try {
-      this.deps.storage?.removeItem(DRAFT_KEY);
-    } catch {
-      /* ignore */
-    }
+    this.restoreProblemCode = code;
   }
 
-  /** Puts a saved draft back. Call once when the page opens. */
+  /** Puts a saved draft back. Call once when the page opens. Never throws: a draft that can't be used becomes `restoreProblem`. */
   async restore(): Promise<void> {
     let raw: string | null = null;
     try {
@@ -422,21 +434,47 @@ export class LedgerWorkspace {
       raw = null;
     }
     if (!raw) return;
+    const reset = "Reset it to start a new ledger.";
     try {
-      const saved = JSON.parse(raw) as { v?: number; report?: unknown; anchors?: unknown };
-      if (saved.v !== 1) throw new Error("version");
-      const report = parseReport(JSON.stringify(saved.report));
-      if (report.mode !== "mainnet") throw new Error("mode");
+      let saved: { v?: number; report?: unknown; anchors?: unknown };
+      try {
+        saved = JSON.parse(raw) as typeof saved;
+      } catch {
+        this.cannotRestore("unreadable", `A draft was saved in this browser but it isn't readable (damaged or cut short). ${reset}`);
+        return this.emit();
+      }
+      if (typeof saved !== "object" || saved === null || saved.v !== 1) {
+        this.cannotRestore("version", `A draft was saved in this browser by a different version of this app, so it can't be opened. ${reset}`);
+        return this.emit();
+      }
+      let report: Report;
+      try {
+        report = parseReport(JSON.stringify(saved.report));
+      } catch {
+        this.cannotRestore("report_invalid", `A draft was saved in this browser but it isn't a well-formed RemitWeft report, so it can't be opened. ${reset}`);
+        return this.emit();
+      }
+      if (report.mode !== "mainnet") {
+        this.cannotRestore("mode", `A draft was saved in this browser that isn't a mainnet ledger, so it can't be opened here. ${reset}`);
+        return this.emit();
+      }
+      const loaded = stateFromReport(report);
+      if (!loaded.ok) {
+        this.cannotRestore("report_invalid", `A draft was saved in this browser but it isn't a well-formed RemitWeft report, so it can't be opened. ${reset}`);
+        return this.emit();
+      }
       const check = await checkReportRules(report);
-      if (!check.ok) throw new Error("rules");
+      if (!check.ok) {
+        this.cannotRestore("rules", `A draft was saved in this browser but it doesn't pass the ledger's own rules, so it can't be opened. ${reset}`);
+        return this.emit();
+      }
       const t = this.trusted();
       const verifier = lc(report.verifier) === NO_VERIFIER ? null : (lc(report.verifier) as Address);
       let trust: AnchorTrust = "none";
       if (verifier) {
         if (t.address && lc(t.address) !== verifier) {
-          this.setAside("A ledger was saved in this browser for a different ReportAnchor than this build trusts, so it was set aside. Start a new ledger below.");
-          this.emit();
-          return;
+          this.cannotRestore("other_anchor", `A ledger was saved in this browser for a different ReportAnchor than this build trusts, so it wasn't opened. ${reset}`);
+          return this.emit();
         }
         trust = t.address ? (t.trust === "pinned" ? "pinned" : "configured") : "user-supplied";
       }
@@ -444,9 +482,10 @@ export class LedgerWorkspace {
       this.anchors = anchors;
       this.restored = true;
       this.restoreProblem = null;
-      this.attach(fromReport(report), { seq: report.seq, prevReportHash: report.prevReportHash, nonce: report.nonce, createdAt: report.createdAt }, trust);
+      this.restoreProblemCode = null;
+      this.attach(loaded.state, { seq: report.seq, prevReportHash: report.prevReportHash, nonce: report.nonce, createdAt: report.createdAt }, trust);
     } catch {
-      this.setAside("A draft was saved in this browser but it couldn't be read, so it was set aside. Start a new ledger below.");
+      this.cannotRestore("unreadable", `A draft was saved in this browser but it couldn't be opened. ${reset}`);
     }
     this.emit();
   }
@@ -726,7 +765,10 @@ export class LedgerWorkspace {
     s.setMeta({ seq, prevReportHash: prev, nonce: hexOf(this.rnd(32)) as Hex32, createdAt: this.now().toISOString() });
     const report = s.report() as Report;
     const rules = await checkReportRules(report);
-    if (!rules.ok) return no(rules.failures[0]?.code ?? "rules_failed", "The ledger doesn't pass its own accounting rules, so no report was built.");
+    if (!rules.ok) {
+      const code = rules.failures[0]?.code ?? "rules_failed";
+      return no(code, ruleFailurePlain(code));
+    }
     this.built = { report, hash: hashReport(report) };
     this.persist();
     this.emit();

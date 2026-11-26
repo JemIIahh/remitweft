@@ -107,6 +107,12 @@ export interface DisplacedAllocation {
   amount: string;
   /** why it no longer counts, in a sentence, with what to do (withdraw it) */
   plain: string;
+  /**
+   * "reference_displaced": a payment carrying another invoice's reference has priority for that money.
+   * "over_cap": it doesn't fit the amount left on the transfer or the invoice; no reference is involved.
+   * (Optional only so older code that builds one keeps compiling: the workspace always sets it.)
+   */
+  reason?: "reference_displaced" | "over_cap";
 }
 
 export interface ImportSummary {
@@ -191,14 +197,21 @@ export interface WorkspaceState {
   /** null until a ledger exists. The same read-model the judge path draws. */
   view: LedgerView | null;
   /** a saved draft was put back when the page opened / a saved draft existed but could not be used */
-  draft: { restored: boolean; problem: string | null };
+  draft: {
+    restored: boolean;
+    problem: string | null;
+    /** a stable code for `problem` (unreadable | version | report_invalid | mode | rules | other_anchor ...), null when there is none */
+    problemCode?: string | null;
+    /** a draft that couldn't be opened is still saved in this browser: `actions.reset()` removes it (starting a new ledger replaces it) */
+    canReset?: boolean;
+  };
 
   /** keyed by payer address (every payer on the ledger). Anchoring needs all of them "bound-here". */
   payerBindings: Record<Address, PayerBinding>;
   /** what the last chain read of the bindings found out, or null if never read */
   bindingsRead: { at: string; atBlock: number | null } | null;
 
-  /** allocations that no longer count because a chain reference now wins (SPEC 6.2). They block a valid report until withdrawn. */
+  /** signed allocations that no longer count: a chain reference now wins (SPEC 6.2), or they overflow a cap. They block a valid report until withdrawn. */
   displaced: DisplacedAllocation[];
   /** the most recent import: what landed, what was unchanged, what conflicted */
   lastImport: ImportSummary | null;

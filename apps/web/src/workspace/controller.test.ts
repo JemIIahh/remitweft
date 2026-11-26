@@ -545,7 +545,7 @@ describe("saved draft and reset", () => {
     const second = rig({ storage, qie });
     const stop = second.c.init();
     await new Promise((r) => setTimeout(r, 10));
-    expect(second.state().draft).toEqual({ restored: true, problem: null });
+    expect(second.state().draft).toEqual({ restored: true, problem: null, problemCode: null, canReset: false });
     expect(second.state().ledger).toMatchObject({ ledgerId: id, anchorTrust: "configured" });
     expect(second.state().view!.events).toHaveLength(1);
     stop();
@@ -588,5 +588,128 @@ describe("displaced allocations", () => {
     expect(d[0]!.plain).toMatch(/signed allocation of 25\.00 QUSDC .* to INV-A no longer counts/);
     expect(d[0]!.plain).toMatch(/Withdraw it/);
     expect(displacedAllocations(null)).toEqual([]);
+  });
+});
+
+describe("a signature that a payment's own reference displaces (SPEC 6.2)", () => {
+  const uuidHex16 = (u: string) => ("0x" + u.replace(/-/g, "")) as `0x${string}` & { length: 34 };
+  const U_A = "11111111-1111-4111-8111-111111111111";
+  const U_X = "22222222-2222-4222-8222-222222222222";
+
+  async function xml(r: Rig, rows: Array<{ id: string; uetr: string; amount: bigint }>, msgId: string) {
+    const { buildPain001 } = await import("../engine/sample-pain001");
+    return buildPain001({
+      msgId,
+      debtorName: "Debtor",
+      debtorWallet: r.qie.address,
+      createdAt: NOW.toISOString(),
+      groups: [{ pmtInfId: `P-${msgId}`, rows: rows.map((x) => ({ pmtInfId: `P-${msgId}`, endToEndId: x.id, uetr: x.uetr, creditorName: "Kestrel Textiles Ltd", creditorWallet: SUPPLIER, amount: x.amount })) }],
+    });
+  }
+
+  it("signing a payment that carries a not-yet-imported invoice's reference, then importing that invoice, displaces the signature: shown, gated, invalid, and withdrawable", async () => {
+    const r = rig();
+    await r.actions().connect();
+    r.actions().createLedger();
+    const cfg = r.state().ledger!;
+    r.qie.bind(cfg.verifier!, r.qie.address, cfg.ledgerId);
+    expect((await r.actions().importXml(await xml(r, [{ id: "INV-A", uetr: U_A, amount: usdc(25) }], "M1"))).ok).toBe(true);
+
+    // a payment of 25 to the supplier that carries invoice X's reference; X is not on the ledger yet, so nothing is referenced
+    const tx = ("0x" + "5a".repeat(32)) as Hex32;
+    r.qie.addTransfer({ txHash: tx, from: r.qie.address, to: SUPPLIER, value: usdc(25), uetr: uuidHex16(U_X) as never });
+    expect(await r.actions().addTransfer(tx)).toEqual({ ok: true, added: true });
+    let s = r.state();
+    const ev = s.view!.events.find((e) => e.txHash === tx)!;
+    expect(ev.referencedInvoice).toBeUndefined();
+
+    // the treasury signs it to INV-A; that is allowed today
+    const invA = invoiceKey(r, "INV-A");
+    expect((await r.actions().allocate(invA, ev.eventKey, usdc(25).toString())).ok).toBe(true);
+    s = r.state();
+    expect(s.view!.invoices[0]!.status).toBe("settled");
+    expect(s.displaced).toEqual([]);
+    expect(s.gates.buildReport.ok).toBe(true);
+
+    // now X is imported: the chain reference gives the payment to X, and the signature no longer fits
+    const imp = await r.actions().importXml(await xml(r, [{ id: "INV-X", uetr: U_X, amount: usdc(25) }], "M2"));
+    expect(imp.ok).toBe(true);
+    s = r.state();
+    const x = s.view!.invoices.find((i) => i.endToEndId === "INV-X")!;
+    const a = s.view!.invoices.find((i) => i.endToEndId === "INV-A")!;
+    expect(x.status).toBe("settled");
+    expect(x.allocations.map((al) => al.label)).toEqual(["CHAIN"]);
+    expect(a.status).not.toBe("settled");
+    expect(s.displaced).toHaveLength(1);
+    expect(s.displaced[0]).toMatchObject({ reason: "reference_displaced", invoiceKey: invA, amount: usdc(25).toString() });
+    expect(s.displaced[0]!.plain).toMatch(/signed allocation of 25\.00 QUSDC .* to INV-A no longer counts: a payment that carries another invoice's reference has priority/);
+    expect(s.displaced[0]!.plain).toMatch(/Withdraw it/);
+
+    // a report can't be built meanwhile, and verifying the ledger as it stands says INVALID with the reason
+    expect(s.gates.buildReport).toMatchObject({ ok: false, code: "allocation_displaced" });
+    expect(s.gates.anchor).toMatchObject({ ok: false, code: "allocation_displaced" });
+    expect(await r.actions().buildReport()).toMatchObject({ ok: false, code: "allocation_displaced", retryable: false });
+    const bad = await r.actions().verify();
+    expect(bad.ok && bad.result.verdict).toBe("invalid");
+    expect(bad.ok && bad.result.checks.some((c) => c.status === "fail")).toBe(true);
+
+    // withdraw it: clean again, and the whole path (build, anchor, verify) is VALID
+    const w = r.actions().withdrawAllocation(s.displaced[0]!.digest);
+    expect(w.ok).toBe(true);
+    s = r.state();
+    expect(s.displaced).toEqual([]);
+    expect(s.gates.buildReport.ok).toBe(true);
+    expect((await r.actions().buildReport()).ok).toBe(true);
+    expect((await r.actions().anchor()).ok).toBe(true);
+    expect(r.state().verification.result!.verdict).toBe("valid");
+  });
+
+  it("an over-cap signature (no reference involved) is listed with its own reason and sentence", () => {
+    const hash = ("0x" + "ab".repeat(32)) as Hex32;
+    const view = {
+      invoices: [{ invoiceKey: ("0x" + "11".repeat(32)) as Hex32, endToEndId: "INV-B", allocations: [
+        { kind: "treasury-decision", label: "SIGNER", invoiceKey: ("0x" + "11".repeat(32)) as Hex32, eventKey: `1990:0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5:${hash}:0`, amount: usdc(30).toString(), digest: ("0x" + "cd".repeat(32)) as Hex32, conflict: "over_cap" },
+      ] }],
+      events: [], totals: { due: "0", allocated: "0", outstanding: "0", transferred: "0", unallocatedOnChain: "0" }, issues: [],
+    } as unknown as Parameters<typeof displacedAllocations>[0];
+    const d = displacedAllocations(view);
+    expect(d).toHaveLength(1);
+    expect(d[0]).toMatchObject({ reason: "over_cap", amount: usdc(30).toString() });
+    expect(d[0]!.plain).toMatch(/signed allocation of 30\.00 QUSDC .* to INV-B no longer counts: it doesn't fit the amount left on the transfer or the invoice \(no payment reference is involved\)\. Withdraw it/);
+  });
+});
+
+describe("importing an invoice that reuses another invoice's reference (duplicate_uetr across files)", () => {
+  it("is refused with the code and a plain sentence naming the invoice; the first invoice stays", async () => {
+    const r = rig();
+    await r.actions().connect();
+    r.actions().createLedger();
+    const { buildPain001 } = await import("../engine/sample-pain001");
+    const U = "33333333-3333-4333-8333-333333333333";
+    const file = (id: string, msgId: string) => buildPain001({ msgId, debtorName: "Debtor", debtorWallet: r.qie.address, createdAt: NOW.toISOString(), groups: [{ pmtInfId: `P-${msgId}`, rows: [{ pmtInfId: `P-${msgId}`, endToEndId: id, uetr: U, creditorName: "Kestrel Textiles Ltd", creditorWallet: SUPPLIER, amount: usdc(5) }] }] });
+    expect((await r.actions().importXml(file("INV-FIRST", "M1"))).ok).toBe(true);
+    const second = await r.actions().importXml(file("INV-SECOND", "M2"));
+    expect(second).toMatchObject({ ok: false, code: "duplicate_uetr", retryable: false });
+    expect(!second.ok && second.plain).toMatch(/INV-SECOND uses the payment reference \(UETR\) of another invoice already on this ledger/);
+    expect(r.state().view!.invoices.map((i) => i.endToEndId)).toEqual(["INV-FIRST"]);
+  });
+
+  it("a mixed file keeps what fits and lists each conflict with its code in the summary", async () => {
+    const r = rig();
+    await r.actions().connect();
+    r.actions().createLedger();
+    const { buildPain001 } = await import("../engine/sample-pain001");
+    const U1 = "44444444-4444-4444-8444-444444444444";
+    const U2 = "55555555-5555-4555-8555-555555555555";
+    const row = (id: string, uetr: string) => ({ pmtInfId: "P", endToEndId: id, uetr, creditorName: "Kestrel Textiles Ltd", creditorWallet: SUPPLIER, amount: usdc(5) });
+    const first = buildPain001({ msgId: "M1", debtorName: "Debtor", debtorWallet: r.qie.address, createdAt: NOW.toISOString(), groups: [{ pmtInfId: "P", rows: [row("INV-1", U1)] }] });
+    const second = buildPain001({ msgId: "M2", debtorName: "Debtor", debtorWallet: r.qie.address, createdAt: NOW.toISOString(), groups: [{ pmtInfId: "P", rows: [row("INV-2", U1), row("INV-3", U2)] }] });
+    expect((await r.actions().importXml(first)).ok).toBe(true);
+    const res = await r.actions().importXml(second);
+    expect(res.ok).toBe(true);
+    const imp = r.state().lastImport!;
+    expect(imp.added).toBe(1);
+    expect(imp.conflicts).toEqual([{ code: "duplicate_uetr", plain: expect.stringContaining("INV-2 uses the payment reference") }]);
+    expect(r.state().view!.invoices.map((i) => i.endToEndId).sort()).toEqual(["INV-1", "INV-3"]);
   });
 });

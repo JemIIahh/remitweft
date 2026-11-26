@@ -1,6 +1,7 @@
+import { stateFromReport } from "../engine/report-state";
 import { beforeEach, describe, expect, it } from "vitest";
 import { decodeFunctionData } from "viem";
-import { QUSDC, hashReport, type Address, type Hex32 } from "@remitweft/core";
+import { QUSDC, hashReport, parseReport, type Address, type Hex32 } from "@remitweft/core";
 import { SUPPLIER, SUPPLIER2, accounts, usdc } from "@remitweft/core/testkit";
 import { ANCHOR_WRITE_ABI } from "../wallet/chain";
 import { injectedSigner } from "../wallet/signer";
@@ -627,15 +628,79 @@ describe("saved draft (localStorage)", () => {
     expect((s2.report() as { prevReportHash: string }).prevReportHash).toBe(a.ws.getSnapshot().anchors[0]!.reportHash);
   });
 
-  it("a draft that is corrupt or not ours is set aside with a plain note, never trusted", async () => {
-    for (const raw of ["{not json", JSON.stringify({ v: 2 }), JSON.stringify({ v: 1, report: { schema: "something-else" } })]) {
+  it("a draft that is corrupt or not ours is never trusted: a plain note and a code, nothing thrown, and it stays until reset", async () => {
+    const good = await ready();
+    await good.ws.pay({ invoiceKey: invoice(good.s, "INV-2041").invoiceKey, amount: usdc(25), withReference: true });
+    const saved = JSON.parse(good.storage.getItem(DRAFT_KEY)!) as { v: number; report: Record<string, unknown> };
+    const withExtra = JSON.parse(JSON.stringify(saved));
+    withExtra.report.events[0].surprise = 1; // an unknown field: strict loading refuses it
+    const upperHex = JSON.parse(JSON.stringify(saved));
+    upperHex.report.events[0].txHash = String(upperHex.report.events[0].txHash).toUpperCase().replace("0X", "0x");
+    const cases: Array<[string, string, string]> = [
+      ["{not json", "unreadable", "isn't readable"],
+      ["", "unreadable", ""],
+      [JSON.stringify(null), "version", "different version"],
+      [JSON.stringify({ v: 2 }), "version", "different version"],
+      [JSON.stringify({ v: 1 }), "report_invalid", "well-formed"],
+      [JSON.stringify({ v: 1, report: { schema: "something-else" } }), "report_invalid", "well-formed"],
+      [JSON.stringify({ v: 1, report: 42 }), "report_invalid", "well-formed"],
+      [JSON.stringify(withExtra), "report_invalid", "well-formed"],
+      [JSON.stringify(upperHex), "report_invalid", "well-formed"],
+    ];
+    for (const [raw, code, text] of cases) {
       const storage = new MemStorage();
-      storage.setItem(DRAFT_KEY, raw);
+      if (raw !== "") storage.setItem(DRAFT_KEY, raw);
       const r = rig({ storage });
-      await r.ws.restore();
+      await expect(r.ws.restore(), raw).resolves.toBeUndefined();
       expect(r.ws.session, raw).toBeNull();
-      expect(r.ws.getSnapshot().restoreProblem).toContain("couldn't be read");
-      expect(storage.getItem(DRAFT_KEY)).toBeNull();
+      if (raw === "") {
+        expect(r.ws.getSnapshot().restoreProblem).toBeNull(); // nothing saved is not a problem
+        continue;
+      }
+      const snap = r.ws.getSnapshot();
+      expect(snap.restoreProblemCode, raw).toBe(code);
+      expect(snap.restoreProblem, raw).toContain(text);
+      expect(snap.restoreProblem, raw).toMatch(/Reset it to start a new ledger\./);
+      expect(storage.getItem(DRAFT_KEY), "nothing is destroyed without the person asking").toBe(raw);
+      // the person can still go on: connect, start a new ledger (it replaces the damaged draft), and the problem is gone
+      await r.ws.connect();
+      expect(r.ws.create({ payers: [r.qie.address], signers: [r.qie.address] }).ok).toBe(true);
+      expect(r.ws.getSnapshot().restoreProblem).toBeNull();
+      expect(JSON.parse(storage.getItem(DRAFT_KEY)!).v).toBe(1);
+    }
+  });
+
+  it("reset removes a draft that couldn't be opened, and clears the note", async () => {
+    const storage = new MemStorage();
+    storage.setItem(DRAFT_KEY, "{not json");
+    const r = rig({ storage });
+    await r.ws.restore();
+    expect(r.ws.getSnapshot().restoreProblem).not.toBeNull();
+    r.ws.reset();
+    expect(r.ws.getSnapshot().restoreProblem).toBeNull();
+    expect(r.ws.getSnapshot().restoreProblemCode).toBeNull();
+    expect(storage.getItem(DRAFT_KEY)).toBeNull();
+  });
+
+  it("what the workspace saves is always canonical and reads back to exactly the same report", async () => {
+    const a = await ready();
+    const key = invoice(a.s, "INV-2041").invoiceKey;
+    await a.ws.pay({ invoiceKey: key, amount: usdc(25), withReference: true });
+    await a.ws.pay({ invoiceKey: invoice(a.s, "INV-2042").invoiceKey, amount: usdc(40), withReference: false });
+    const readSaved = () => (JSON.parse(a.storage.getItem(DRAFT_KEY)!) as { v: number; report: unknown }).report;
+    for (const step of ["after payments", "after a withdraw"]) {
+      const saved = readSaved();
+      const loaded = stateFromReport(parseReport(JSON.stringify(saved)));
+      expect(loaded.ok, step).toBe(true);
+      if (!loaded.ok) return;
+      // a second workspace restores it and reports the very same bytes
+      const again = rig({ storage: a.storage, qie: a.qie });
+      await again.ws.restore();
+      expect(again.ws.getSnapshot().restoreProblem, step).toBeNull();
+      expect(JSON.stringify(again.ws.session!.report()), step).toBe(JSON.stringify(saved));
+      expect(JSON.stringify(saved), "lowercase hex only").not.toMatch(/0x[0-9a-f]*[A-F]/);
+      const sig = a.ws.session!.state().signed[0]?.digest;
+      if (sig) a.ws.session!.withdraw(sig);
     }
   });
 

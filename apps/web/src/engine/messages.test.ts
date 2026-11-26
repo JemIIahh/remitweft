@@ -116,7 +116,8 @@ describe("chain, input and report codes", () => {
     expect(chainPlain("something_new")).toBe("QIE returned something_new.");
   });
   it("ledger input codes", () => {
-    expect(Object.keys(INPUT_PLAIN).sort()).toEqual(["batch_invalid", "event_conflict", "event_invalid", "instruction_invalid", "ledger_invalid"]);
+    expect(Object.keys(INPUT_PLAIN).sort()).toEqual(["allocation_invalid", "batch_invalid", "event_conflict", "event_invalid", "instruction_invalid", "ledger_invalid", "report_invalid"]);
+    for (const [code, plain] of Object.entries(INPUT_PLAIN)) expect(plain.length, code).toBeGreaterThan(20);
   });
   it("report-level codes the verifier adds", () => {
     for (const c of ["ledger_id_mismatch", "invoice_key_mismatch", "digest_mismatch", "references_mismatch", "duplicate_event", "malformed_report", "report_hash_mismatch", "event_mismatch"]) {

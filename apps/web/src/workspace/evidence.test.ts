@@ -55,10 +55,15 @@ describe("a published report becomes a read-only session that verifies live", ()
 
     const chain = createLiveChain({ urls: ["https://x.example"], reader: q.port() });
     // nothing trusted: a mainnet report is never checked against the address it names
-    const untrusted = await evidenceSession(loaded.report, chain, { address: null, trust: "none" }).verify();
+    const open = (trust: Parameters<typeof evidenceSession>[2]) => {
+      const r = evidenceSession(loaded.report, chain, trust);
+      if (!r.ok) throw new Error(r.plain);
+      return r.session;
+    };
+    const untrusted = await open({ address: null, trust: "none" }).verify();
     expect(untrusted.verdict).toBe("undetermined");
     expect(untrusted.statuses).toEqual([]);
-    const s = evidenceSession(loaded.report, chain, { address: VERIFIER, trust: "configured" });
+    const s = open({ address: VERIFIER, trust: "configured" });
     expect(s.info().readOnly).toBe(true);
     expect(s.info().reportHash).toBe(hashReport(published));
     const v = await s.verify();
@@ -72,5 +77,20 @@ describe("a published report becomes a read-only session that verifies live", ()
     // and tampering still works on a COPY
     expect((await s.tamper("amount")).verdict).toBe("invalid");
     expect(hashReport(s.report() as never)).toBe(hashReport(published));
+  });
+
+  it("a published report the strict loader refuses is a { ok: false, code, plain } result, never a thrown error", () => {
+    const chain = createLiveChain({ urls: ["https://x.example"], reader: new FakeQie().port() });
+    const bad = [
+      { mode: "mainnet" },
+      { mode: "mainnet", ledger: { id: "0x" } },
+      JSON.parse(JSON.stringify({ schema: "remitweft.report/v1", mode: "mainnet", batches: [], events: [], allocations: [], extra: true })),
+    ];
+    for (const b of bad) {
+      let r: ReturnType<typeof evidenceSession> | undefined;
+      expect(() => (r = evidenceSession(b as never, chain)), JSON.stringify(b)).not.toThrow();
+      expect(r).toMatchObject({ ok: false, code: "report_invalid" });
+      expect(r!.ok === false && r!.plain).toMatch(/couldn't be opened as a ledger/);
+    }
   });
 });

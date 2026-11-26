@@ -303,22 +303,65 @@ async function main() {
     eq(await count("eth_signTypedData_v4"), 0, "nothing has been signed yet");
     const signed = await act("allocate", inv2.invoiceKey, ev2.eventKey, "5000000");
     check(signed.ok === true, "allocate() ok", signed);
-    eq(await count("eth_signTypedData_v4"), 1, "the wallet was asked for exactly one typed-data signature");
+    eq(await count("eth_signTypedData_v4"), 1, "the wallet was asked for exactly one typed-data signature so far");
     s = await state();
     const inv2b = invoice(s, "INV-E2E-2");
     check(inv2b.status === "settled" && inv2b.allocations.length === 1 && inv2b.allocations[0].label === "SIGNER" && inv2b.allocations[0].signer === TREASURY, "INV-E2E-2 is settled by a SIGNER allocation from the treasury", inv2b);
 
+    // ---- a signature displaced by a payment's own reference (SPEC 6.2)
+    step("a signature that a payment's own reference displaces: signed first, then the referenced invoice is imported");
+    const UUID3 = "33333333-3333-4333-8333-333333333333"; // INV-E2E-3's own reference (never paid)
+    const UUID4 = "44444444-4444-4444-8444-444444444444"; // INV-E2E-4's reference: the payment below carries it before INV-E2E-4 exists here
+    const importThird = await page.evaluate((a) => window.__e2e.pain001(a), { msgId: "E2E-3", debtor: TREASURY, creditor: SUPPLIER, rows: [{ id: "INV-E2E-3", uetr: UUID3, amount: "4000000" }] });
+    check((await act("importXml", importThird)).ok === true, "INV-E2E-3 (4.00) imported");
+    // a payment of 4.00 that carries INV-E2E-4's reference: sent straight to the token from the treasury, as another tool could
+    const pad = (h) => h.replace(/^0x/, "").padStart(64, "0");
+    const refData = "0xa9059cbb" + pad(SUPPLIER) + pad((4_000_000n).toString(16)) + "52574654" + UUID4.replace(/-/g, "");
+    const refHash = await rpcCall(RPC, "eth_sendTransaction", [{ from: TREASURY, to: QUSDC, data: refData }]);
+    eq((refData.length - 2) / 2, 88, "the hand-built payment carries a 16-byte reference (88-byte calldata)");
+    // blocks arrive every second: wait until it is mined and has its 2 confirmations before asking the app to read it
+    await until(async () => {
+      const rc = await rpcCall(RPC, "eth_getTransactionReceipt", [refHash]);
+      return rc && Number(BigInt(await rpcCall(RPC, "eth_blockNumber"))) - Number(BigInt(rc.blockNumber)) + 1 >= 2;
+    }, "the hand-built payment to be confirmed", 30_000);
+    const added3 = await act("addTransfer", refHash);
+    check(added3.ok === true && added3.added === true, "addTransfer(hash) records it, read back from the chain", added3);
+    s = await state();
+    const evRef = s.view.events.find((e) => e.txHash === lc(refHash));
+    check(evRef && evRef.referencedInvoice === undefined, "nothing is referenced yet: INV-E2E-4 isn't on the ledger", evRef);
+    const inv3 = invoice(s, "INV-E2E-3");
+    const sig3 = await act("allocate", inv3.invoiceKey, evRef.eventKey, "4000000");
+    check(sig3.ok === true, "the treasury signs the payment to INV-E2E-3", sig3);
+    s = await state();
+    check(invoice(s, "INV-E2E-3").status === "settled" && s.displaced.length === 0, "INV-E2E-3 is settled by SIGNER and nothing is displaced yet");
+    // now INV-E2E-4, whose UETR the payment carries, is imported
+    const importFourth = await page.evaluate((a) => window.__e2e.pain001(a), { msgId: "E2E-4", debtor: TREASURY, creditor: SUPPLIER, rows: [{ id: "INV-E2E-4", uetr: UUID4, amount: "4000000" }] });
+    check((await act("importXml", importFourth)).ok === true, "INV-E2E-4 (4.00, the referenced invoice) imported");
+    s = await state();
+    check(invoice(s, "INV-E2E-4").status === "settled" && invoice(s, "INV-E2E-4").allocations[0].label === "CHAIN", "the reference wins: INV-E2E-4 is settled by CHAIN", invoice(s, "INV-E2E-4"));
+    check(invoice(s, "INV-E2E-3").status !== "settled", "INV-E2E-3 is no longer settled", invoice(s, "INV-E2E-3"));
+    check(s.displaced.length === 1 && s.displaced[0].reason === "reference_displaced" && /priority for that money/.test(s.displaced[0].plain), "state.displaced lists the signature, with its reason and sentence", s.displaced);
+    check(s.gates.buildReport.ok === false && s.gates.buildReport.code === "allocation_displaced", "the buildReport gate is closed: allocation_displaced", s.gates.buildReport);
+    const refusedBuild = await act("buildReport");
+    check(refusedBuild.ok === false && refusedBuild.code === "allocation_displaced", "buildReport() is refused with allocation_displaced", refusedBuild);
+    const invalid = await act("verify");
+    check(invalid.ok === true && invalid.result.verdict === "invalid" && invalid.result.checks.some((c) => (c.codes ?? []).includes("reference_displaced")), "verify() says INVALID, naming reference_displaced", { verdict: invalid.result?.verdict, codes: invalid.result?.checks?.flatMap((c) => c.codes ?? []) });
+    const withdrawn = await act("withdrawAllocation", s.displaced[0].digest);
+    check(withdrawn.ok === true, "withdrawAllocation(digest) ok", withdrawn);
+    s = await state();
+    check(s.displaced.length === 0 && s.gates.buildReport.ok === true, "nothing is displaced and the buildReport gate is open again");
+
     // ---- build, anchor, verify
     step("build the report, anchor it, and verify it live");
     const built = await act("buildReport");
-    check(built.ok === true && built.draft.seq === 1 && built.draft.prevReportHash === null && built.draft.invoices === 2 && built.draft.transfers === 2, "buildReport() ok: seq 1, 2 invoices, 2 transfers", built);
+    check(built.ok === true && built.draft.seq === 1 && built.draft.prevReportHash === null && built.draft.invoices === 4 && built.draft.transfers === 3, "buildReport() ok: seq 1, 4 invoices, 3 transfers", built);
     const anchored = await act("anchor");
     check(anchored.ok === true, "anchor() ok", anchored);
     s = await state();
     check(s.anchoring.status === "anchored" && s.anchoring.records.length === 1, "the workspace says anchored", s.anchoring);
     eq(sh("cast", ["call", ANCHOR, "anchorOf(bytes32,uint64)(bytes32)", s.ledger.ledgerId, "1", "--rpc-url", RPC]), built.draft.hash, "the chain stores the report hash at seq 1");
     check(s.verification.status === "done" && s.verification.result.verdict === "valid", "the in-browser verification is VALID", { verdict: s.verification.result?.verdict, checks: s.verification.result?.checks?.map((c) => `${c.id}:${c.status}`) });
-    eq(s.verification.result.statuses.map((x) => [x.invoice, x.status, x.label]), [["INV-E2E-1", "settled", "CHAIN"], ["INV-E2E-2", "settled", "SIGNER"]], "result: INV-E2E-1 settled CHAIN, INV-E2E-2 settled SIGNER");
+    eq(s.verification.result.statuses.map((x) => [x.invoice, x.status, x.label]).sort((a, b) => a[0].localeCompare(b[0])), [["INV-E2E-1", "settled", "CHAIN"], ["INV-E2E-2", "settled", "SIGNER"], ["INV-E2E-3", "outstanding", "IMPORTED"], ["INV-E2E-4", "settled", "CHAIN"]], "result: E2E-1 CHAIN, E2E-2 SIGNER, E2E-3 still outstanding (its signature was withdrawn), E2E-4 CHAIN by reference");
     eq(s.rpcSources.used >= 1 && s.rpcSources.total >= 1, true, "the page reports which RPC sources it used");
 
     // ---- operation phases
@@ -332,6 +375,7 @@ async function main() {
       check(want.every((p) => got.includes(p)) && got.at(-1) === "done", `${kind}: ${got.join(" > ")}`, got);
     }
     eq(await count("eth_sendTransaction"), 4, "the wallet was asked to send exactly 4 transactions (bind, pay, pay, anchor)");
+    eq(await count("eth_signTypedData_v4"), 2, "and for exactly 2 typed-data signatures (INV-E2E-2, and the one later displaced)");
 
     // ---- the separate verifier program
     step("the report built in the browser, checked by the separate read-only verifier");

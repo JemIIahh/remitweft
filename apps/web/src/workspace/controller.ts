@@ -9,6 +9,7 @@
 import { MIN_CONFIRMATIONS, type Address, type Hex32 } from "@remitweft/core";
 import type { LedgerView } from "@remitweft/core";
 import { describeRpc } from "../engine/rpc";
+import { displacedPlain } from "../engine/messages";
 import { NO_VERIFIER } from "../engine/session";
 import type { VerifyReport } from "../engine/api";
 import { formatQusdc, shortHex } from "../lib/format";
@@ -92,20 +93,21 @@ function defaultDownload(filename: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Signed allocations that no longer count because a chain reference now wins (SPEC 6.2), each with the sentence to show. */
+/** Signed allocations that no longer count (a chain reference now wins, or a cap overflows), each with the sentence to show. */
 export function displacedAllocations(view: LedgerView | null): DisplacedAllocation[] {
   if (!view) return [];
   const out: DisplacedAllocation[] = [];
   for (const inv of view.invoices) {
     for (const a of inv.allocations) {
-      if (a.conflict !== "reference_displaced" || !a.digest) continue;
+      if ((a.conflict !== "reference_displaced" && a.conflict !== "over_cap") || !a.digest) continue;
       const tx = a.eventKey.split(":")[2];
       out.push({
         digest: a.digest,
         invoiceKey: a.invoiceKey,
         eventKey: a.eventKey,
         amount: a.amount,
-        plain: `The signed allocation of ${formatQusdc(a.amount)} QUSDC from transfer ${tx ? shortHex(tx, 6, 4) : "a transfer"} to ${inv.endToEndId} no longer counts: a payment that carries another invoice's reference has priority for that money. Withdraw it to make the report valid again.`,
+        reason: a.conflict,
+        plain: displacedPlain(a.conflict, { amount: formatQusdc(a.amount), transfer: tx ? shortHex(tx, 6, 4) : "a transfer", invoice: inv.endToEndId }),
       });
     }
   }
@@ -196,7 +198,12 @@ export function createWorkspace(deps: ControllerDeps): WorkspaceController {
     const boundGate: Gate = anchorOn && unbound.length > 0 ? closed("payer_not_bound", "Every paying wallet has to bind itself to this ledger before a report can be built.") : open;
     const hasInvoices = !!view && view.invoices.length > 0;
 
-    const build: Gate = !cfg ? noLedger : !hasInvoices ? closed("no_invoices", "Import some invoices before building a report.") : boundGate;
+    const displaced = displacedAllocations(view);
+    const displacedGate: Gate =
+      displaced.length > 0
+        ? closed("allocation_displaced", `${displaced.length === 1 ? "A signed allocation no longer counts" : `${displaced.length} signed allocations no longer count`}, so a report can't be built until ${displaced.length === 1 ? "it is" : "they are"} withdrawn. ${displaced[0]!.plain}`)
+        : open;
+    const build: Gate = !cfg ? noLedger : !hasInvoices ? closed("no_invoices", "Import some invoices before building a report.") : !displacedGate.ok ? displacedGate : boundGate;
     return {
       createLedger: guard(cfg ? closed("ledger_exists", "A ledger already exists here. Reset it to start another.") : walletGate),
       import: guard(cfg ? open : noLedger),
@@ -251,7 +258,7 @@ export function createWorkspace(deps: ControllerDeps): WorkspaceController {
       trustedAnchor: trustedState(),
       ledger: cfg,
       view,
-      draft: { restored: snap.restored, problem: snap.restoreProblem },
+      draft: { restored: snap.restored, problem: snap.restoreProblem, problemCode: snap.restoreProblemCode, canReset: snap.restoreProblem !== null },
       payerBindings: bindings,
       bindingsRead: snap.bindingsRead,
       displaced: displacedAllocations(view),

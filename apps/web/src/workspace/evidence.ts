@@ -5,8 +5,9 @@
  * The file is data, not a claim: nothing is shown as verified until the verifier has actually re-read the chain, and a file
  * that is missing is shown as "awaiting the mainnet run", never replaced with something made up.
  */
-import { fromReport, parseReport, type Report } from "@remitweft/core";
+import { parseReport, type Report } from "@remitweft/core";
 import { createLedgerSession, type LedgerSession } from "../engine/session";
+import { stateFromReport } from "../engine/report-state";
 import type { LiveChain } from "../engine/rpc";
 import type { TrustedAnchorInfo } from "../engine/anchor";
 
@@ -37,14 +38,22 @@ export async function loadMainnetEvidence(fetchFn: typeof fetch = (...a) => fetc
   }
 }
 
-/** A read-only session on a published report. Its bytes are exactly what `report()` returns and verification reads the live chain. */
-/** `trustedAnchor` defaults to the pinned / configured ReportAnchor: the address written inside a published report is never trusted. */
-export function evidenceSession(report: Report, chain: LiveChain, trustedAnchor?: TrustedAnchorInfo): LedgerSession {
-  return createLedgerSession({
-    initial: fromReport(report),
-    meta: { seq: report.seq, prevReportHash: report.prevReportHash, nonce: report.nonce, createdAt: report.createdAt },
-    chain: { kind: "port", port: () => chain.port(), rpc: () => chain.rpc() },
-    fixedReport: report,
-    ...(trustedAnchor ? { trustedAnchor } : {}),
-  });
+/**
+ * A read-only session on a published report. Its bytes are exactly what `report()` returns and verification reads the live chain.
+ * `trustedAnchor` defaults to the pinned / configured ReportAnchor: the address written inside a published report is never trusted.
+ * A report the engine's strict loader refuses comes back as `{ ok: false, code, plain }`, never as an exception.
+ */
+export function evidenceSession(report: Report, chain: LiveChain, trustedAnchor?: TrustedAnchorInfo): { ok: true; session: LedgerSession } | { ok: false; code: string; plain: string } {
+  const loaded = stateFromReport(report);
+  if (!loaded.ok) return { ok: false, code: loaded.code, plain: `The published report couldn't be opened as a ledger. ${loaded.plain}` };
+  return {
+    ok: true,
+    session: createLedgerSession({
+      initial: loaded.state,
+      meta: { seq: report.seq, prevReportHash: report.prevReportHash, nonce: report.nonce, createdAt: report.createdAt },
+      chain: { kind: "port", port: () => chain.port(), rpc: () => chain.rpc() },
+      fixedReport: report,
+      ...(trustedAnchor ? { trustedAnchor } : {}),
+    }),
+  };
 }

@@ -21,6 +21,7 @@ import {
   keccakUtf8,
   parsePain001,
   precheckAllocation,
+  removeSignedAllocation,
   signAllocation,
   summarize,
   toReport,
@@ -37,7 +38,7 @@ import { plainWalletError, type AllocationSigner } from "../wallet/signer";
 import type { AllocateResult, ImportResult, Session, SessionInfo, TamperKind, VerifyOptions, VerifyReport } from "./api";
 import { fixtureFromEvents, observed, type ChainPort } from "./chain";
 import { DEMO_ACCOUNT, OTHER_SIGNER } from "./fixtures";
-import { INPUT_PLAIN, pain001Plain, rejectPlain, type RejectCtx } from "./messages";
+import { importConflictPlain, inputPlain, pain001Plain, rejectPlain, type RejectCtx } from "./messages";
 import { toVerifyReport, verifyReport } from "./verifier";
 import type { TrustedAnchorInfo } from "./anchor";
 
@@ -258,16 +259,17 @@ export function createLedgerSession(opts: LedgerSessionOpts): LedgerSession {
     try {
       r = importBatch(state, batch);
     } catch (e) {
-      if (e instanceof LedgerInputError) return { ok: false, error: `${INPUT_PLAIN[e.code]} (${e.message})`, code: e.code };
+      if (e instanceof LedgerInputError) return { ok: false, error: inputPlain(e), code: e.code };
       return { ok: false, error: "That file couldn't be imported.", code: "import_failed" };
     }
     const nameOf = (k: string) => batch.instructions.find((i) => lc(i.invoiceKey) === lc(k))?.endToEndId ?? shortHex(k);
+    const conflictDetails = r.conflicts.map((c) => ({ code: c.code, plain: importConflictPlain(c.code, nameOf(c.invoiceKey)) }));
     const conflicts = r.conflicts.map((c) => nameOf(c.invoiceKey));
     if (r.added.length === 0 && conflicts.length > 0) {
-      return { ok: false, error: `${rejectPlain("instruction_conflict", { invoice: { name: conflicts.join(", "), amount: "0", allocated: "0" } })} (instruction_conflict)`, code: "instruction_conflict" };
+      // nothing could be added: say why, every conflicting invoice by name, under the first conflict's code
+      return { ok: false, error: conflictDetails.map((d) => d.plain).join(" "), code: conflictDetails[0]!.code };
     }
     if (r.added.length > 0) commit(r.state);
-    const conflictDetails = conflicts.map((name) => ({ code: "instruction_conflict", plain: rejectPlain("instruction_conflict", { invoice: { name, amount: "0", allocated: "0" } }) }));
     return { ok: true, view: summarize(state), summary: { added: r.added.length, unchanged: r.ignored.length, conflicts, conflictDetails } };
   };
 
@@ -294,7 +296,7 @@ export function createLedgerSession(opts: LedgerSessionOpts): LedgerSession {
         commit(next);
         return { ok: true, added: next.events.size - before };
       } catch (e) {
-        if (e instanceof LedgerInputError) return { ok: false, plain: `${INPUT_PLAIN[e.code]}` };
+        if (e instanceof LedgerInputError) return { ok: false, plain: inputPlain(e) };
         return { ok: false, plain: "That transfer couldn't be recorded." };
       }
     },
@@ -310,11 +312,9 @@ export function createLedgerSession(opts: LedgerSessionOpts): LedgerSession {
     },
     withdraw(digest) {
       if (readOnly) return { ok: false, plain: "This is a published report. Nothing can be withdrawn from it." };
-      const d = typeof digest === "string" ? lc(digest) : "";
-      const keep = state.signed.filter((a) => lc(a.digest) !== d);
-      if (keep.length === state.signed.length) return { ok: false, plain: "That signed allocation isn't on this ledger (it may already have been withdrawn)." };
-      // the same operation as core's removeSignedAllocation (engine lane); swap to it when it lands in @remitweft/core
-      commit({ ...state, signed: keep });
+      const r = removeSignedAllocation(state, typeof digest === "string" ? (digest as Hex32) : ("0x" as Hex32));
+      if (!r.removed) return { ok: false, plain: "That signed allocation isn't on this ledger (it may already have been withdrawn)." };
+      commit(r.state);
       return { ok: true };
     },
     verifyOther,
