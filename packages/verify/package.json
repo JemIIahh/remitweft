@@ -1,0 +1,43 @@
+{
+  "name": "remitweft-verify",
+  "version": "0.1.0",
+  "description": "Standalone verifier for RemitWeft reconciliation reports: re-reads every cited QUSDC transfer from QIE mainnet and checks signatures, accounting rules and the on-chain anchor. Read-only: no wallet, no key, no gas.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "qie",
+    "qusdc",
+    "iso20022",
+    "pain.001",
+    "reconciliation",
+    "verifier"
+  ],
+  "bin": {
+    "remitweft-verify": "dist/cli.mjs"
+  },
+  "files": [
+    "dist/cli.mjs",
+    "README.md"
+  ],
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "fixtures": "vite-node scripts/build-fixtures.ts"
+  },
+  "devDependencies": {
+    "@remitweft/chain": "workspace:*",
+    "@remitweft/core": "workspace:*",
+    "esbuild": "^0.28.2",
+    "viem": "^2.58.7",
+    "vite-node": "^3.2.4"
+  }
+}

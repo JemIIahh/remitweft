@@ -1,0 +1,318 @@
+import { execFile, execFileSync } from "node:child_process";
+import { accessSync, constants, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { beforeAll, describe, expect, it } from "vitest";
+import { fixtureReader, type ChainReader } from "@remitweft/chain";
+import { EXIT, runCli } from "../src/cli-main.js";
+import { LIMITS } from "../src/index.js";
+import { LOCAL_DIR } from "./helpers.js";
+import { mainnetSmokeReport } from "./mainnet-report.js";
+
+const PKG = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const CLI = join(PKG, "dist/cli.mjs");
+const BANNER = "LOCAL FIXTURE — chain facts below come from a recorded/synthetic file, not QIE mainnet.";
+
+const report = (n: string) => join(LOCAL_DIR, `${n}.report.json`);
+const chain = (n: string) => join(LOCAL_DIR, `${n}.chain.json`);
+const work = mkdtempSync(join(tmpdir(), "remitweft-verify-cli-"));
+const put = (name: string, text: string) => {
+  const p = join(work, name);
+  writeFileSync(p, text);
+  return p;
+};
+
+interface Run { code: number; stdout: string; stderr: string }
+const run = (args: string[], opts: { cwd?: string; timeout?: number } = {}): Promise<Run> =>
+  new Promise((res) => {
+    execFile("node", [CLI, ...args], { cwd: opts.cwd ?? work, timeout: opts.timeout ?? 60_000, env: { ...process.env, NO_COLOR: "" } }, (err, stdout, stderr) => {
+      const code: unknown = err ? (err as { code?: unknown }).code : 0;
+      res({ code: typeof code === "number" ? code : 99, stdout, stderr });
+    });
+  });
+const lastLine = (s: string) => s.trimEnd().split("\n").pop() ?? "";
+
+beforeAll(() => {
+  // the tests exercise the BUILT single-file bundle, exactly what `npx remitweft-verify` runs
+  execFileSync("node", [join(PKG, "scripts/build.mjs")], { cwd: PKG, stdio: "pipe" });
+});
+
+describe("built bundle", () => {
+  it("is one file with a shebang, executable, and imports only node: built-ins (no workspace or npm dependency left)", () => {
+    const text = readFileSync(CLI, "utf8");
+    expect(text.startsWith("#!/usr/bin/env node\n")).toBe(true);
+    expect(() => accessSync(CLI, constants.X_OK)).not.toThrow();
+    // static `import ... from "x"` / `import "x"` at the start of a line, plus any import("x") / require("x") call
+    const specifiers = [
+      ...text.matchAll(/^(?:import|export)\b[^"'\n]*?(?:from\s*)?["']([^"']+)["'];?$/gm),
+      ...text.matchAll(/\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/g),
+    ].map((m) => m[1] as string);
+    expect(specifiers.sort()).toEqual(["node:crypto", "node:fs/promises"]);
+    for (const s of specifiers) expect(s.startsWith("node:"), s).toBe(true);
+    expect(text).not.toMatch(/@remitweft\/(core|chain)["']/);
+    const pkg = JSON.parse(readFileSync(join(PKG, "package.json"), "utf8"));
+    expect(pkg.dependencies).toBeUndefined();
+    expect(pkg.bin).toEqual({ "remitweft-verify": "dist/cli.mjs" });
+    expect(pkg.name).toBe("remitweft-verify");
+    expect(pkg.files).toEqual(["dist/cli.mjs", "README.md"]);
+  });
+
+  it("runs directly as an executable from any directory", () => {
+    const out = execFileSync(CLI, ["--version"], { cwd: work, encoding: "utf8" });
+    expect(out.trim()).toBe(JSON.parse(readFileSync(join(PKG, "package.json"), "utf8")).version);
+  });
+});
+
+describe("CLI: exit codes and human output", () => {
+  it("VALID: exit 0, the fixture banner first, eight PASS lines, the invoice table, the limits verbatim, VALID last", async () => {
+    const r = await run([report("s3-signed"), "--fixture", chain("s3-signed")]);
+    expect(r.code).toBe(0);
+    expect(r.stderr).toBe("");
+    const lines = r.stdout.split("\n");
+    expect(lines.slice(0, 3).join("\n")).toContain(BANNER);
+    expect(lines.filter((l) => l.startsWith("PASS  "))).toHaveLength(8);
+    expect(r.stdout).toMatch(/INV-A\s+Acme Supplies Ltd\s+50\.00\s+50\.00\s+settled\s+IMPORTED \+ SIGNER/);
+    expect(r.stdout).toMatch(/INV-B\s+Acme Supplies Ltd\s+50\.00\s+0\.00\s+outstanding\s+IMPORTED$/m);
+    for (const b of [...LIMITS.proves, ...LIMITS.cannotProve]) expect(r.stdout).toContain(b);
+    expect(lastLine(r.stdout)).toBe("VALID");
+  });
+
+  it("INVALID: exit 1, FAIL lines with codes and plain reasons, and the last line names the failed checks", async () => {
+    const r = await run([report("s6-tampered-amount"), "--fixture", chain("s6-tampered-amount")]);
+    expect(r.code).toBe(1);
+    expect(r.stdout).toContain(BANNER);
+    expect(r.stdout).toMatch(/^FAIL {2}Signed allocations \[SIGNER\] — 2 problems: /m);
+    expect(r.stdout).toMatch(/^ {8}bad_signature {2}.*signature does not recover to the declared signer/m);
+    expect(r.stdout).toMatch(/^ {8}report_hash_mismatch {2}the chain holds 0x[0-9a-f]{64} at seq 1, but this report hashes to 0x[0-9a-f]{64}/m);
+    expect(r.stdout).toMatch(/^SKIP {2}Invoice result — Not checked: /m);
+    expect(r.stdout).not.toMatch(/^Invoices$/m);
+    expect(lastLine(r.stdout)).toBe("INVALID — 2 check(s) failed: signatures, anchor");
+  });
+
+  it("every named invalid fixture exits 1 with an INVALID last line", async () => {
+    const names = ["s2-double-allocation", "s6-tampered-txhash", "s6-tampered-signer", "s6-extra-allocation", "s6-invoice-amount", "not-anchored", "event-not-on-chain"];
+    for (const n of names) {
+      const r = await run([report(n), "--fixture", chain(n)]);
+      expect(r.code, n).toBe(1);
+      expect(lastLine(r.stdout), n).toMatch(/^INVALID — \d check\(s\) failed: /);
+    }
+  });
+
+  it("UNDETERMINED: exit 2 when a chain read cannot be completed (here: a recorded receipt that is unreadable)", async () => {
+    const fx = JSON.parse(readFileSync(chain("s3-signed"), "utf8"));
+    fx.transactions[0].receipt.blockHash = "0x12";
+    const r = await run([report("s3-signed"), "--fixture", put("broken.chain.json", JSON.stringify(fx))]);
+    expect(r.code).toBe(2);
+    expect(r.stdout).toMatch(/^\?\?\?\? {2}Transfers re-read from QIE \[CHAIN\] — could not be checked/m);
+    expect(lastLine(r.stdout)).toMatch(/^UNDETERMINED — events could not be completed \(/);
+  });
+
+  it("UNDETERMINED: a mainnet report with an unreachable RPC exits 2, never 0", async () => {
+    const p = put("mainnet.report.json", JSON.stringify(mainnetSmokeReport()));
+    const r = await run([p, "--rpc", "http://127.0.0.1:9"], { timeout: 90_000 });
+    expect(r.code).toBe(2);
+    expect(r.stdout).not.toContain("LOCAL FIXTURE");
+    expect(r.stdout).toMatch(/^\?\?\?\? {2}Transfers re-read from QIE/m);
+    expect(r.stdout).toMatch(/^\?\?\?\? {2}On-chain anchor/m);
+    expect(lastLine(r.stdout)).toBe("UNDETERMINED — events, anchor could not be completed (the QIE RPC could not be reached, or its sources disagreed)");
+    expect(r.stdout).not.toMatch(/^VALID$/m);
+  }, 120_000);
+
+  it("never prints colour codes when piped, with or without --no-color", async () => {
+    for (const extra of [[], ["--no-color"]]) {
+      const r = await run([report("s3-signed"), "--fixture", chain("s3-signed"), ...extra]);
+      expect(r.stdout).not.toContain("\u001b");
+    }
+  });
+
+  it("accepts --flag=value forms", async () => {
+    const r = await run([report("s1-ambiguous"), `--fixture=${chain("s1-ambiguous")}`]);
+    expect(r.code).toBe(0);
+  });
+});
+
+describe("CLI: --json", () => {
+  it("prints exactly the VerifyResult as JSON (and nothing else on stdout)", async () => {
+    const r = await run([report("s3-signed"), "--fixture", chain("s3-signed"), "--json"]);
+    expect(r.code).toBe(0);
+    const j = JSON.parse(r.stdout);
+    expect(Object.keys(j).sort()).toEqual(["checks", "limits", "mode", "reportHash", "sources", "verdict", "view"]);
+    expect(j.verdict).toBe("valid");
+    expect(j.mode).toBe("local-fixture");
+    expect(j.reportHash).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(j.sources).toEqual({ min: 1, max: 1 });
+    expect(j.checks.map((c: { id: string; status: string }) => `${c.id}:${c.status}`)).toEqual([
+      "schema:pass", "ledger:pass", "events:pass", "references:pass", "signatures:pass", "accounting:pass", "anchor:pass", "result:pass",
+    ]);
+    for (const c of j.checks) expect(Object.keys(c)).toEqual(expect.arrayContaining(["id", "title", "status", "plain", "codes"]));
+    expect(j.view.invoices).toHaveLength(2);
+    expect(j.limits).toEqual(LIMITS);
+  });
+
+  it("an invalid report: exit 1, view null, failing codes in the checks", async () => {
+    const r = await run([report("not-anchored"), "--fixture", chain("not-anchored"), "--json"]);
+    expect(r.code).toBe(1);
+    const j = JSON.parse(r.stdout);
+    expect(j.verdict).toBe("invalid");
+    expect(j.view).toBeNull();
+    expect(j.checks.find((c: { id: string }) => c.id === "anchor")).toMatchObject({ status: "fail", codes: ["not_anchored"], label: "CHAIN" });
+  });
+});
+
+describe("CLI: mode and flag rules", () => {
+  it("a mainnet report REFUSES --fixture (exit 2, nothing on stdout, no network touched)", async () => {
+    const p = put("mainnet.report.json", JSON.stringify(mainnetSmokeReport()));
+    const r = await run([p, "--fixture", chain("s3-signed")]);
+    expect(r.code).toBe(2);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/^remitweft-verify: refusing --fixture: a mainnet report is only ever checked against live QIE RPC/);
+  });
+
+  it("a local-fixture report REQUIRES --fixture", async () => {
+    const r = await run([report("s3-signed")]);
+    expect(r.code).toBe(2);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/needs --fixture <chain\.json>/);
+  });
+
+  it("a local-fixture report refuses --rpc", async () => {
+    const r = await run([report("s3-signed"), "--fixture", chain("s3-signed"), "--rpc", "https://rpc.example"]);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/--rpc applies to mainnet reports only/);
+  });
+
+  it("rejects bad flags and values readably", async () => {
+    expect((await run(["--bogus"])).stderr).toMatch(/unknown option --bogus/);
+    expect((await run([report("s3-signed"), "--rpc"])).stderr).toMatch(/--rpc needs a value/);
+    expect((await run([report("s3-signed"), "--rpc", "ftp://x"])).stderr).toMatch(/--rpc needs an http\(s\) URL/);
+    expect((await run([report("s3-signed"), report("s1-ambiguous")])).stderr).toMatch(/only one report file/);
+    for (const args of [["--bogus"], []]) expect((await run(args)).code).toBe(2);
+  });
+
+  it("--help prints usage with the exit codes and exits 0", async () => {
+    const r = await run(["--help"]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toMatch(/Usage: remitweft-verify <report\.json>/);
+    expect(r.stdout).toMatch(/0 valid, 1 invalid, 2 undetermined/);
+  });
+});
+
+describe("CLI: bad input is a readable message, never a stack trace", () => {
+  const noStack = (s: string) => {
+    expect(s).not.toMatch(/\n\s+at /);
+    expect(s).not.toMatch(/Error:/);
+    expect(s.trim().split("\n")).toHaveLength(1);
+  };
+
+  it("missing file", async () => {
+    const r = await run([join(work, "nope.json")]);
+    expect(r.code).toBe(2);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/^remitweft-verify: cannot read report file ".*nope\.json": no such file\n$/);
+    noStack(r.stderr);
+  });
+
+  it("a directory", async () => {
+    const r = await run([work]);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/is not a file/);
+    noStack(r.stderr);
+  });
+
+  it("not JSON", async () => {
+    const r = await run([put("garbage.json", "{ this is not json")]);
+    expect(r.code).toBe(2);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/garbage\.json" not valid JSON: /);
+    noStack(r.stderr);
+  });
+
+  it("empty file", async () => {
+    const r = await run([put("empty.json", "")]);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/not valid JSON/);
+  });
+
+  it("missing or garbage fixture file", async () => {
+    const a = await run([report("s3-signed"), "--fixture", join(work, "nope.chain.json")]);
+    expect(a.code).toBe(2);
+    expect(a.stderr).toMatch(/cannot read fixture file/);
+    const b = await run([report("s3-signed"), "--fixture", put("x.chain.json", "[1,2]")]);
+    expect(b.code).toBe(2);
+    expect(b.stderr).toMatch(/is not a chain fixture/);
+    noStack(b.stderr);
+    const c = await run([report("s3-signed"), "--fixture", put("y.chain.json", "{{")]);
+    expect(c.code).toBe(2);
+    expect(c.stderr).toMatch(/fixture ".*y\.chain\.json" is not valid JSON/);
+  });
+
+  it("valid JSON that is not a report is INVALID (exit 1), decided without any network or fixture", async () => {
+    const r = await run([put("obj.json", "{}")]);
+    expect(r.code).toBe(1);
+    expect(r.stdout).toMatch(/^FAIL {2}Report format — /m);
+    expect(lastLine(r.stdout)).toBe("INVALID — 1 check(s) failed: schema");
+    const arr = await run([put("arr.json", "[]")]);
+    expect(arr.code).toBe(1);
+    const num = await run([put("num.json", "42")]);
+    expect(num.code).toBe(1);
+  });
+
+  it("a key repeated in the JSON text is INVALID, not silently resolved", async () => {
+    const text = readFileSync(report("s3-signed"), "utf8").replace('"seq": 1,', '"seq": 1,\n  "seq": 1,');
+    const r = await run([put("dup.json", text), "--fixture", chain("s3-signed")]);
+    expect(r.code).toBe(1);
+    expect(r.stdout).toMatch(/\$\.seq: this key appears more than once/);
+  });
+});
+
+describe("runCli in-process: which reader is used", () => {
+  const io = (over: Partial<Parameters<typeof runCli>[1]> = {}) => {
+    const out: string[] = [];
+    const errs: string[] = [];
+    return { out, errs, io: { stdout: (s: string) => void out.push(s), stderr: (s: string) => void errs.push(s), env: {}, stdoutIsTTY: false, ...over } };
+  };
+  const mainnetPath = () => put("m.report.json", JSON.stringify(mainnetSmokeReport()));
+  const downReader = (calls: string[][]): ((urls: string[]) => ChainReader) => (urls) => {
+    calls.push(urls);
+    const nope = async (): Promise<never> => { throw new Error("offline"); };
+    return { chainId: nope, headBlock: nope, readTransferEvent: nope, readAnchor: nope };
+  };
+
+  it("a mainnet report always goes to the live reader: the pinned RPCs by default, --rpc overrides", async () => {
+    const calls: string[][] = [];
+    const a = io({ makeLiveReader: downReader(calls) });
+    expect(await runCli([mainnetPath()], a.io)).toBe(EXIT.undetermined);
+    const b = io({ makeLiveReader: downReader(calls) });
+    await runCli([mainnetPath(), "--rpc", "https://a.example", "--rpc=https://b.example"], b.io);
+    expect(calls).toEqual([[], ["https://a.example", "https://b.example"]]);
+  });
+
+  it("a mainnet report never touches the live reader when --fixture is present", async () => {
+    const calls: string[][] = [];
+    const a = io({ makeLiveReader: downReader(calls) });
+    expect(await runCli([mainnetPath(), "--fixture", chain("s3-signed")], a.io)).toBe(EXIT.usage);
+    expect(calls).toEqual([]);
+  });
+
+  it("a local-fixture report never builds a live reader", async () => {
+    const calls: string[][] = [];
+    const a = io({ makeLiveReader: downReader(calls) });
+    expect(await runCli([report("s3-signed"), "--fixture", chain("s3-signed")], a.io)).toBe(EXIT.valid);
+    expect(calls).toEqual([]);
+    expect(a.out.join("")).toContain(BANNER);
+  });
+
+  it("colour is used only on a TTY without NO_COLOR", async () => {
+    const tty = io({ stdoutIsTTY: true });
+    await runCli([report("s3-signed"), "--fixture", chain("s3-signed")], tty.io);
+    expect(tty.out.join("")).toContain("\u001b[");
+    const noColorEnv = io({ stdoutIsTTY: true, env: { NO_COLOR: "1" } });
+    await runCli([report("s3-signed"), "--fixture", chain("s3-signed")], noColorEnv.io);
+    expect(noColorEnv.out.join("")).not.toContain("\u001b");
+    const flag = io({ stdoutIsTTY: true });
+    await runCli([report("s3-signed"), "--fixture", chain("s3-signed"), "--no-color"], flag.io);
+    expect(flag.out.join("")).not.toContain("\u001b");
+    void fixtureReader;
+  });
+});

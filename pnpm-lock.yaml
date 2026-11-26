@@ -80,6 +80,24 @@ importers:
         specifier: ^2.38.0
         version: 2.58.7(typescript@5.9.3)
 
+  packages/verify:
+    devDependencies:
+      '@remitweft/chain':
+        specifier: workspace:*
+        version: link:../chain
+      '@remitweft/core':
+        specifier: workspace:*
+        version: link:../core
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
+      viem:
+        specifier: ^2.58.7
+        version: 2.58.7(typescript@5.9.3)
+      vite-node:
+        specifier: ^3.2.4
+        version: 3.2.4(@types/node@22.20.7)
+
 packages:
 
   '@adraffy/ens-normalize@1.11.1':
