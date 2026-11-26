@@ -90,7 +90,12 @@ This binds the exact invoice (identity *and* content), the transfer event, the a
 One treasury ledger spans all imported batches.
 
 1. **Import is idempotent.** Key = `invoiceKey`. Re-importing an identical instruction is a no-op; the same key with a different `instructionHash` is a conflict and is rejected (`instruction_conflict`). Re-importing a batch leaves every total unchanged.
-2. **Chain-reference allocations are derived, not signed.** Process chain-referenced events in canonical order `(blockNumber, logIndex, txHash)`; each allocates `min(eventRemaining, invoiceRemaining)` to its instruction. Surplus stays unallocated (visible as "overpaid / needs treasury action"). The verifier recomputes this set and requires equality with `report.references`.
+2. **Chain-reference allocations are derived, not signed, and never stored as inputs.** Signed allocations keep the capacity they were given; chain-reference allocations fill what remains. Process chain-referenced events in canonical order `(blockNumber, logIndex, txHash)`; each allocates `min(eventRemaining, invoiceRemaining)` to its instruction, where both remainders already subtract the signed allocations. Consequences, all deliberate:
+   - the set is a pure function of (instructions, events, signed allocations), so the verifier recomputes it and requires equality with `report.references`;
+   - evidence that arrives later can never push an event or an invoice over its cap, and can never invalidate an earlier report;
+   - a referenced transfer whose invoice is already covered is shown as unallocated surplus (issue `overpaid_surplus`: "paid again / needs treasury action"). Nothing is silently re-assigned;
+   - at entry time the engine refuses a new signed allocation that does not fit beside the references that already exist, so a signer cannot displace a chain reference interactively. The verifier accepts any disclosed set that satisfies the caps and shows the covered-invoice reference as surplus;
+   - a UETR shared by two instructions with the same creditor references nothing (the parser rejects a duplicate UETR inside one file: `duplicate_uetr`).
 3. **Signed allocations** are accepted iff: signature recovers to a signer in `ledger.signers`; `instructionHash` equals the imported instruction's hash; the event is a known, chain-verified `Transfer`; `event.from ∈ ledger.payers` and `event.to == invoice.creditorWallet` (`counterparty_mismatch` otherwise); `amount > 0`.
 4. **No double counting.** At most one signed allocation per `(invoiceKey, eventKey)` pair. An identical replay (same EIP-712 digest) is ignored and changes nothing (`duplicate_ignored`). A different amount for an existing pair is `duplicate_pair_conflict`.
 5. **Event cap.** For every event, `Σ allocations (reference + signed, over the whole ledger) ≤ event.value`; else `event_overallocated`.
@@ -104,6 +109,8 @@ One treasury ledger spans all imported batches.
 9. **A transfer never settles an invoice by itself.** Amount equality, timing and counterparty match are shown as hints, never as evidence.
 
 Engine reject codes (stable strings): `instruction_conflict`, `unknown_invoice`, `unknown_event`, `counterparty_mismatch`, `unauthorized_signer`, `bad_signature`, `instruction_hash_mismatch`, `wrong_ledger`, `zero_amount`, `duplicate_pair_conflict`, `event_overallocated`, `invoice_overallocated`. Non-error: `duplicate_ignored`.
+
+Report-level codes used by `checkReportRules` and the verifier in addition: `ledger_id_mismatch`, `invoice_key_mismatch`, `digest_mismatch`, `references_mismatch`, `duplicate_event`, `malformed_report`. Chain-read codes (`@remitweft/chain`): `rpc_unavailable`, `wrong_chain`, `tx_not_found`, `tx_failed`, `not_enough_confirmations`, `log_not_found`, `not_qusdc_transfer`, `malformed_log`, `bad_anchor_response`. `wrong_ledger` is a best-effort classification: a genuine signature by the declared signer over a different payload (another ledger or verifier contract, or fields altered after signing).
 
 ## 7. Anchoring (`contracts/src/ReportAnchor.sol`)
 
@@ -121,7 +128,7 @@ Only the ledger owner (the address that derived `ledgerId`) can write to a ledge
 
 Read-only: no wallet, no key, no gas. Checks, each reported PASS/FAIL with a plain reason:
 
-1. Schema + canonical hash computed. 2. `ledger.id == keccak256(owner, salt)`. 3. Each event re-read from QIE by tx hash: `eth_chainId == 1990`, receipt `status == 1`, ≥ `MIN_CONFIRMATIONS`, `blockHash` matches, log at `logIndex` is `QUSDC.Transfer` and `from/to/value` match, `to`/`from` expected. 4. Reference suffix re-read from the tx input. 5. `references` recomputed and equal. 6. Every signature recovered, signer ∈ `ledger.signers`, typed data matches the disclosed instruction. 7. Rules 4–6 hold over the whole ledger. 8. `anchorOf(ledger.id, seq) == reportHash` on the contract named in the report, and the contract has code. 9. Print resulting invoice statuses, flagged by label (CHAIN / SIGNER / IMPORTED).
+1. Schema + canonical hash computed. 2. `ledger.id == keccak256(owner, salt)`. 3. Each event re-read from QIE by tx hash: `eth_chainId == 1990`, receipt `status == 1`, ≥ `MIN_CONFIRMATIONS`, `blockHash` matches, log at `logIndex` is `QUSDC.Transfer` and `from/to/value` match, `to`/`from` expected. 4. Reference suffix re-read from the tx input. 5. `references` recomputed and equal. 6. Every signature recovered, signer ∈ `ledger.signers`, typed data matches the disclosed instruction. 7. Rules 4–6 hold over the whole ledger. 8. `anchorOf(ledger.id, seq) == reportHash` on the contract named in the report, and the contract has code. The anchor is read on every reachable RPC at one pinned block (`min head − (MIN_CONFIRMATIONS − 1)`) and the answers must agree, so an anchor becomes visible only after `MIN_CONFIRMATIONS`. The confirmation depth of every event uses the lowest head any RPC reports. The verifier prints how many independent RPC endpoints backed each answer. 9. Print resulting invoice statuses, flagged by label (CHAIN / SIGNER / IMPORTED).
 
 A modified report fails with the exact reason (`report_hash_mismatch`, `event_mismatch`, `event_overallocated`, …).
 
