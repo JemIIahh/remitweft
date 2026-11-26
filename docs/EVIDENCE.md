@@ -9,8 +9,9 @@ Measured **2026-11-26** against QIE mainnet (chain 1990). Every command below is
 | 1 | QIE ISO 20022 gateway: can an instruction reference be traced to a mainnet transfer? | **Measured.** A link exists *inside* the gateway but is API-key gated; not readable by a third party. See §1 |
 | 2 | Is there an on-chain place to carry an instruction reference? | **Measured.** Yes: QUSDC `transfer` accepts trailing calldata. See §2 |
 | 3 | Real mainnet QUSDC transfers decode correctly | **Measured** on 4 real third-party transfers (decoding only; not RemitWeft payments). See §3 |
-| 4 | A real RemitWeft end-to-end example (sample pain.001 + a real payment carrying its UETR + signed allocation + anchored report) | **Owner-gated**: needs the treasury wallet funded (QIE gas + a few QUSDC). Scripts are prepared; nothing is faked in the meantime. See §4 |
-| 5 | `ReportAnchor` deployed on QIE mainnet | **Owner-gated** (needs the treasury signer). Local anvil dry run passes |
+| 4 | A real RemitWeft end-to-end example (sample pain.001 + real payments carrying a UETR + wallet binding + signed allocation + anchored report) | **Owner-gated**: needs the treasury wallet funded (QIE gas + a few QUSDC). Commands are in `docs/RUNBOOK-mainnet.md`; nothing is faked in the meantime. See §4 |
+| 5 | `ReportAnchor` deployed on QIE mainnet | **Owner-gated** (needs the treasury signer). A read-only deploy simulation against QIE returns bytecode identical to the compiled runtime |
+| 6 | The same flow end to end on a local chain (chain id 1990, mock token at the QUSDC address) | **Done, zero funds**: `bash scripts/rehearsal/run.sh` (the real CLI and the real verifier: VALID, then INVALID on a tampered copy) and `pnpm --filter @remitweft/web e2e:chain` (the web app's real actions in a headless browser). Both are local rehearsals and say so |
 
 Rule used throughout: **a sample is never described as gateway-processed.** Imported instructions carry `source: "sample" | "uploaded"`; `"gateway"` is rejected unless a real gateway record id is supplied, and we have none.
 
@@ -87,11 +88,20 @@ Field provenance for any reconciled item:
 
 ## 4. Real RemitWeft end-to-end (owner-gated)
 
-Needs: a treasury wallet you control, ~0.5 QIE for gas, ~15 QUSDC. Amounts are scaled down from the brief's "50" to **5.00 / 2.50 + 2.50** QUSDC (only ratios matter to the verifier), so the cost stays negligible.
+Needs: a treasury wallet you control, ~0.5 QIE for gas, ~15 QUSDC, and a second address as the supplier. Amounts are scaled down from the brief's "50" to **5.00 / 2.50 + 2.50** QUSDC (only ratios matter to the verifier), so the cost stays negligible.
 
-1. Deploy `ReportAnchor` (`contracts/README.md`).
-2. Pay scenario A: one **plain** 5.00 QUSDC transfer to the supplier wallet against two equal 5.00 invoices → real on-chain ambiguity.
-3. Pay scenario B: two 2.50 QUSDC transfers **carrying INV-P's UETR** → one invoice settled with zero signatures.
-4. Sign one allocation for scenario A, build the report, anchor its hash, run `remitweft-verify`.
+1. Deploy `ReportAnchor`.
+2. Bind the paying wallet to the ledger (`bindPayer`, one transaction, permanent: one wallet serves exactly one ledger).
+3. Scenario A: one **plain** 5.00 QUSDC transfer to the supplier against two equal 5.00 invoices → real on-chain ambiguity.
+4. Scenario B: two 2.50 QUSDC transfers **carrying INV-P's UETR** → one invoice settled with zero signatures.
+5. Sign one allocation for scenario A, build the report, anchor its hash, run the verifier.
+6. Pin the deployed address as `REPORT_ANCHOR` (`packages/core/src/constants.ts`); until then the verifier needs `--anchor <address>`.
 
-`scripts/` (added with the verifier lane) prints each command; nothing broadcasts until you run it with your signer.
+`docs/RUNBOOK-mainnet.md` has every command, marks each step that spends funds, and mirrors the local rehearsal exactly. The treasury CLI prints the commands; it never sends a transaction and never holds a key.
+
+## 5. Why the verifier pins one registry and requires wallet binding
+
+An adversarial review of the first version found two ways to make a false report verify, both fixed before anything was deployed:
+
+- **A registry of its own.** The verifier originally read the anchor from the contract address written inside the report. An outsider could deploy a contract there (even one with byte-identical runtime code whose constructor pre-wrote storage) and "anchor" a forged report under a real treasury's ledger id. The verifier now trusts exactly one registry address, pinned in the code or named by the person running it, and reads nothing from an address a report merely names.
+- **Someone else's payment.** `ledger.payers` was self-declared, so a treasury could list another customer's wallet and claim that customer's payment to the same supplier. A paying wallet now counts only if that wallet itself bound itself to the ledger on chain (`bindPayer`), exclusively and permanently, which also stops one transfer being counted in two ledgers.
