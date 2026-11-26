@@ -68,9 +68,10 @@ describe("built bundle", () => {
 });
 
 describe("CLI: exit codes and human output", () => {
-  it("VALID: exit 0, the fixture banner first, nine PASS lines, the registry line, the invoice table, the limits verbatim, VALID last", async () => {
+  it("VALID (simulated): exit 3, the fixture banner first, nine PASS lines, the registry line, the invoice table, the limits verbatim, the basis on the last line", async () => {
     const r = await run([report("s3-signed"), "--fixture", chain("s3-signed")]);
-    expect(r.code).toBe(0);
+    expect(r.code).toBe(3);
+    expect(r.stdout.trimEnd().split("\n").pop()).toBe("VALID (SIMULATED: local fixture, registry named by the chain file)");
     expect(r.stderr).toBe("");
     const lines = r.stdout.split("\n");
     expect(lines.slice(0, 4).join("\n")).toContain(BANNER);
@@ -80,7 +81,7 @@ describe("CLI: exit codes and human output", () => {
     expect(r.stdout).toMatch(/INV-A\s+Acme Supplies Ltd\s+50\.00\s+50\.00\s+settled\s+IMPORTED \+ SIGNER/);
     expect(r.stdout).toMatch(/INV-B\s+Acme Supplies Ltd\s+50\.00\s+0\.00\s+outstanding\s+IMPORTED$/m);
     for (const b of [...LIMITS.proves, ...LIMITS.cannotProve]) expect(r.stdout).toContain(b);
-    expect(lastLine(r.stdout)).toBe("VALID");
+    expect(lastLine(r.stdout)).toBe("VALID (SIMULATED: local fixture, registry named by the chain file)");
   });
 
   it("INVALID: exit 1, FAIL lines with codes and plain reasons, and the last line names the failed checks", async () => {
@@ -135,17 +136,17 @@ describe("CLI: exit codes and human output", () => {
 
   it("accepts --flag=value forms", async () => {
     const r = await run([report("s1-ambiguous"), `--fixture=${chain("s1-ambiguous")}`]);
-    expect(r.code).toBe(0);
+    expect(r.code).toBe(3); // valid, but only against the simulated registry the chain file names
   });
 });
 
 describe("CLI: --json", () => {
   it("prints exactly the VerifyResult as JSON (and nothing else on stdout)", async () => {
     const r = await run([report("s3-signed"), "--fixture", chain("s3-signed"), "--json"]);
-    expect(r.code).toBe(0);
+    expect(r.code).toBe(3);
     const j = JSON.parse(r.stdout);
-    expect(Object.keys(j).sort()).toEqual(["checks", "limits", "mode", "reportHash", "sources", "trust", "verdict", "view"]);
-    expect(j.trust).toEqual({ anchor: TEST_VERIFIER, source: null, basis: "fixture-declared" });
+    expect(Object.keys(j).sort()).toEqual(["checks", "contractPayers", "limits", "mode", "reportHash", "sources", "trust", "verdict", "view"]);
+    expect(j.trust).toEqual({ anchor: TEST_VERIFIER, source: null, basis: "fixture-declared", pinned: false, simulated: true, localChain: false });
     expect(j.verdict).toBe("valid");
     expect(j.mode).toBe("local-fixture");
     expect(j.reportHash).toMatch(/^0x[0-9a-f]{64}$/);
@@ -202,7 +203,12 @@ describe("CLI: mode and flag rules", () => {
     const r = await run(["--help"]);
     expect(r.code).toBe(0);
     expect(r.stdout).toMatch(/Usage: remitweft-verify <report\.json>/);
-    expect(r.stdout).toMatch(/0 valid, 1 invalid, 2 undetermined/);
+    expect(r.stdout).toMatch(/the exit code is the machine-readable truth/);
+    expect(r.stdout).toMatch(/^ {2}0 {2}valid, against the registry pinned in this build/m);
+    expect(r.stdout).toMatch(/^ {2}3 {2}valid, but only against a simulated \(local-fixture\) registry, a registry that is supplied or configured \(not pinned\),/m);
+    expect(r.stdout).toMatch(/or read from a node on this machine/);
+    expect(r.stdout).toMatch(/^ {2}1 {2}invalid/m);
+    expect(r.stdout).toMatch(/^ {2}2 {2}undetermined/m);
   });
 });
 
@@ -307,7 +313,7 @@ describe("runCli in-process: which reader is used", () => {
   it("a local-fixture report never builds a live reader", async () => {
     const calls: string[][] = [];
     const a = io({ makeLiveReader: downReader(calls) });
-    expect(await runCli([report("s3-signed"), "--fixture", chain("s3-signed")], a.io)).toBe(EXIT.valid);
+    expect(await runCli([report("s3-signed"), "--fixture", chain("s3-signed")], a.io)).toBe(EXIT.validNotPinned);
     expect(calls).toEqual([]);
     expect(a.out.join("")).toContain(BANNER);
   });
@@ -356,10 +362,10 @@ describe("CLI: the registry a mainnet report is checked against (R1)", () => {
     const report = mainnetSmokeReport();
     const reader = mainnetReader(report);
     const a = io({ makeLiveReader: () => reader });
-    expect(await runCli([mainnetPath(), "--anchor", TEST_VERIFIER.toUpperCase().replace("0X", "0x")], a.io)).toBe(EXIT.valid);
+    expect(await runCli([mainnetPath(), "--anchor", TEST_VERIFIER.toUpperCase().replace("0X", "0x")], a.io)).toBe(EXIT.validNotPinned);
     const out = a.out.join("");
     expect(out).toContain(`Registry     ${TEST_VERIFIER}  supplied by the person running this verifier (not pinned)`);
-    expect(lastLine(out)).toBe("VALID");
+    expect(lastLine(out)).toBe("VALID (registry supplied by you, not pinned)");
     expect(reader.registries.length).toBeGreaterThan(0);
     expect(reader.registries.every((r) => r === TEST_VERIFIER)).toBe(true);
   });
@@ -378,7 +384,7 @@ describe("CLI: the registry a mainnet report is checked against (R1)", () => {
   it("--json says which registry was trusted and on what basis", async () => {
     const a = io({ makeLiveReader: () => mainnetReader(mainnetSmokeReport()) });
     await runCli([mainnetPath(), "--anchor", TEST_VERIFIER, "--json"], a.io);
-    expect(JSON.parse(a.out.join("")).trust).toEqual({ anchor: TEST_VERIFIER, source: "user-supplied", basis: "supplied" });
+    expect(JSON.parse(a.out.join("")).trust).toEqual({ anchor: TEST_VERIFIER, source: "user-supplied", basis: "supplied", pinned: false, simulated: false, localChain: false });
   });
 
   it("--anchor must be a 20-byte address", async () => {
@@ -392,7 +398,7 @@ describe("CLI: the registry a mainnet report is checked against (R1)", () => {
     expect(missing.errs.join("")).toMatch(/--anchor needs a value/);
   });
 
-  it("a local-fixture report is checked against the registry its chain file trusts (the banner names it); --anchor overrides it", async () => {
+  it("a local-fixture report is checked against the registry its chain file trusts (the banner names it); an --anchor must agree with it", async () => {
     const own = await run([report("wrong-verifier"), "--fixture", chain("wrong-verifier")]);
     expect(own.code).toBe(1); // no flag needed: the chain file trusts 0x..aa and this report names 0x..bb
     expect(own.stdout).toContain(`The registry trusted here is a SIMULATED contract, ${TEST_VERIFIER} (named by the chain file).`);
@@ -403,10 +409,15 @@ describe("CLI: the registry a mainnet report is checked against (R1)", () => {
     expect(pinned.stdout).toMatch(/wrong_verifier {2}the report names 0x0+bb as its ReportAnchor, but the registry this verifier trusts is 0x0+aa/);
     expect(pinned.stdout).toContain(`Registry     ${TEST_VERIFIER}  supplied by the person running this verifier (not pinned)`);
     expect(lastLine(pinned.stdout)).toBe("INVALID — 1 check(s) failed: ledger");
+    // a different --anchor is not believed over the chain file's: UNDETERMINED, with a plain reason (REVIEW2 N2.4)
     const told = await run([report("wrong-verifier"), "--fixture", chain("wrong-verifier"), "--anchor", OTHER_VERIFIER]);
-    expect(told.code).toBe(0); // the person says: that registry is the one I trust
+    expect(told.code).toBe(2);
+    expect(told.stdout).toMatch(/trust_conflict {2}the registry you named is 0x0+bb, but this chain file says it trusts 0x0+aa: they must be the same address/);
+    expect(lastLine(told.stdout)).toMatch(/^UNDETERMINED — ledger could not be completed \(the registry you named and the registry the chain file trusts are different/);
+    // the same address named twice is fine; the pass is still simulated, so exit 3
     const same = await run([report("s3-signed"), "--fixture", chain("s3-signed"), "--anchor", TEST_VERIFIER]);
-    expect(same.code).toBe(0);
+    expect(same.code).toBe(3);
+    expect(lastLine(same.stdout)).toBe("VALID (SIMULATED: local fixture, registry supplied by you)");
   });
 
   it("a chain file that names no trusted registry leaves the verdict UNDETERMINED, with the banner saying so; --anchor supplies one", async () => {
@@ -420,7 +431,11 @@ describe("CLI: the registry a mainnet report is checked against (R1)", () => {
     expect(r.stdout).toMatch(/^\?{4} {2}Ledger identity and registry/m);
     expect(lastLine(r.stdout)).toMatch(/^UNDETERMINED/);
     const supplied = await run([report("s3-signed"), "--fixture", file, "--anchor", TEST_VERIFIER]);
-    expect(supplied.code).toBe(0);
+    expect(supplied.code).toBe(3);
+    expect(lastLine(supplied.stdout)).toBe("VALID (SIMULATED: local fixture, registry supplied by you)");
+    // with no registry named by the chain file, a different --anchor is simply the one trusted: the report names another, so it is invalid
+    const other = await run([report("s3-signed"), "--fixture", file, "--anchor", OTHER_VERIFIER]);
+    expect(other.code).toBe(1);
   });
 });
 

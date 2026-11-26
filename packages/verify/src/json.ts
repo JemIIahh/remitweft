@@ -128,7 +128,10 @@ export function parseStrictJson(text: string, rootName = "report"): { value: unk
     const v = Number(lexeme);
     if (!Number.isFinite(v)) issue(path, "this number is not finite");
     else if (Object.is(v, -0)) issue(path, "negative zero is not allowed");
-    else if (m[2] === undefined && m[3] === undefined && !Number.isSafeInteger(v)) issue(path, "this integer is too large to be read exactly (more than 2^53)");
+    // every number a report holds is a plain integer: a lexeme with a fraction or an exponent can round to an integer
+    // (1e-400 is read as 0, 1990.00000000000001 as 1990) while an exact-decimal reader sees something else
+    else if (m[2] !== undefined || m[3] !== undefined) issue(path, "this number is written with a fraction or an exponent: every number in a report is a plain integer");
+    else if (!Number.isSafeInteger(v)) issue(path, "this integer is too large to be read exactly (more than 2^53)");
     return v;
   };
 

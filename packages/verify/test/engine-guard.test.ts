@@ -87,7 +87,7 @@ describe("the engine's registry check and the verifier's own pin must agree", ()
     expect(statuses(ok)).toBe("schema:pass ledger:pass payers:pass events:pass references:pass signatures:pass accounting:pass anchor:pass result:pass");
     const bad = await verifyReport(loadReport("wrong-verifier"), { reader: fakeReader(loadChain("wrong-verifier")) });
     expect(check(bad, "ledger").codes).toEqual(["wrong_verifier"]);
-    const told = await verifyReport(loadReport("wrong-verifier"), { reader: fakeReader(loadChain("wrong-verifier")), trustedAnchor: OTHER_VERIFIER });
+    const told = await verifyReport(loadReport("wrong-verifier"), { reader: fakeReader(loadChain("wrong-verifier"), { trustedAnchor: null }), trustedAnchor: OTHER_VERIFIER });
     expect(told.verdict).toBe("valid");
   });
 });

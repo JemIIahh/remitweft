@@ -96,7 +96,7 @@ describe("the registry named in a report is never believed (R1)", () => {
     for (let pos = 2; pos < 42; pos++) {
       const digit = TEST_VERIFIER[pos] === "f" ? "e" : "f";
       const near = (TEST_VERIFIER.slice(0, pos) + digit + TEST_VERIFIER.slice(pos + 1)) as Address;
-      const reader = fakeReader(loadChain("s3-signed"));
+      const reader = fakeReader(loadChain("s3-signed"), { trustedAnchor: null });
       const r = await verifyReport(report, { reader, trustedAnchor: near });
       expect(codes(r), `position ${pos}`).toEqual(["wrong_verifier"]);
       expect(registryReads(reader.calls), `position ${pos}`).toEqual([]);
@@ -124,7 +124,7 @@ describe("the registry named in a report is never believed (R1)", () => {
     const r = await verifyReport(loadReport("s3-signed"), { reader: fakeReader(loadChain("s3-signed")) });
     expect(r.checks.map((c) => c.id)).toEqual(["schema", "ledger", "payers", "events", "references", "signatures", "accounting", "anchor", "result"]);
     expect(r.checks.find((c) => c.id === "payers")?.label).toBe("CHAIN");
-    expect(r.trust).toEqual({ anchor: TEST_VERIFIER, source: null, basis: "fixture-declared" });
+    expect(r.trust).toEqual({ anchor: TEST_VERIFIER, source: null, basis: "fixture-declared", pinned: false, simulated: true, localChain: false });
   });
 
   const codes = (r: { checks: { id: string; codes: string[] }[] }) => r.checks.find((c) => c.id === "ledger")?.codes ?? [];

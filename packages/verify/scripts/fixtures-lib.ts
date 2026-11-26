@@ -165,6 +165,17 @@ export async function buildFixtureData(): Promise<BuiltFixtures> {
     };
   }
 
+  // ---- valid, with a note: the paying wallet is a contract ----------------------------------------------------------
+  // The binding is real, so the payers check passes. But a binding is written by whoever calls bindPayer, and a contract
+  // that relays arbitrary calls can be bound by anyone: the verifier says what a contract payer's binding is worth.
+  {
+    const r = toReport((await scenario.S3()).state, meta("contract-payer"));
+    fixtures["contract-payer"] = {
+      report: r,
+      chain: chainOf(eventsOf(r), [anchorOf(r, { "1": reportHash(r) }, 1)], bindingsOf(r).map((b) => ({ ...b, payerHasCode: true }))),
+    };
+  }
+
   // ---- invalid: a perfectly self-consistent report on a registry that is not the trusted one ----------------------
   // Everything the report cites is real or well-formed, signed for ITS OWN registry, anchored there, and every payer is bound
   // there: the only thing wrong is that the registry is OTHER_VERIFIER, not the one the verifier is told to trust (TEST_VERIFIER).

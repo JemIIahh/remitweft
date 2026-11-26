@@ -29,6 +29,12 @@ export interface PayerLedgerRead {
   hasCode: boolean;
   /** ledgerOfPayer(payer): the ledger this wallet bound itself to; null when unbound (all-zero bytes32) or no code */
   ledgerId: Hex32 | null;
+  /**
+   * Does the payer address itself have contract code at the pinned block? A binding is written by msg.sender, so for a
+   * contract payer it is only as strong as that contract's call policy (anyone can bind a contract that relays arbitrary
+   * calls). Read independently of the verifier's own code, at the same block, and cross-checked like everything else.
+   */
+  payerHasCode: boolean;
   /** how many RPCs returned this identical answer (1 = no cross-check was possible) */
   sources: number;
   /** the pinned block the contract was read at (same rule as AnchorRead.atBlock) */

@@ -30,6 +30,8 @@ export interface FixturePayerBinding {
   verifier: Address;
   payer: Address;
   ledgerId: Hex32;
+  /** the payer address is a contract (not an EOA). default false */
+  payerHasCode?: boolean;
 }
 
 export interface ChainFixture {
@@ -82,6 +84,7 @@ export function parseChainFixture(json: unknown): ChainFixture {
       if (!isObj(b) || !hex(b.verifier, 20) || !hex(b.payer, 20) || !hex(b.ledgerId, 32)) {
         throw new Error("fixture payer binding needs verifier (20 bytes), payer (20 bytes) and ledgerId (32 bytes)");
       }
+      if (b.payerHasCode !== undefined && typeof b.payerHasCode !== "boolean") throw new Error("fixture payer binding: payerHasCode must be a boolean");
       if ((b.ledgerId as string).toLowerCase() === ZERO) throw new Error("fixture payer binding: ledgerId must not be zero (bindPayer rejects it)");
       const k = `${(b.verifier as string).toLowerCase()}:${(b.payer as string).toLowerCase()}`;
       if (seen.has(k)) throw new Error("fixture payer binding: a payer binds exactly once per verifier (binding is permanent)");
@@ -163,7 +166,7 @@ export function fixtureReader(fixture: ChainFixture, opts: FixtureReaderOptions 
       requireChain();
       const atBlock = Math.max(fixture.headBlock - (minConfirmations - 1), 0);
       const b = fixture.payerBindings?.find((x) => x.verifier.toLowerCase() === verifier.toLowerCase() && x.payer.toLowerCase() === payer.toLowerCase());
-      return { hasCode: verifierExists(verifier), ledgerId: b ? (b.ledgerId.toLowerCase() as Hex32) : null, sources: 1, atBlock };
+      return { hasCode: verifierExists(verifier), ledgerId: b ? (b.ledgerId.toLowerCase() as Hex32) : null, payerHasCode: b?.payerHasCode ?? false, sources: 1, atBlock };
     },
   };
 }

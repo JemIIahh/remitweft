@@ -22,8 +22,8 @@ export const realEvent = (): TransferEvent => ({
   value: "50000",
 });
 
-export function mainnetSmokeReport(): Report {
-  const empty = createLedger(testLedgerConfig({ payers: [REAL_FROM], mode: "mainnet" }));
+export function mainnetSmokeReport(verifier?: Address): Report {
+  const empty = createLedger(testLedgerConfig({ payers: [REAL_FROM], mode: "mainnet", ...(verifier ? { verifier } : {}) }));
   const batch = makeBatch(empty.cfg.ledger.id, "MSG-LIVE-SMOKE", [{ endToEndId: "INV-LIVE", amount: 50000n, creditor: REAL_TO, debtor: REAL_FROM }]);
   const state = addEvents(importBatch(empty, batch).state, [realEvent()]);
   return toReport(state, TEST_META);

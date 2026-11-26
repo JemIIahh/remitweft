@@ -35,6 +35,11 @@ export interface Check {
   codes: string[];
   /** structured detail; failing and unknown checks always carry `{ failures: CheckFailure[] }` */
   details?: unknown;
+  /**
+   * Plain sentences that do NOT change the status: something a reader should know about a check that is still a pass
+   * (today: a bound paying wallet that is a contract). Built from constants and validated addresses only.
+   */
+  notes?: string[];
 }
 
 export interface CheckFailure {
@@ -76,7 +81,26 @@ export interface TrustInfo {
    * never does. "none": no address was trusted.
    */
   basis: "pinned" | "supplied" | "fixture-declared" | "none";
+  /**
+   * True ONLY when this run rests on the registry pinned in this build AND on the live QIE chain: `source` is "pinned", the
+   * report is not a local-fixture one and the chain was not a node on this machine (`localChain`: a local node can fake the
+   * pinned address and report chain id 1990). A pass that is not `pinned` is a weaker statement (see `simulated`, `localChain`, `source`).
+   */
+  pinned: boolean;
+  /** True when the run read recorded or synthetic chain data (a `mode: "local-fixture"` report): the verdict says nothing about QIE mainnet. */
+  simulated: boolean;
+  /**
+   * True when the caller said every chain read of this run went to a node on this machine (a loopback RPC: a rehearsal on a local
+   * chain), so the verdict says nothing about QIE mainnet either. It can only weaken a pass (a local node can fake any address,
+   * the pinned one included, so it is never `pinned`), and only the caller can know it (the CLI sets it when every `--rpc` is
+   * loopback). Always false for a recorded (local-fixture) run.
+   */
+  localChain: boolean;
 }
+
+/** True only for a result that rests on the pinned registry and the live chain: the one kind of pass that deserves the bare word VALID (exit code 0). */
+export const isPinnedResult = (r: { mode: ReportMode | null; trust: { pinned?: boolean; simulated?: boolean; localChain?: boolean; source?: string | null } }): boolean =>
+  r.mode !== "local-fixture" && r.trust.simulated !== true && r.trust.localChain !== true && r.trust.pinned === true && r.trust.source === "pinned";
 
 export interface VerifyResult {
   verdict: Verdict;
@@ -86,6 +110,12 @@ export interface VerifyResult {
   /** the registry contract this run trusted (never the one the report names, unless they are the same address) */
   trust: TrustInfo;
   checks: Check[];
+  /**
+   * The bound paying wallets that are contracts (an account with code at the pinned block), lower case. A binding is written by
+   * whoever calls `bindPayer`, so for a contract it is only as strong as the contract's own call policy: an open relay can be
+   * bound by anyone. Informational: it never changes the verdict. Empty when the payers were not read.
+   */
+  contractPayers: Address[];
   /** the derived ledger view; present ONLY when the verdict is "valid" */
   view: LedgerView | null;
   /** fewest / most independent RPC endpoints behind any chain read that succeeded; null if none did */
@@ -99,8 +129,10 @@ export interface VerifyOptions {
    * The ReportAnchor address the verifier trusts (docs/SPEC.md section 1: `REPORT_ANCHOR`, or one the person running the
    * verifier names). REQUIRED for a `mode: "mainnet"` report: without it the result is UNDETERMINED and nothing is read
    * from the chain's registry. If the report's `verifier` differs, the `ledger` check fails with `wrong_verifier` and no
-   * anchor or payer-binding read is made against the report's address. For `mode: "local-fixture"` this overrides the
-   * registry the recorded chain file trusts (`reader.trustedAnchor`); when neither exists the result is UNDETERMINED.
+   * anchor or payer-binding read is made against the report's address. For `mode: "local-fixture"` this must be the same
+   * address as the registry the recorded chain file trusts (`reader.trustedAnchor`) when that names one: a disagreement is
+   * UNDETERMINED (`trust_conflict`) with nothing read from either; when the chain file names none this is the registry, and
+   * when neither exists the result is UNDETERMINED.
    * The report's own `verifier` is never a source of trust.
    */
   trustedAnchor?: Address | null;
@@ -112,6 +144,8 @@ export interface VerifyOptions {
    * arbitrary address as pinned.
    */
   trustSource?: TrustSource;
+  /** The caller's statement that every chain read goes to a node on this machine (see `TrustInfo.localChain`); only `true` counts. */
+  localChain?: boolean;
   /** @deprecated use `trustSource` ("supplied" means "user-supplied"). Subject to the same check as `trustSource`. */
   trustedAnchorBasis?: "pinned" | "supplied";
 }
@@ -188,6 +222,7 @@ export const CODE_PLAIN: Record<string, string> = {
   wrong_verifier: "the report names a different registry contract than the one this verifier trusts",
   no_trusted_anchor: "no trusted ReportAnchor address was given, so the registry named in the report cannot be believed",
   reader_not_fixture: "a local-fixture report can only be checked against its recorded chain file",
+  trust_conflict: "the registry you named and the registry the chain file trusts are different, so it is unclear which one to believe",
   payer_not_bound: "a paying wallet listed in the report never bound itself to this ledger on chain",
   reference_displaced: "a signed allocation takes capacity that a chain reference is entitled to",
   duplicate_uetr: "two different invoices share one UETR, so a payment's reference would be ambiguous",
@@ -206,7 +241,7 @@ const short = (h: string) => (h.length > 18 ? `${h.slice(0, 10)}…${h.slice(-6)
 const shown = (v: unknown) => (v === undefined || v === null ? "(none)" : String(v));
 
 /** codes that mean "could not find out", as opposed to "found out and it is wrong" */
-const UNKNOWN_CODES = new Set(["rpc_unavailable", "reader_error", "verifier_error", "no_trusted_anchor", "reader_not_fixture"]);
+const UNKNOWN_CODES = new Set(["rpc_unavailable", "reader_error", "verifier_error", "no_trusted_anchor", "reader_not_fixture", "trust_conflict"]);
 
 const eventKeyText = (e: { chainId: number; token: string; txHash: string; logIndex: number }) => `${e.chainId}:${lc(e.token)}:${lc(e.txHash)}:${e.logIndex}`;
 
@@ -255,7 +290,7 @@ function isAnchorRead(a: unknown): a is AnchorRead {
 
 function isPayerRead(a: unknown): a is PayerLedgerRead {
   return (
-    isRecord(a) && typeof a.hasCode === "boolean" && (a.ledgerId === null || (typeof a.ledgerId === "string" && /^0x[0-9a-fA-F]{64}$/.test(a.ledgerId))) &&
+    isRecord(a) && typeof a.hasCode === "boolean" && typeof a.payerHasCode === "boolean" && (a.ledgerId === null || (typeof a.ledgerId === "string" && /^0x[0-9a-fA-F]{64}$/.test(a.ledgerId))) &&
     Number.isFinite(a.sources) && Number.isSafeInteger(a.atBlock)
   );
 }
@@ -325,7 +360,7 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 type Trust =
   | { ok: true; address: Address; info: TrustInfo }
-  | { ok: false; code: "wrong_verifier" | "no_trusted_anchor" | "reader_not_fixture"; message: string; info: TrustInfo };
+  | { ok: false; code: "wrong_verifier" | "no_trusted_anchor" | "reader_not_fixture" | "trust_conflict"; message: string; info: TrustInfo };
 
 /** the registry a RECORDED chain file says it trusts; a live reader never gets to say (the field is ignored on it) */
 function fixtureTrustedAnchor(reader: ChainReader): Address | null {
@@ -361,10 +396,12 @@ const BASIS_OF: Record<TrustSource, TrustInfo["basis"]> = { pinned: "pinned", co
 
 function trustInfoOf(mode: ReportMode | null, opts: VerifyOptions, source: TrustSource | null): TrustInfo {
   const given = typeof opts.trustedAnchor === "string" && ADDRESS.test(opts.trustedAnchor) ? (lc(opts.trustedAnchor) as Address) : null;
-  if (given !== null) return { anchor: given, source, basis: BASIS_OF[source ?? "user-supplied"] };
-  const recorded = mode === "local-fixture" ? fixtureTrustedAnchor(opts.reader) : null;
-  if (recorded !== null) return { anchor: recorded, source: null, basis: "fixture-declared" };
-  return { anchor: null, source: null, basis: "none" };
+  const simulated = mode === "local-fixture";
+  const localChain = !simulated && opts.localChain === true;
+  if (given !== null) return { anchor: given, source, basis: BASIS_OF[source ?? "user-supplied"], pinned: source === "pinned" && !simulated && !localChain, simulated, localChain };
+  const recorded = simulated ? fixtureTrustedAnchor(opts.reader) : null;
+  if (recorded !== null) return { anchor: recorded, source: null, basis: "fixture-declared", pinned: false, simulated, localChain };
+  return { anchor: null, source: null, basis: "none", pinned: false, simulated, localChain };
 }
 
 /**
@@ -380,9 +417,19 @@ function resolveTrust(rep: Report, opts: VerifyOptions, source: TrustSource | nu
     return { ok: false, code: "reader_not_fixture", message: "a local-fixture report can only be checked against its recorded chain file, and this chain reader is not one (it would read a real chain)", info };
   }
   const passed = opts.trustedAnchor;
+  if (rep.mode === "local-fixture" && typeof passed === "string" && ADDRESS.test(passed)) {
+    // two sources name a registry for this recorded run: they must be the same address, or it is unclear which to believe
+    const recorded = fixtureTrustedAnchor(opts.reader);
+    if (recorded !== null && recorded !== lc(passed)) {
+      return {
+        ok: false, code: "trust_conflict", info: { anchor: null, source: null, basis: "none", pinned: false, simulated: true, localChain: false },
+        message: `the registry you named is ${lc(passed)}, but this chain file says it trusts ${recorded}: they must be the same address, otherwise it is unclear which registry to believe. Nothing was read from either registry`,
+      };
+    }
+  }
   if (passed !== undefined && passed !== null && !(typeof passed === "string" && ADDRESS.test(passed))) {
     // an address was passed in but is unusable: never fall back to another source silently
-    return { ok: false, code: "no_trusted_anchor", message: "the trusted ReportAnchor address that was passed in is not a 20-byte hex address, so it cannot be used", info: { anchor: null, source: null, basis: "none" } };
+    return { ok: false, code: "no_trusted_anchor", message: "the trusted ReportAnchor address that was passed in is not a 20-byte hex address, so it cannot be used", info: { anchor: null, source: null, basis: "none", pinned: false, simulated: rep.mode === "local-fixture", localChain: rep.mode !== "local-fixture" && opts.localChain === true } };
   }
   if (info.anchor === null) {
     return {
@@ -411,6 +458,7 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
     const m = typeof v === "object" && v !== null ? (v as { mode?: unknown }).mode : undefined;
     return m === "mainnet" || m === "local-fixture" ? m : null;
   };
+  const contractPayers: Address[] = [];
   const finish = (checks: Check[], hash: Hex32 | null, mode: ReportMode | null, trust: TrustInfo, reads: Reads, view: LedgerView | null): VerifyResult => {
     const verdict: Verdict = checks.some((c) => c.status === "fail") ? "invalid" : checks.every((c) => c.status === "pass") ? "valid" : "undetermined";
     return {
@@ -419,6 +467,7 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
       mode,
       trust,
       checks,
+      contractPayers: [...contractPayers],
       view: verdict === "valid" ? view : null,
       sources: reads.sources.length > 0 ? { min: Math.min(...reads.sources), max: Math.max(...reads.sources) } : null,
       limits: { proves: [...LIMITS.proves], cannotProve: [...LIMITS.cannotProve] },
@@ -520,6 +569,7 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
     let unread = 0;
     let boundCount = 0;
     let atBlock: number | null = null;
+    const notes: string[] = [];
     const payers = rep.ledger.payers;
     for (let i = 0; i < payers.length; i++) {
       const payer = payers[i] as Address;
@@ -546,6 +596,11 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
       }
       if (read.ledgerId !== null && lc(read.ledgerId) === lc(rep.ledger.id)) {
         boundCount++;
+        if (read.payerHasCode) {
+          // not a failure (a guarded multisig is a legitimate payer), but a reader must know what the binding is worth
+          contractPayers.push(lc(payer) as Address);
+          notes.push(`${lc(payer)} is a contract: its binding is only as strong as the contract's own call policy (an open relay can be bound by anyone).`);
+        }
         continue;
       }
       failures.push({
@@ -557,13 +612,16 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
         field: "ledger.payers", report: rep.ledger.id, chain: read.ledgerId,
       });
     }
-    const extra = { registry, total: payers.length, bound: boundCount, unread, atBlock };
-    if (failures.length > 0) return fromFailures("payers", failures, extra);
+    const extra = { registry, total: payers.length, bound: boundCount, unread, atBlock, contractPayers: [...contractPayers] };
+    const withNotes = (c: Check): Check => (notes.length > 0 ? { ...c, notes } : c);
+    if (failures.length > 0) return withNotes(fromFailures("payers", failures, extra));
     if (payers.length === 0) return build("payers", "pass", "The ledger lists no paying wallets, so there was no binding to check.", [], extra);
-    return build(
-      "payers", "pass",
-      `${payers.length === 1 ? "The 1 paying wallet is" : `All ${payers.length} paying wallets are`} bound to this ledger on the trusted registry ${registry} (each wallet called bindPayer itself; read at block ${atBlock}).`,
-      [], extra,
+    return withNotes(
+      build(
+        "payers", "pass",
+        `${payers.length === 1 ? "The 1 paying wallet is" : `All ${payers.length} paying wallets are`} bound to this ledger on the trusted registry ${registry} (each wallet called bindPayer itself; read at block ${atBlock}).`,
+        [], extra,
+      ),
     );
   });
 

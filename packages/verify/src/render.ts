@@ -7,7 +7,7 @@
  */
 import type { InvoiceView } from "@remitweft/core";
 import { FIELD_MAX, MESSAGE_MAX, SafeText, joinSafe, own, sanitize, style, ui } from "./sanitize.js";
-import { CHECK_IDS, CODE_PLAIN, TRUST_SOURCE_PLAIN, type Check, type CheckFailure, type TrustSource, type VerifyResult } from "./verify.js";
+import { CHECK_IDS, CODE_PLAIN, TRUST_SOURCE_PLAIN, isPinnedResult, type Check, type CheckFailure, type TrustSource, type VerifyResult } from "./verify.js";
 
 export { sanitize, firstForbiddenChar, hasForbiddenChar, isForbiddenCodePoint, SafeText } from "./sanitize.js";
 
@@ -54,13 +54,32 @@ function failuresOf(c: Check): CheckFailure[] {
 
 const KNOWN_IDS: ReadonlySet<string> = new Set(CHECK_IDS);
 
+/** the part of a VALID line that says what the pass rests on (constants only); empty for the one kind of pass that needs no qualifier */
+function validBasisText(r: VerifyResult): string {
+  if (isPinnedResult(r)) return "";
+  const src = sourceOf(r.trust);
+  if (r.mode === "local-fixture" || r.trust?.simulated === true) {
+    const registry = src === "user-supplied" ? "supplied by you" : src === "configured" ? "configured for this deployment" : src === "pinned" ? "the address pinned in this build" : "named by the chain file";
+    return ` (SIMULATED: local fixture, registry ${registry})`;
+  }
+  const isLocal = r.trust?.localChain === true; // every RPC was a node on this machine: not QIE mainnet either
+  const local = isLocal ? "; local chain" : "";
+  if (src === "pinned" && isLocal) return " (pinned registry, but read from a local chain, not QIE mainnet)"; // a local node can fake the pinned address
+  if (src === "user-supplied") return ` (registry supplied by you, not pinned${local})`;
+  if (src === "configured") return ` (registry configured for this deployment, not pinned${local})`;
+  return ` (registry not pinned${local})`;
+}
+
 /**
  * The last line: VALID, INVALID — n check(s) failed: ids, or UNDETERMINED — which checks, and why.
  * Built from constants only: check ids come from the fixed list and reasons from the fixed code table, never from
- * the report or an RPC. The process exit code (0 / 1 / 2) is the machine-readable verdict.
+ * the report or an RPC. A VALID that does not rest on the pinned registry and the live chain says so on the same line
+ * (`VALID (SIMULATED: …)`, `VALID (registry supplied by you, not pinned)`): only a bare `VALID` is the strongest pass.
+ * The process exit code (0 valid and pinned, 3 valid but not pinned or simulated, 1 invalid, 2 undetermined) is the
+ * machine-readable verdict.
  */
 export function verdictLine(r: VerifyResult): string {
-  if (r.verdict === "valid") return "VALID";
+  if (r.verdict === "valid") return `VALID${validBasisText(r)}`;
   const ids = (status: Check["status"]) => r.checks.filter((c) => c.status === status).map((c) => (KNOWN_IDS.has(c.id) ? c.id : "unknown-check"));
   if (r.verdict === "invalid") {
     const failed = ids("fail");
@@ -156,6 +175,10 @@ export function renderLines(r: VerifyResult, palette: Palette = PLAIN_PALETTE): 
     const painted = c.status === "pass" ? pal.pass(word) : c.status === "fail" ? pal.fail(word) : pal.warn(word);
     const label = c.label ? ui` [${sanitize(c.label)}]` : own("");
     out.push(ui`${painted}  ${sanitize(c.title)}${label} — ${sanitize(c.plain, MESSAGE_MAX)}`);
+    // notes do not change the status; they sit under the line they belong to (indented: no line starts in column 0 with untrusted text)
+    const notes: unknown[] = Array.isArray(c.notes) ? c.notes : [];
+    for (const note of notes.slice(0, MAX_FAILURE_LINES)) out.push(pal.dim(ui`        note  ${sanitize(note, MESSAGE_MAX)}`));
+    if (notes.length > MAX_FAILURE_LINES) out.push(pal.dim(ui`        … and ${notes.length - MAX_FAILURE_LINES} more notes (the --json output lists them all)`));
     if (c.status === "fail" || c.status === "unknown") {
       const failures = failuresOf(c);
       for (const f of failures.slice(0, MAX_FAILURE_LINES)) out.push(ui`        ${pal.dim(sanitize(f.code, FIELD_MAX))}  ${sanitize(f.message, MESSAGE_MAX)}`);

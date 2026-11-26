@@ -13,11 +13,11 @@ Run one (from the repository root):
 pnpm verify fixtures/local/s3-signed.report.json --fixture fixtures/local/s3-signed.chain.json
 ```
 
-Every chain file names the simulated registry it trusts (`"trustedAnchor": "0x…00aa"`). The verifier believes that address and never the one a report names; `--anchor <address>` overrides it, and a chain file that names none (with no `--anchor`) gives UNDETERMINED. The banner prints which simulated registry is trusted. A mainnet report is different: it is only ever checked against the ReportAnchor the verifier trusts (pinned in the build, or `--anchor <address>`). The `wrong-verifier` fixture shows the rule with nothing but `--fixture`:
+Every chain file names the simulated registry it trusts (`"trustedAnchor": "0x…00aa"`). The verifier believes that address and never the one a report names; a `--anchor <address>` next to it must be the same address (a different one gives UNDETERMINED, `trust_conflict`, and nothing is read), and a chain file that names none (with no `--anchor`) gives UNDETERMINED. A pass here is always exit `3` and ends `VALID (SIMULATED: local fixture, registry named by the chain file)`: a recorded file is never the pinned registry on the live chain. The banner prints which simulated registry is trusted. A mainnet report is different: it is only ever checked against the ReportAnchor the verifier trusts (pinned in the build, or `--anchor <address>`). The `wrong-verifier` fixture shows the rule with nothing but `--fixture`:
 
 ```sh
 pnpm verify fixtures/local/wrong-verifier.report.json --fixture fixtures/local/wrong-verifier.chain.json                                                      # INVALID: wrong_verifier
-pnpm verify fixtures/local/wrong-verifier.report.json --fixture fixtures/local/wrong-verifier.chain.json --anchor 0x00000000000000000000000000000000000000bb   # VALID: you told it to trust that registry
+pnpm verify fixtures/local/wrong-verifier.report.json --fixture fixtures/local/wrong-verifier.chain.json --anchor 0x00000000000000000000000000000000000000bb   # UNDETERMINED: the chain file trusts ...aa, you named ...bb, and they must agree
 ```
 
 | Fixture | Expected verdict | What it shows |
@@ -34,6 +34,7 @@ pnpm verify fixtures/local/wrong-verifier.report.json --fixture fixtures/local/w
 | `s6-extra-allocation` | INVALID: `anchor` only | A correctly signed, fully consistent allocation added after anchoring. Everything checks out except that this is not the anchored report. |
 | `not-anchored` | INVALID: `anchor` / `not_anchored` | A valid report whose hash was never anchored. |
 | `event-not-on-chain` | INVALID: `events` / `tx_not_found` | The report cites a transfer the chain does not have. |
+| `contract-payer` | VALID, with a note | `s3-signed`, but the paying wallet is a contract (its chain file says it has code). The payers check still passes; a note under it says that a contract's binding is only as strong as the contract's own call policy (an open relay can be bound by anyone), and `contractPayers` lists the wallet. |
 | `payer-not-bound` | INVALID: `payers` / `payer_not_bound` | The ledger lists a paying wallet, but on the registry that wallet is bound to a different ledger (a wallet belongs to exactly one). |
 | `displaced-signature` | INVALID: `references` / `reference_displaced` (and `accounting` / `event_overallocated`) | INV-REF's payment carries its UETR, so the transfer belongs to INV-REF by a reference anyone can verify. The report also discloses a genuine signature sending the same transfer to INV-SIGNED: references win, so the signature is displaced and the report is invalid until the signature is withdrawn. |
 | `duplicate-uetr` | INVALID: `accounting` / `duplicate_uetr` | Two different invoices carry one UETR, so a reference in a payment would not say which invoice it pays. The owner anchored this report as disclosed; the rule alone fails. |

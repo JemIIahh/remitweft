@@ -6,7 +6,7 @@ import type { VerifyResult } from "../src/index.js";
 import { HOSTILE_ALL, SGR, SPOOF, RLO, rawLeaks } from "./hostile.js";
 import { verifyFixture } from "./helpers.js";
 
-export type Named = Record<"valid" | "invalid" | "undetermined" | "invalidHostileId", VerifyResult>;
+export type Named = Record<"valid" | "validSupplied" | "validLocal" | "validPinned" | "invalid" | "undetermined" | "invalidHostileId", VerifyResult>;
 
 const cast = <T>(v: unknown): T => v as T;
 
@@ -20,6 +20,9 @@ export async function hostileResults(): Promise<{ results: Named; expectedLast: 
   valid.reportHash = cast(HOSTILE_ALL);
   (valid.checks[1] as { plain: string }).plain = SPOOF;
   (valid.checks[2] as { title: string }).title = SPOOF;
+  // notes under a check (a contract payer's note) are report-derived text too: hostile, long and more of them than the output shows
+  (valid.checks[2] as { notes?: unknown }).notes = [HOSTILE_ALL + "x".repeat(2000), SPOOF, ...Array.from({ length: 30 }, () => RLO + "note")];
+  valid.contractPayers = cast([HOSTILE_ALL]);
   (valid.checks[3] as { label?: unknown }).label = SPOOF;
   const view = valid.view as NonNullable<VerifyResult["view"]>;
   const inv = view.invoices[0] as unknown as Record<string, unknown> & { allocations: Record<string, unknown>[] };
@@ -37,7 +40,23 @@ export async function hostileResults(): Promise<{ results: Named; expectedLast: 
   view.issues.push({ code: cast(SPOOF), message: HOSTILE_ALL });
   valid.limits = { proves: [...valid.limits.proves, HOSTILE_ALL], cannotProve: [...valid.limits.cannotProve, SPOOF] };
   valid.sources = { min: 2, max: 2 };
-  valid.trust = cast({ anchor: HOSTILE_ALL, source: SPOOF, basis: "fixture-declared" }); // printed in the banner and on the Registry line
+  valid.trust = cast({ anchor: HOSTILE_ALL, source: SPOOF, basis: "fixture-declared", pinned: false, simulated: true, localChain: false }); // printed in the banner and on the Registry line
+
+  // a live pass against a registry the person running the verifier named: the last line says so, whatever the other fields hold
+  const validSupplied = clone();
+  validSupplied.mode = "mainnet";
+  validSupplied.trust = { anchor: base.trust.anchor, source: "user-supplied", basis: "supplied", pinned: false, simulated: false, localChain: false };
+  (validSupplied.checks[1] as { plain: string }).plain = SPOOF;
+  // the same on a node on this machine (a rehearsal)
+  const validLocal = clone();
+  validLocal.mode = "mainnet";
+  validLocal.trust = { anchor: base.trust.anchor, source: "user-supplied", basis: "supplied", pinned: false, simulated: false, localChain: true };
+  (validLocal.checks[1] as { plain: string }).plain = SPOOF;
+  // the one pass that earns the bare word: pinned registry, live chain
+  const validPinned = clone();
+  validPinned.mode = "mainnet";
+  validPinned.trust = { anchor: base.trust.anchor, source: "pinned", basis: "pinned", pinned: true, simulated: false, localChain: false };
+  (validPinned.checks[1] as { plain: string }).plain = SPOOF;
 
   const invalid = clone();
   invalid.verdict = "invalid";
@@ -50,7 +69,7 @@ export async function hostileResults(): Promise<{ results: Named; expectedLast: 
   const undetermined = clone();
   undetermined.verdict = "undetermined";
   undetermined.view = null;
-  undetermined.trust = { anchor: null, source: null, basis: "none" }; // a chain file that names no trusted registry: its own banner line
+  undetermined.trust = { anchor: null, source: null, basis: "none", pinned: false, simulated: true, localChain: false }; // a chain file that names no trusted registry: its own banner line
   Object.assign(undetermined.checks[2] as unknown as Record<string, unknown>, {
     id: SPOOF, title: SPOOF, status: "unknown", plain: SPOOF, codes: [SPOOF, "constructor", "__proto__"], details: { failures: hostileFailures(1) },
   });
@@ -63,9 +82,12 @@ export async function hostileResults(): Promise<{ results: Named; expectedLast: 
   });
 
   return {
-    results: { valid, invalid, undetermined, invalidHostileId },
+    results: { valid, validSupplied, validLocal, validPinned, invalid, undetermined, invalidHostileId },
     expectedLast: {
-      valid: "VALID",
+      valid: "VALID (SIMULATED: local fixture, registry named by the chain file)",
+      validSupplied: "VALID (registry supplied by you, not pinned)",
+      validLocal: "VALID (registry supplied by you, not pinned; local chain)",
+      validPinned: "VALID",
       invalid: `INVALID — 1 check(s) failed: ${(base.checks[1] as { id: string }).id}`,
       undetermined: "UNDETERMINED — unknown-check could not be completed (an unexpected condition)",
       invalidHostileId: "INVALID — 1 check(s) failed: unknown-check",
@@ -95,6 +117,11 @@ export function renderProblems(mod: RenderModule, results: Named, expectedLast: 
     if (lines[lines.length - 1] !== expectedLast[name]) problems.push(`${name}: the last line is ${JSON.stringify(lines[lines.length - 1])}, expected ${JSON.stringify(expectedLast[name])}`);
     const verdictLike = plain.split("\n").filter((l) => /^(VALID|INVALID|UNDETERMINED)/.test(l));
     if (verdictLike.length !== 1) problems.push(`${name}: ${verdictLike.length} lines start like a verdict, expected exactly the last one`);
+    // our own lines never start with the hostile text the fixtures use ("Acme..."): such a line means untrusted text was printed in column 0
+    if (lines.some((l) => l.startsWith("Acme"))) problems.push(`${name}: a line starts in column 0 with untrusted text`);
+    // notes under a check are capped like failure lines (25), with a line saying how many more there are
+    const noteLines = lines.filter((l) => /^ {8}note {2}/.test(l)).length;
+    if (noteLines > 25) problems.push(`${name}: ${noteLines} note lines, expected at most 25`);
     if (lines.some((l) => l.length > 1500)) problems.push(`${name}: a line is longer than 1500 characters (an untrusted field was not capped)`);
   }
   return problems;

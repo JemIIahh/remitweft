@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { problems, statuses, verifyFixture, check, loadReport } from "./helpers.js";
+import { fakeReader, loadChain, problems, statuses, verifyFixture, check, loadReport } from "./helpers.js";
 import { reportHash } from "@remitweft/core";
 import { OTHER_VERIFIER, TEST_VERIFIER } from "@remitweft/core/testkit";
 
@@ -113,13 +113,18 @@ describe("golden: invalid fixtures name the exact failing checks and codes", () 
     expect(r.verdict).toBe("invalid");
     expect(statuses(r)).toBe("schema:pass ledger:fail payers:skip events:pass references:pass signatures:pass accounting:pass anchor:skip result:skip");
     expect(problems(r)).toEqual({ ledger: ["wrong_verifier"] });
-    expect(r.trust).toEqual({ anchor: TEST_VERIFIER, source: null, basis: "fixture-declared" });
-    // the same, with the address supplied by the person running the verifier
+    expect(r.trust).toEqual({ anchor: TEST_VERIFIER, source: null, basis: "fixture-declared", pinned: false, simulated: true, localChain: false });
+    // the same, with the address supplied by the person running the verifier (it agrees with the chain file's)
     const s = await verifyFixture("wrong-verifier", report, { trustedAnchor: TEST_VERIFIER });
     expect(problems(s)).toEqual({ ledger: ["wrong_verifier"] });
-    expect(s.trust).toEqual({ anchor: TEST_VERIFIER, source: "user-supplied", basis: "supplied" });
-    // only the trust root can tell: told to trust that registry, the report is valid
-    expect((await verifyFixture("wrong-verifier", report, { trustedAnchor: OTHER_VERIFIER })).verdict).toBe("valid");
+    expect(s.trust).toEqual({ anchor: TEST_VERIFIER, source: "user-supplied", basis: "supplied", pinned: false, simulated: true, localChain: false });
+    // only the trust root can tell: told to trust that registry (and a chain file that names none), the report is valid
+    const told = await verifyFixture("wrong-verifier", report, { reader: fakeReader(loadChain("wrong-verifier"), { trustedAnchor: null }), trustedAnchor: OTHER_VERIFIER });
+    expect(told.verdict).toBe("valid");
+    // a --anchor that disagrees with the chain file's registry is not believed over it: undetermined, nothing read
+    const conflict = await verifyFixture("wrong-verifier", report, { trustedAnchor: OTHER_VERIFIER });
+    expect(conflict.verdict).toBe("undetermined");
+    expect(problems(conflict)).toEqual({ ledger: ["trust_conflict"] });
   });
 
   it("event-not-on-chain: checks that need verified transfers are skipped with the reason, not passed", async () => {

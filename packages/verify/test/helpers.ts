@@ -71,7 +71,7 @@ export function fakeReader(
 
 export const anchorRead = (o: Partial<AnchorRead> = {}): AnchorRead => ({ hasCode: true, hash: null, latestSeq: 0, sources: 1, atBlock: 5_000_009, ...o });
 
-export const payerRead = (o: Partial<PayerLedgerRead> = {}): PayerLedgerRead => ({ hasCode: true, ledgerId: null, sources: 1, atBlock: 5_000_009, ...o });
+export const payerRead = (o: Partial<PayerLedgerRead> = {}): PayerLedgerRead => ({ hasCode: true, ledgerId: null, payerHasCode: false, sources: 1, atBlock: 5_000_009, ...o });
 
 /** an anchor reader that says: the hash of exactly the report being verified is anchored (an owner who anchors whatever they disclose) */
 export function selfAnchoredReader(chain: ChainFixture, report: Report): ChainReader {

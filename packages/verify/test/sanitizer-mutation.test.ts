@@ -5,16 +5,18 @@
  * production render test uses. The unmutated bundle must come out clean, so a "killed" mutant means the assertions
  * noticed, not that they always fail.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, type Plugin } from "esbuild";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hostileResults, renderProblems, type Named, type RenderModule } from "./hostile-results.js";
 
 const PKG = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const OUT = mkdtempSync(join(tmpdir(), "rwv-mutants-"));
+/** the bundles are tens of megabytes each: never leave them behind */
+afterAll(() => rmSync(OUT, { recursive: true, force: true }));
 
 interface Mutation {
   name: string;
@@ -75,6 +77,9 @@ const MUTATIONS: Mutation[] = [
   { name: "check text printed as our own", file: "render.ts", from: "sanitize(c.plain, MESSAGE_MAX)", to: "own(c.plain)" },
   { name: "check title printed as our own", file: "render.ts", from: "sanitize(c.title)", to: "own(c.title)" },
   { name: "check label printed as our own", file: "render.ts", from: "sanitize(c.label)", to: "own(c.label)" },
+  { name: "a check note printed as our own", file: "render.ts", from: "sanitize(note, MESSAGE_MAX)", to: "own(String(note))" },
+  { name: "a check note is not capped", file: "render.ts", from: "for (const note of notes.slice(0, MAX_FAILURE_LINES))", to: "for (const note of notes)" },
+  { name: "a check note is printed in column 0", file: "render.ts", from: "ui`        note  ${sanitize(note, MESSAGE_MAX)}`", to: "ui`${sanitize(note, MESSAGE_MAX)}`" },
   { name: "failure message printed as our own", file: "render.ts", from: "sanitize(f.message, MESSAGE_MAX)", to: "own(f.message)" },
   { name: "failure code printed as our own", file: "render.ts", from: "sanitize(f.code, FIELD_MAX)", to: "own(f.code)" },
   { name: "report hash printed as our own", file: "render.ts", from: "sanitize(r.reportHash)", to: "own(r.reportHash as string)" },

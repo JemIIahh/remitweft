@@ -190,6 +190,8 @@ export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainRea
     absent: Record<string, unknown>;
     /** eth_calls to make (in order) when there is code; each fills one field */
     calls: { field: string; data: Hex; decode: (raw: unknown) => unknown }[];
+    /** other addresses whose "has code" is read at the SAME pinned block, on every RPC, and must agree (field = boolean) */
+    codeChecks?: { field: string; address: Address }[];
   }): Promise<{ read: Record<string, unknown> & { hasCode: boolean }; sources: number; atBlock: number }> {
     const candidates = await requireChain();
     const head = await getHead(candidates, false);
@@ -201,12 +203,19 @@ export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainRea
       | { kind: "ok"; url: string; read: Read }
       | { kind: "bad"; url: string; err: ChainError }
       | { kind: "fail"; url: string; err: ChainError };
+    const codeAt = async (url: string, address: Address): Promise<string> => {
+      const code = await transport.call(url, "eth_getCode", [address, tag]);
+      if (typeof code !== "string" || !/^0x([0-9a-fA-F]{2})*$/.test(code)) throw new ChainError("rpc_unavailable", "malformed eth_getCode response");
+      return code;
+    };
     const readFrom = async (url: string): Promise<Outcome> => {
       try {
-        const code = await transport.call(url, "eth_getCode", [spec.contract, tag]);
-        if (typeof code !== "string" || !/^0x([0-9a-fA-F]{2})*$/.test(code)) throw new ChainError("rpc_unavailable", "malformed eth_getCode response");
-        if (code === "0x") return { kind: "ok", url, read: { hasCode: false, ...spec.absent } };
-        const read: Read = { hasCode: true };
+        const contractCode = await codeAt(url, spec.contract);
+        // other addresses' code, read at the same block; independent of whether the contract itself has code
+        const extras: Record<string, boolean> = {};
+        for (const c of spec.codeChecks ?? []) extras[c.field] = (await codeAt(url, c.address)) !== "0x";
+        if (contractCode === "0x") return { kind: "ok", url, read: { hasCode: false, ...spec.absent, ...extras } };
+        const read: Read = { hasCode: true, ...extras };
         for (const c of spec.calls) read[c.field] = c.decode(await transport.call(url, "eth_call", [{ to: spec.contract, data: c.data }, tag]));
         return { kind: "ok", url, read };
       } catch (e) {
@@ -233,7 +242,7 @@ export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainRea
     }
     if (oks.length === 0) throw new ChainError("rpc_unavailable", fails.map((f) => f.err.detail).join("; ") || "no RPC answered");
 
-    const differing = ["hasCode", ...spec.calls.map((c) => c.field)].filter((f) => new Set(oks.map((o) => JSON.stringify(o.read[f]))).size > 1);
+    const differing = ["hasCode", ...(spec.codeChecks ?? []).map((c) => c.field), ...spec.calls.map((c) => c.field)].filter((f) => new Set(oks.map((o) => JSON.stringify(o.read[f]))).size > 1);
     if (differing.length > 0) {
       const shown = oks.map((o) => `${o.url}: ${differing.map((f) => `${f}=${JSON.stringify(o.read[f])}`).join(" ")}`).join("; ");
       throw new ChainError("rpc_unavailable", `sources disagree on ${differing.join(", ")} at block ${atBlock} (${shown})`);
@@ -305,7 +314,7 @@ export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainRea
       return { hasCode: read.hasCode, latestSeq: read.latestSeq as number, sources, atBlock };
     },
 
-    /** ledgerOfPayer on the ReportAnchor, under the same trust model as readAnchor (see readPinned). */
+    /** ledgerOfPayer on the ReportAnchor plus "does the payer have code", under the same trust model as readAnchor (see readPinned). */
     async readPayerLedger(verifier: Address, payer: Address): Promise<PayerLedgerRead> {
       if (!ADDRESS.test(verifier)) throw new RangeError("verifier must be a 20-byte hex address");
       if (!ADDRESS.test(payer)) throw new RangeError("payer must be a 20-byte hex address");
@@ -314,8 +323,9 @@ export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainRea
         abiName: "ReportAnchor",
         absent: { ledgerId: null },
         calls: [{ field: "ledgerId", data: encodeLedgerOfPayer(payer), decode: decodeLedgerOfPayer }],
+        codeChecks: [{ field: "payerHasCode", address: payer.toLowerCase() as Address }],
       });
-      return { hasCode: read.hasCode, ledgerId: read.ledgerId as Hex32 | null, sources, atBlock };
+      return { hasCode: read.hasCode, ledgerId: read.ledgerId as Hex32 | null, payerHasCode: read.payerHasCode as boolean, sources, atBlock };
     },
   };
 }

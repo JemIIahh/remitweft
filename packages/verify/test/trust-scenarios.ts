@@ -68,8 +68,9 @@ export async function trustProblems(verifyReport: VerifyFn): Promise<string[]> {
     // the same report is valid when the chain file (or the person) trusts ITS registry: the trust root is the only thing that rejects it
     const trusting = await verifyReport(report, { reader: fakeReader(loadChain("wrong-verifier"), { trustedAnchor: OTHER_VERIFIER }) });
     expect(trusting.verdict === "valid", `forged registry, chain file trusting that registry: expected valid, got ${trusting.verdict}`);
-    const told = await verifyReport(report, { reader: fakeReader(loadChain("wrong-verifier")), trustedAnchor: OTHER_VERIFIER });
+    const told = await verifyReport(report, { reader: fakeReader(loadChain("wrong-verifier"), { trustedAnchor: null }), trustedAnchor: OTHER_VERIFIER });
     expect(told.verdict === "valid" && told.trust.basis === "supplied", `forged registry, --anchor naming that registry: expected valid/supplied, got ${told.verdict}/${told.trust.basis}`);
+    expect(told.trust.simulated === true && told.trust.pinned === false, "a recorded-file pass against a supplied registry must say simulated and not pinned");
   }
 
   // ---- a recorded chain file that names no trusted registry: nothing is believed ---------------------------------------------
@@ -87,10 +88,22 @@ export async function trustProblems(verifyReport: VerifyFn): Promise<string[]> {
     const bad = await verifyReport(loadReport("s3-signed"), { reader, trustedAnchor: "0x1234" as Address });
     expect(bad.verdict === "undetermined" && codes(bad, "ledger").join() === "no_trusted_anchor", `a malformed trusted anchor next to a chain-file one: verdict ${bad.verdict}, ledger ${codes(bad, "ledger").join()}`);
     expect(registryReads(reader.calls).length === 0 && bad.trust.anchor === null, "a malformed trusted anchor next to a chain-file one: nothing may be read or trusted");
-    // an explicit address wins over the chain file's
+    // N2.4: an explicit address does NOT override the chain file's: two registries named for one recorded run must be the same one
     const over = fakeReader(loadChain("s3-signed"));
     const o = await verifyReport(loadReport("s3-signed"), { reader: over, trustedAnchor: OTHER_VERIFIER });
-    expect(o.verdict === "invalid" && codes(o, "ledger").join() === "wrong_verifier" && o.trust.anchor === OTHER_VERIFIER && o.trust.basis === "supplied", "an explicit trusted anchor must override the chain file's");
+    expect(o.verdict === "undetermined" && status(o, "ledger") === "unknown" && codes(o, "ledger").join() === "trust_conflict", `a --anchor that disagrees with the chain file's registry: verdict ${o.verdict}, ledger ${codes(o, "ledger").join()}; expected undetermined/trust_conflict`);
+    expect(o.trust.anchor === null && o.trust.basis === "none" && o.trust.pinned === false, "a trust conflict must leave no registry trusted");
+    expect(registryReads(over.calls).length === 0, "a trust conflict: nothing may be read from either registry");
+    expect(o.checks.filter((c) => c.status === "fail").length === 0, "a trust conflict must not produce a definite failure (it is a refusal to choose, not a finding)");
+    // the same address in both places is fine, and the run is still simulated
+    const agree = await verifyReport(loadReport("s3-signed"), { reader: fakeReader(loadChain("s3-signed")), trustedAnchor: TEST_VERIFIER });
+    expect(agree.verdict === "valid" && agree.trust.anchor === TEST_VERIFIER && agree.trust.simulated === true && agree.trust.pinned === false, "an --anchor equal to the chain file's registry: valid, simulated, not pinned");
+    // case does not matter for agreement
+    const mixed = await verifyReport(loadReport("s3-signed"), { reader: fakeReader(loadChain("s3-signed")), trustedAnchor: TEST_VERIFIER.toUpperCase().replace("0X", "0x") as Address });
+    expect(mixed.verdict === "valid", `agreement is case-insensitive: verdict ${mixed.verdict}`);
+    // an explicit address is used on its own when the chain file names none
+    const alone = await verifyReport(loadReport("s3-signed"), { reader: fakeReader(loadChain("s3-signed"), { trustedAnchor: null }), trustedAnchor: OTHER_VERIFIER });
+    expect(alone.verdict === "invalid" && codes(alone, "ledger").join() === "wrong_verifier" && alone.trust.anchor === OTHER_VERIFIER && alone.trust.basis === "supplied", "an explicit trusted anchor with a chain file that names none is used as given");
   }
 
   // ---- the pin compares case-insensitively and reads only the trusted address ---------------------------------------------
@@ -177,7 +190,7 @@ export async function trustProblems(verifyReport: VerifyFn): Promise<string[]> {
 
   // ---- a local-fixture report with an explicit pin that differs --------------------------------------------------------
   {
-    const reader = fakeReader(loadChain("s3-signed"));
+    const reader = fakeReader(loadChain("s3-signed"), { trustedAnchor: null });
     const r = await verifyReport(loadReport("s3-signed"), { reader, trustedAnchor: OTHER_VERIFIER });
     expect(r.verdict === "invalid" && codes(r, "ledger").join() === "wrong_verifier", "local-fixture with a different pin: must be invalid/wrong_verifier");
     expect(registryReads(reader.calls).length === 0, "local-fixture with a different pin: the registry must not be read");
@@ -289,6 +302,42 @@ export async function trustProblems(verifyReport: VerifyFn): Promise<string[]> {
     const junk = fakeReader(loadChain("s3-signed"), { readPayerLedger: (async () => ({ nonsense: true })) as never });
     const j = await verifyReport(report, { reader: junk });
     expect(j.verdict === "undetermined" && status(j, "payers") === "unknown", `junk payer read: verdict ${j.verdict}`);
+    // a result that leaves out whether the payer is a contract is not believed either: there is no silent default
+    for (const bad of [undefined, null, "yes", 1, 0]) {
+      const r = fakeReader(loadChain("s3-signed"), {
+        readPayerLedger: (async () => ({ hasCode: true, ledgerId: report.ledger.id, payerHasCode: bad, sources: 1, atBlock: 5_000_009 })) as never,
+      });
+      const v = await verifyReport(report, { reader: r });
+      expect(v.verdict === "undetermined" && status(v, "payers") === "unknown" && v.contractPayers.length === 0, `payerHasCode ${String(bad)}: verdict ${v.verdict}, payers ${status(v, "payers")}; expected undetermined/unknown`);
+    }
+    // N1: a bound payer that is a contract is noted and listed, and the check still passes (a guarded multisig is a legitimate payer)
+    {
+      const payer = (report.ledger.payers[0] as Address).toLowerCase();
+      const noteOf = (a: string) => `${a} is a contract: its binding is only as strong as the contract's own call policy (an open relay can be bound by anyone).`;
+      const notesOf = (r: VerifyResult) => JSON.stringify(r.checks.find((c) => c.id === "payers")?.notes ?? null);
+      const cp = await verifyReport(report, { reader: fakeReader(loadChain("s3-signed"), { readPayerLedger: async () => payerRead({ ledgerId: report.ledger.id, payerHasCode: true }) }) });
+      expect(cp.verdict === "valid" && status(cp, "payers") === "pass", `a bound contract payer: verdict ${cp.verdict}, payers ${status(cp, "payers")}; expected valid/pass`);
+      expect(JSON.stringify(cp.contractPayers) === JSON.stringify([payer]), `a bound contract payer: contractPayers ${JSON.stringify(cp.contractPayers)}`);
+      expect(notesOf(cp) === JSON.stringify([noteOf(payer)]), `a bound contract payer: notes ${notesOf(cp)}`);
+      expect(detailsText(cp, "payers").includes(`"contractPayers":["${payer}"]`), "a bound contract payer: the payers details must list it");
+      expect(cp.checks.every((c) => c.id === "payers" || c.notes === undefined), "a note belongs to the payers check only");
+      // an ordinary wallet: no note, no list entry
+      const eoa = await verifyReport(report, { reader: fakeReader(loadChain("s3-signed")) });
+      expect(eoa.contractPayers.length === 0 && notesOf(eoa) === "null", `an ordinary payer: contractPayers ${JSON.stringify(eoa.contractPayers)}, notes ${notesOf(eoa)}`);
+      // two payers, only one a contract: only that one is named
+      const two = withExtraPayer(report);
+      const cc = "0x00000000000000000000000000000000000000cc";
+      const mixed = await verifyReport(two, {
+        reader: fakeReader(loadChain("s3-signed"), {
+          readPayerLedger: async (_v, p) => payerRead({ ledgerId: two.ledger.id, payerHasCode: p.toLowerCase() === cc }),
+          readAnchor: async () => anchorRead({ hash: reportHash(two) as Hex32, latestSeq: 1 }),
+        }),
+      });
+      expect(mixed.verdict === "valid" && JSON.stringify(mixed.contractPayers) === JSON.stringify([cc]) && notesOf(mixed) === JSON.stringify([noteOf(cc)]), `two payers, one a contract: verdict ${mixed.verdict}, ${JSON.stringify(mixed.contractPayers)}, ${notesOf(mixed)}`);
+      // a contract that never bound itself is still payer_not_bound, and is not listed as a bound contract payer
+      const ub = await verifyReport(report, { reader: fakeReader(loadChain("s3-signed"), { readPayerLedger: async () => payerRead({ ledgerId: null, payerHasCode: true }) }) });
+      expect(ub.verdict === "invalid" && codes(ub, "payers").join() === "payer_not_bound" && ub.contractPayers.length === 0, `an unbound contract payer: verdict ${ub.verdict}, ${codes(ub, "payers").join()}`);
+    }
     // case-insensitive comparison of the bound ledger id
     const up = fakeReader(loadChain("s3-signed"), { readPayerLedger: async () => payerRead({ ledgerId: ("0x" + report.ledger.id.slice(2).toUpperCase()) as Hex32 }) });
     expect(status(await verifyReport(report, { reader: up }), "payers") === "pass", "a bound ledger id in another letter case must still match");
@@ -318,6 +367,14 @@ export async function pinnedProblems(verifyReport: VerifyFn, pinned: Address): P
     const r = await run({ trustedAnchor: form });
     expect(r.verdict === "valid" && r.trust.source === "pinned" && r.trust.basis === "pinned" && r.trust.anchor === pinned, `pinned address ${form}: verdict ${r.verdict}, ${r.trust.source}/${r.trust.basis}`);
     expect(ledgerPlain(r).includes("pinned in this build"), `pinned wording: ${ledgerPlain(r)}`);
+    expect(r.trust.pinned === true && r.trust.simulated === false, `pinned address ${form} on a live run: pinned ${r.trust.pinned}, simulated ${r.trust.simulated}; expected true/false`);
+  }
+  // a recorded (local-fixture) run is never "pinned", even when the address it trusts IS the pinned one: it reads no chain
+  {
+    const fx = await verifyReport(loadReport("s3-signed"), { reader: fakeReader(loadChain("s3-signed")), trustedAnchor: pinned });
+    expect(fx.verdict === "valid" && fx.trust.source === "pinned", `local-fixture, pinned address: verdict ${fx.verdict}, source ${fx.trust.source}`);
+    expect(fx.trust.simulated === true && fx.trust.pinned === false, `a local-fixture pass must say simulated and not pinned (got simulated ${fx.trust.simulated}, pinned ${fx.trust.pinned})`);
+    expect(fx.mode === "local-fixture", "the result must carry the report's mode");
   }
   // an explicit, true claim is accepted, through either option
   const t = await run({ trustedAnchor: pinned, trustSource: "pinned" });
@@ -326,15 +383,27 @@ export async function pinnedProblems(verifyReport: VerifyFn, pinned: Address): P
   expect(l.trust.source === "pinned", "trustedAnchorBasis pinned for the pinned address must be accepted");
   // the pinned address may also be configured or supplied (and then says so): the claim only has to be possible
   const cfg = await run({ trustedAnchor: pinned, trustSource: "configured" });
-  expect(cfg.trust.source === "configured", "a configured claim for the pinned address keeps its word");
+  expect(cfg.trust.source === "configured" && cfg.trust.pinned === false && cfg.trust.simulated === false, "a configured claim for the pinned address keeps its word and is not pinned");
   const usr = await run({ trustedAnchor: pinned, trustSource: "user-supplied" });
-  expect(usr.trust.source === "user-supplied" && ledgerPlain(usr).includes("supplied by the person running this verifier (not pinned)"), "a user-supplied claim for the pinned address keeps its word");
+  expect(usr.trust.source === "user-supplied" && usr.trust.pinned === false && ledgerPlain(usr).includes("supplied by the person running this verifier (not pinned)"), "a user-supplied claim for the pinned address keeps its word");
+  // a run read from a node on this machine is never "pinned": a local node can fake the pinned address (the caller says so with localChain)
+  {
+    const lc = await run({ trustedAnchor: pinned, localChain: true });
+    expect(lc.verdict === "valid" && lc.trust.source === "pinned" && lc.trust.pinned === false && lc.trust.localChain === true, `pinned address on a local chain: source ${lc.trust.source}, pinned ${lc.trust.pinned}, localChain ${lc.trust.localChain}; expected pinned source, pinned false, localChain true`);
+    const off = await run({ trustedAnchor: pinned, localChain: false });
+    expect(off.trust.pinned === true && off.trust.localChain === false, "localChain false must not weaken a pinned run");
+    const junk = await run({ trustedAnchor: pinned, localChain: "yes" as unknown as boolean });
+    expect(junk.trust.pinned === true && junk.trust.localChain === false, "only localChain: true counts; a truthy non-boolean is ignored");
+    // a recorded file reads no chain at all: localChain is always false there
+    const fx = await verifyReport(loadReport("s3-signed"), { reader: fakeReader(loadChain("s3-signed")), trustedAnchor: pinned, localChain: true });
+    expect(fx.trust.localChain === false && fx.trust.simulated === true, "a local-fixture run is simulated, never localChain");
+  }
   // any other address is not pinned, however it is labelled
   const other = mainnetReader(report);
   const name = await thrownName(() => verifyReport(report, { reader: other, trustedAnchor: OTHER_VERIFIER, trustSource: "pinned" }));
   expect(name === "TrustSourceError", `another address claimed as pinned: expected a TrustSourceError, got ${name === "" ? "a result" : name}`);
   expect(other.calls.length === 0, "another address claimed as pinned: the reader was called");
   const dflt = await verifyReport(report, { reader: mainnetReader(report), trustedAnchor: OTHER_VERIFIER });
-  expect(dflt.trust.source === "user-supplied", `another address, no claim: source ${dflt.trust.source}, expected user-supplied`);
+  expect(dflt.trust.source === "user-supplied" && dflt.trust.pinned === false && dflt.trust.simulated === false, `another address, no claim: source ${dflt.trust.source}, pinned ${dflt.trust.pinned}; expected user-supplied, not pinned`);
   return problems;
 }

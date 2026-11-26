@@ -36,7 +36,7 @@ const refusesBlock = (n: MockNode): MockNode => ({
 describe("readPayerLedger (live reader, mocked network)", () => {
   it("bound: returns the ledger id (lower-case), one eth_call with the exact ledgerOfPayer calldata, at the pinned block", async () => {
     const { net, rd } = make({ [RPC_A]: node(L1.toUpperCase().replace("0X", "0x") as Hex32) });
-    expect(await rd.readPayerLedger(VERIFIER, PAYER)).toEqual({ hasCode: true, ledgerId: L1, sources: 1, atBlock: 99 });
+    expect(await rd.readPayerLedger(VERIFIER, PAYER)).toEqual({ hasCode: true, ledgerId: L1, payerHasCode: false, sources: 1, atBlock: 99 });
     const calls = net.calls.filter((c) => c.method === "eth_call");
     expect(calls).toHaveLength(1);
     expect((calls[0]!.params[0] as { to: string; data: string }).data).toBe(encodeLedgerOfPayer(PAYER));
@@ -45,12 +45,12 @@ describe("readPayerLedger (live reader, mocked network)", () => {
 
   it("unbound: 32 zero bytes -> null", async () => {
     const { rd } = make({ [RPC_A]: node(ZERO) });
-    expect(await rd.readPayerLedger(VERIFIER, PAYER)).toEqual({ hasCode: true, ledgerId: null, sources: 1, atBlock: 99 });
+    expect(await rd.readPayerLedger(VERIFIER, PAYER)).toEqual({ hasCode: true, ledgerId: null, payerHasCode: false, sources: 1, atBlock: 99 });
   });
 
   it("no code at the verifier -> hasCode false, ledgerId null, no eth_call made", async () => {
     const { net, rd } = make({ [RPC_A]: { head: 100 } });
-    expect(await rd.readPayerLedger(VERIFIER, PAYER)).toEqual({ hasCode: false, ledgerId: null, sources: 1, atBlock: 99 });
+    expect(await rd.readPayerLedger(VERIFIER, PAYER)).toEqual({ hasCode: false, ledgerId: null, payerHasCode: false, sources: 1, atBlock: 99 });
     expect(net.count("eth_call")).toBe(0);
   });
 
@@ -81,9 +81,9 @@ describe("readPayerLedger (live reader, mocked network)", () => {
 
   it("both RPCs agree -> sources 2 and atBlock = min head - 1; every call carries the explicit block tag, never 'latest'", async () => {
     const { net, rd } = make({ [RPC_A]: node(L1), [RPC_B]: node(L1, { head: 105 }) });
-    expect(await rd.readPayerLedger(VERIFIER, PAYER)).toEqual({ hasCode: true, ledgerId: L1, sources: 2, atBlock: 99 });
+    expect(await rd.readPayerLedger(VERIFIER, PAYER)).toEqual({ hasCode: true, ledgerId: L1, payerHasCode: false, sources: 2, atBlock: 99 });
     const tags = blockTags(net);
-    expect(tags).toHaveLength(4); // (getCode + eth_call) x 2 RPCs
+    expect(tags).toHaveLength(6); // (getCode verifier + getCode payer + eth_call) x 2 RPCs
     expect(tags.every((x) => x === "0x63")).toBe(true);
     expect(tags).not.toContain("latest");
   });
@@ -110,7 +110,7 @@ describe("readPayerLedger (live reader, mocked network)", () => {
 
   it("one RPC down -> answers from the other with sources 1", async () => {
     const { rd } = make({ [RPC_A]: node(L1), [RPC_B]: { head: 100, intercept: alwaysThrow } });
-    expect(await rd.readPayerLedger(VERIFIER, PAYER)).toEqual({ hasCode: true, ledgerId: L1, sources: 1, atBlock: 99 });
+    expect(await rd.readPayerLedger(VERIFIER, PAYER)).toEqual({ hasCode: true, ledgerId: L1, payerHasCode: false, sources: 1, atBlock: 99 });
   });
 
   it("one RPC reverts, the other answers -> 'sources disagree'; one reverts, the other is down -> bad_anchor_response", async () => {
@@ -151,7 +151,7 @@ describe("readPayerLedger (live reader, mocked network)", () => {
     };
     const { rd } = make({ [RPC_A]: forged, [RPC_B]: forged });
     // two RPCs agree and the contract "has code": nothing here can tell it from the real ReportAnchor
-    expect(await rd.readPayerLedger(fake, PAYER)).toEqual({ hasCode: true, ledgerId: L2, sources: 2, atBlock: 99 });
+    expect(await rd.readPayerLedger(fake, PAYER)).toEqual({ hasCode: true, ledgerId: L2, payerHasCode: false, sources: 2, atBlock: 99 });
   });
 });
 
@@ -205,16 +205,16 @@ describe("fixture parity and schema (payerBindings)", () => {
 
   it.each(["fixture", "live"])("%s: bound payer -> its ledger; unbound payer -> null; same shape, same atBlock", async (which) => {
     const rd = fixtureAndLive(fx).find(([n]) => n === which)![1];
-    expect(await rd.readPayerLedger(VERIFIER, PAYER)).toEqual({ hasCode: true, ledgerId: L1, sources: 1, atBlock: 99 });
+    expect(await rd.readPayerLedger(VERIFIER, PAYER)).toEqual({ hasCode: true, ledgerId: L1, payerHasCode: false, sources: 1, atBlock: 99 });
     // an unbound payer: the live mock reverts for unknown calldata, so only assert it on the fixture (it models the contract's 0)
-    if (which === "fixture") expect(await rd.readPayerLedger(VERIFIER, OTHER_PAYER)).toEqual({ hasCode: true, ledgerId: null, sources: 1, atBlock: 99 });
+    if (which === "fixture") expect(await rd.readPayerLedger(VERIFIER, OTHER_PAYER)).toEqual({ hasCode: true, ledgerId: null, payerHasCode: false, sources: 1, atBlock: 99 });
   });
 
   it("absent payerBindings = nobody is bound; an unknown verifier has no code; a verifier known only from bindings has code", async () => {
     const none = fixtureReader(syntheticFixture({ headBlock: 100, transactions: [] }));
-    expect(await none.readPayerLedger(VERIFIER, PAYER)).toEqual({ hasCode: false, ledgerId: null, sources: 1, atBlock: 99 });
+    expect(await none.readPayerLedger(VERIFIER, PAYER)).toEqual({ hasCode: false, ledgerId: null, payerHasCode: false, sources: 1, atBlock: 99 });
     const onlyBinding = fixtureReader(syntheticFixture({ headBlock: 100, transactions: [], payerBindings: [{ verifier: VERIFIER, payer: PAYER, ledgerId: L1 }] }));
-    expect(await onlyBinding.readPayerLedger(VERIFIER, OTHER_PAYER)).toEqual({ hasCode: true, ledgerId: null, sources: 1, atBlock: 99 });
+    expect(await onlyBinding.readPayerLedger(VERIFIER, OTHER_PAYER)).toEqual({ hasCode: true, ledgerId: null, payerHasCode: false, sources: 1, atBlock: 99 });
     expect(await onlyBinding.readPayerLedger(("0x" + "dd".repeat(20)) as Address, PAYER)).toMatchObject({ hasCode: false, ledgerId: null });
   });
 

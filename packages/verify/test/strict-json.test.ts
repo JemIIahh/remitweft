@@ -12,9 +12,9 @@ const issuesOf = (t: string) => parse(t).issues.map((i) => i.path);
 
 describe("parseStrictJson: valid JSON reads exactly like JSON.parse", () => {
   const VALID = [
-    "{}", "[]", "0", "-1", "1.5", "1e2", "1E+2", "2.5e-3", '"x"', "true", "false", "null", '{"a":1,"b":[1,2,{"c":null}],"d":"e"}',
+    "{}", "[]", "0", "-1", '"x"', "true", "false", "null", '{"a":1,"b":[1,2,{"c":null}],"d":"e"}',
     ' \t\r\n{ "a" : [ 1 , 2 ] }\n', '"\\u0041\\n\\t\\"\\\\\\/\\b\\f\\r"', '{"a\\u0062":1}', "[[[[[[[[[[1]]]]]]]]]]", '{"":1}', '"\\ud83d\\ude00"',
-    '{"toString":1,"hasOwnProperty":2,"valueOf":3,"prototype":4}', "9007199254740991", "-9007199254740991", "0.1", "123456789.123456789",
+    '{"toString":1,"hasOwnProperty":2,"valueOf":3,"prototype":4}', "9007199254740991", "-9007199254740991",
   ];
   it.each(VALID.map((t) => [t]))("%s", (t) => {
     const r = parse(t);
@@ -155,9 +155,23 @@ describe("parseStrictJson: what JSON.parse reads differently from a first-wins o
     expect(r.issues[0]?.message).toContain(why);
   });
 
-  it("safe integers, decimals and exponents are not issues here (the schema decides what a report may hold)", () => {
-    for (const t of ["9007199254740991", "0", "-5", "1.5", "1e2", "1E-2", "0.1e1"]) expect(parse(t).issues, t).toEqual([]);
+  it("safe integers are not issues", () => {
+    for (const t of ["9007199254740991", "-9007199254740991", "0", "-5", "10", "100"]) expect(parse(t).issues, t).toEqual([]);
   });
+
+  // REVIEW2 N3: a number spelled with a fraction or an exponent can round to an integer (1e-400 is 0, 1990.00000000000001 is
+  // 1990) while an exact-decimal reader sees a non-integer: every number a report holds is a plain integer, so any such
+  // lexeme is an issue naming its path, whatever it rounds to
+  it.each(["1.5", "1e2", "1E+2", "2.5e-3", "0.1", "123456789.123456789", "1E-2", "0.1e1", "1.0", "10.00", "1e0", "1e-400", "7.5e-999", "1990.00000000000001", "5e-324"])(
+    "the number spelled %s is an issue naming its path, and still reads like JSON.parse",
+    (t) => {
+      const r = parse(`{"a":[${t}]}`);
+      expect(r.issues).toHaveLength(1);
+      expect(r.issues[0]).toMatchObject({ path: "report.a[0]" });
+      expect(r.issues[0]?.message).toContain("fraction or an exponent");
+      expect(r.value).toEqual(JSON.parse(`{"a":[${t}]}`));
+    },
+  );
 
   it("a leading byte-order mark is ignored, a second is a syntax error", () => {
     expect(parse("﻿{}").value).toEqual({});
@@ -221,6 +235,42 @@ describe("verifyReportText: a document the strict reader refuses is INVALID at C
       const r = await run(bad);
       expect(r.verdict, to).toBe("invalid");
       expect(schemaFailures(r).some((f) => f.message.includes(why)), `${to}: ${JSON.stringify(schemaFailures(r))}`).toBe(true);
+    }
+  });
+
+  // REVIEW2 N3 (the reviewer's proofs of concept, inverted): a number spelled with a fraction or an exponent used to be read after
+  // conversion to a double, so 1e-400 was read as 0 and 1990.00000000000001 as 1990 and the report hashed like the plain integer,
+  // while an exact-decimal reader sees non-integers. Every number in a report is an integer: any other spelling is malformed_report.
+  it.each([
+    ["logIndex", '"logIndex":0', '"logIndex":1e-400'],
+    ["logIndex", '"logIndex":0', '"logIndex":7.5e-999'],
+    ["logIndex", '"logIndex":0', '"logIndex":0.0'],
+    ["logIndex", '"logIndex":0', '"logIndex":0e0'],
+    ["logIndex", '"logIndex":0', '"logIndex":0E+0'],
+    ["chainId", '"chainId":1990', '"chainId":1990.00000000000001'],
+    ["chainId", '"chainId":1990', '"chainId":1990.0'],
+    ["chainId", '"chainId":1990', '"chainId":1.99e3'],
+    ["seq", '"seq":1', '"seq":1e0'],
+    ["seq", '"seq":1', '"seq":10e-1'],
+  ] as const)("%s spelled %# is malformed_report naming the path, not read as the integer it rounds to", async (key, from, to) => {
+    const bad = text.replace(from, to);
+    expect(bad, to).not.toBe(text);
+    const r = await run(bad);
+    expect(r.verdict, to).toBe("invalid");
+    const fails = schemaFailures(r);
+    expect(fails.some((f) => (f.path ?? "").endsWith(`.${key}`) && f.message.includes("fraction or an exponent")), `${to}: ${JSON.stringify(fails)}`).toBe(true);
+    expect(check(r, "schema").status).toBe("fail");
+    // nothing past the format check ran on the doctored text
+    expect(r.checks.filter((c) => c.id !== "schema").every((c) => c.status === "skip"), to).toBe(true);
+    // the same text with a plain integer is still read
+    expect((await run(text)).verdict).toBe("valid");
+  });
+
+  it("a fraction or exponent is refused wherever the number sits (inside an array, a nested object, a string-keyed map)", () => {
+    for (const t of ['{"a":[0.0]}', '{"a":{"b":{"c":2e0}}}', '[[1e1]]', '{"a":1,"b":0.5}']) {
+      const r = parseStrictJson(t);
+      expect(r.issues.length, t).toBeGreaterThan(0);
+      expect(r.issues.every((i) => i.message.includes("fraction or an exponent")), t).toBe(true);
     }
   });
 

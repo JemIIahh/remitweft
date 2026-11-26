@@ -58,7 +58,9 @@ describe.skipIf(!process.env.RUN_NET)("live QIE mainnet", () => {
 
   it("readPayerLedger: an address with no code -> hasCode false; QUSDC (code, wrong ABI) -> bad_anchor_response", async () => {
     const payer = ("0x" + "11".repeat(20)) as Address;
-    expect(await reader.readPayerLedger("0x000000000000000000000000000000000000dead" as Address, payer)).toMatchObject({ hasCode: false, ledgerId: null, sources: 2 });
+    expect(await reader.readPayerLedger("0x000000000000000000000000000000000000dead" as Address, payer)).toMatchObject({ hasCode: false, ledgerId: null, payerHasCode: false, sources: 2 });
+    // payerHasCode does not depend on the registry having code: an EOA -> false, the QUSDC contract used as a "payer" -> true
+    expect(await reader.readPayerLedger("0x000000000000000000000000000000000000dead" as Address, QUSDC)).toMatchObject({ payerHasCode: true, sources: 2 });
     await expect(reader.readPayerLedger(QUSDC, payer)).rejects.toMatchObject({ code: "bad_anchor_response" });
   }, 60_000);
 

@@ -2,7 +2,9 @@
  * remitweft-verify command line (Node). `runCli` takes its I/O as arguments so tests can drive it in-process;
  * `cli.ts` is the thin entry point the bundle starts from.
  *
- * Exit codes: 0 valid, 1 invalid, 2 undetermined / usage error / unreadable input.
+ * Exit codes: 0 valid against the registry pinned in this build, read from the live QIE chain; 3 valid but only against a
+ * simulated (local-fixture) or not-pinned (supplied, configured) registry, or read from a node on this machine; 1 invalid;
+ * 2 undetermined / usage error / unreadable input.
  */
 import { readFile, stat } from "node:fs/promises";
 import { createChainReader, fixtureReader, parseChainFixture, type ChainReader } from "@remitweft/chain";
@@ -10,13 +12,31 @@ import { REPORT_ANCHOR, type Address } from "@remitweft/core";
 import { ReportJsonError, peekReportMode } from "./json.js";
 import { ANSI_PALETTE, PLAIN_PALETTE, renderHuman } from "./render.js";
 import { MESSAGE_MAX, safeJson, sanitize } from "./sanitize.js";
-import { verifyReportText } from "./verify.js";
+import { isPinnedResult, verifyReportText } from "./verify.js";
 
 /** injected at build time (scripts/build.mjs, vitest.config.ts) from package.json; the bundle carries no other package metadata */
 declare const __VERSION__: string | undefined;
 const VERSION = typeof __VERSION__ === "string" ? __VERSION__ : "0.0.0-dev";
 
-export const EXIT = { valid: 0, invalid: 1, undetermined: 2, usage: 2 } as const;
+/**
+ * `localhost`, `127.0.0.1` or `[::1]` over http(s), any port or path: a node on this machine. The same rule as the treasury CLI's
+ * `isLoopbackUrl` (packages/cli/src/guard.ts), so the two tools agree on what counts as local. The WHATWG parser has already
+ * normalised 127.1, userinfo tricks (`127.0.0.1@evil.example` is host evil.example) and upper case; `0.0.0.0`, `::ffff:127.0.0.1`,
+ * `127.0.0.1.evil.example` and every other host are refused.
+ */
+export function isLoopbackUrl(u: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(u);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+  const host = url.hostname.toLowerCase();
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+}
+
+export const EXIT = { valid: 0, invalid: 1, undetermined: 2, usage: 2, validNotPinned: 3 } as const;
 
 const USAGE = `Usage: remitweft-verify <report.json> [options]
 
@@ -25,16 +45,25 @@ Read-only: no wallet, no key, no gas.
 
 Options:
   --rpc <url>        QIE JSON-RPC endpoint to use instead of the two pinned ones (repeatable; mainnet reports only)
-  --anchor <address> the ReportAnchor registry you trust, instead of the one pinned in this build. A mainnet report is
-                     only ever checked against that contract, never against the address the report itself names
-                     (for a local-fixture report it additionally demands that the fixture's registry is this one)
+  --anchor <address> the ReportAnchor registry you trust. Needed only while this build pins none: a build that pins one
+                     refuses a different address (the same address is fine), except for a rehearsal on a node on this
+                     machine (every --rpc is http://127.0.0.1:<port>, localhost or [::1]): that run is exit 3 and its
+                     last line says "local chain". A mainnet report is only ever checked
+                     against that contract, never against the address the report itself names. A local-fixture report
+                     is checked against the (simulated) registry its chain file says it trusts; if you also pass
+                     --anchor, the two must be the same address, otherwise the result is UNDETERMINED
   --fixture <file>   chain fixture to read from (local-fixture reports only; required for them)
   --json             print the full result as JSON
   --no-color         plain output
   -h, --help         show this help
   -v, --version      show the version
 
-Exit codes: 0 valid, 1 invalid, 2 undetermined / usage error / unreadable input.
+Exit codes (the exit code is the machine-readable truth; the last line printed says the same in words):
+  0  valid, against the registry pinned in this build and the live QIE chain (no --rpc is a node on this machine)
+  3  valid, but only against a simulated (local-fixture) registry, a registry that is supplied or configured (not pinned),
+     or read from a node on this machine (a local node can answer anything, the pinned address included)
+  1  invalid (a check failed)
+  2  undetermined (something could not be checked), usage error or unreadable input
 `;
 
 export interface CliIo {
@@ -147,6 +176,16 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       return EXIT.valid;
     }
     if (args.file === undefined) throw new UsageError("no report file given. Try: remitweft-verify <report.json>");
+    // every RPC in use is a node on this machine (a rehearsal on a local chain); with no --rpc the pinned QIE endpoints are used, which are not
+    const localChain = args.rpc.length > 0 && args.rpc.every(isLoopbackUrl);
+    if (REPORT_ANCHOR !== null && args.anchor !== undefined && args.anchor !== REPORT_ANCHOR.toLowerCase() && !localChain) {
+      // a pin that a flag can replace is no pin: whoever hands a caller an address (the party being verified, a CI variable) must not be able to swap it in.
+      // The one exception is a node on this machine, where a rehearsal deploys a registry of its own: that run is exit 3 and says "local chain".
+      throw new UsageError(
+        `--anchor ${args.anchor} is not the registry pinned in this build (${REPORT_ANCHOR.toLowerCase()}). A build that pins a registry does not accept a different one; drop --anchor, or name the pinned address. ` +
+          "(A different registry is accepted only for a rehearsal, when every --rpc is a node on this machine: http://127.0.0.1:<port>, localhost or [::1].)",
+      );
+    }
 
     const text = await readText(args.file, "report file");
     let mode: unknown;
@@ -164,11 +203,16 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       if (args.fixture !== undefined) {
         throw new UsageError("refusing --fixture: a mainnet report is only ever checked against live QIE RPC, never against a recorded file");
       }
+      // a result read partly from a node on this machine is neither a rehearsal nor a live check (a local node can answer anything)
+      if (args.rpc.some(isLoopbackUrl) && !localChain) {
+        throw new UsageError("--rpc mixes a node on this machine with a remote one. Use only nodes on this machine (a rehearsal on a local chain) or only remote ones (QIE's); a result read partly from a local node is neither");
+      }
       // the registry named inside the report is attacker-controlled: only this address is ever believed
       const anchor = args.anchor ?? REPORT_ANCHOR;
-      if (anchor === null) throw new BareUsageError(NO_PINNED_ANCHOR);
+      if (anchor === undefined || anchor === null) throw new BareUsageError(NO_PINNED_ANCHOR);
       trustedAnchor = anchor.toLowerCase() as Address;
-      trustSource = args.anchor !== undefined ? "user-supplied" : "pinned"; // --anchor is the person running this verifier naming it, even if it equals the pinned one
+      // naming the pinned address is still the pin; any other address (no pin in this build, or a local chain) is the person running this verifier naming it
+      trustSource = REPORT_ANCHOR !== null && anchor.toLowerCase() === REPORT_ANCHOR.toLowerCase() ? "pinned" : "user-supplied";
       reader = (io.makeLiveReader ?? ((urls) => createChainReader(urls.length > 0 ? { rpcUrls: urls } : {})))(args.rpc);
     } else if (mode === "local-fixture") {
       if (args.anchor !== undefined) {
@@ -193,10 +237,11 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       reader = unusedReader; // not well-formed: the schema check fails and nothing else reads the chain
     }
 
-    const result = await verifyReportText(text, { reader, ...(trustedAnchor !== undefined ? { trustedAnchor, ...(trustSource ? { trustSource } : {}) } : {}) });
+    const result = await verifyReportText(text, { reader, ...(trustedAnchor !== undefined ? { trustedAnchor, ...(trustSource ? { trustSource } : {}) } : {}), ...(mode === "mainnet" && localChain ? { localChain } : {}) });
     const color = !args.noColor && io.stdoutIsTTY && !io.env.NO_COLOR && io.env.TERM !== "dumb";
     await io.stdout(args.json ? safeJson(result, 2) + "\n" : renderHuman(result, color ? ANSI_PALETTE : PLAIN_PALETTE));
-    return result.verdict === "valid" ? EXIT.valid : result.verdict === "invalid" ? EXIT.invalid : EXIT.undetermined;
+    // only a pass that rests on the pinned registry and the live chain is 0: a simulated or not-pinned pass is a weaker statement and gets its own code
+    return result.verdict === "valid" ? (isPinnedResult(result) ? EXIT.valid : EXIT.validNotPinned) : result.verdict === "invalid" ? EXIT.invalid : EXIT.undetermined;
   } catch (e) {
     if (e instanceof UsageError) {
       await err(e.message, e instanceof BareUsageError);

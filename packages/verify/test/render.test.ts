@@ -14,7 +14,8 @@ describe("formatQusdc", () => {
 
 describe("verdictLine and the banner", () => {
   it("VALID, INVALID with the failed ids, UNDETERMINED with what could not be completed", async () => {
-    expect(verdictLine(await verifyFixture("s3-signed"))).toBe("VALID");
+    // a recorded-file pass is never a bare VALID: it says what it rests on
+    expect(verdictLine(await verifyFixture("s3-signed"))).toBe("VALID (SIMULATED: local fixture, registry named by the chain file)");
     expect(verdictLine(await verifyFixture("s6-tampered-signer"))).toBe("INVALID — 2 check(s) failed: signatures, anchor");
     expect(verdictLine(await verifyFixture("not-anchored"))).toBe("INVALID — 1 check(s) failed: anchor");
     const down = await verifyReport(loadReport("s3-signed"), {
