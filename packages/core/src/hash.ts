@@ -1,0 +1,29 @@
+import { encodeAbiParameters, keccak256, toBytes } from "viem";
+import { canonicalJson } from "./canonical.js";
+import type { Address, Hex32, Instruction, Report } from "./types.js";
+
+export const keccakUtf8 = (s: string): Hex32 => keccak256(toBytes(s));
+
+/** The commitment anchored on chain: keccak256(utf8(canonicalJson(report))). */
+export function reportHash(report: Report): Hex32 {
+  return keccakUtf8(canonicalJson(report));
+}
+
+/** ledgerId = keccak256(abi.encode(owner, salt)); the same derivation ReportAnchor uses. */
+export function ledgerIdOf(owner: Address, salt: Hex32): Hex32 {
+  return keccak256(encodeAbiParameters([{ type: "address" }, { type: "bytes32" }], [owner, salt]));
+}
+
+export function invoiceKeyOf(ledgerId: Hex32, msgId: string, pmtInfId: string, endToEndId: string): Hex32 {
+  return keccakUtf8(`remitweft/invoice/v1|${ledgerId}|${msgId}|${pmtInfId}|${endToEndId}`);
+}
+
+/** Content hash of an instruction (everything except invoiceKey/instructionHash themselves). */
+export function instructionHashOf(i: Omit<Instruction, "invoiceKey" | "instructionHash"> | Instruction): Hex32 {
+  const { invoiceKey: _k, instructionHash: _h, ...rest } = i as Instruction;
+  return keccakUtf8(canonicalJson(rest));
+}
+
+export function eventKey(chainId: number, token: Address, txHash: Hex32, logIndex: number): string {
+  return `${chainId}:${token.toLowerCase()}:${txHash.toLowerCase()}:${logIndex}`;
+}

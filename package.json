@@ -1,0 +1,20 @@
+{
+  "name": "remitweft",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Reconcile treasury payment instructions (ISO 20022 pain.001) against real QUSDC transfers on QIE mainnet, and say so when the evidence is not enough.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "packageManager": "pnpm@10.26.0",
+  "scripts": {
+    "test": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "build": "pnpm -r --if-present build"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0",
+    "@types/node": "^22.0.0"
+  }
+}

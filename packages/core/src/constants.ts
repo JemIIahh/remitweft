@@ -1,0 +1,19 @@
+/** Pinned facts. See docs/SPEC.md §1. QUSDC address is from the QIE developer portal (https://www.qie.digital/developers). */
+export const CHAIN_ID = 1990 as const;
+export const QUSDC = "0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5" as const;
+export const QUSDC_DECIMALS = 6 as const;
+export const MIN_CONFIRMATIONS = 2 as const;
+export const RPC_URLS = ["https://rpc1mainnet.qie.digital", "https://evm-rpc.qie.digital"] as const;
+export const EXPLORER_URL = "https://mainnet.qie.digital";
+
+export const TRANSFER_TOPIC0 = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as const;
+export const TRANSFER_SELECTOR = "0xa9059cbb" as const;
+/** "RWFT": marks the 16 bytes after it as an instruction UETR. */
+export const REF_TAG = "0x52574654" as const;
+/** transfer(address,uint256) calldata = 4 + 32 + 32 bytes; with a reference suffix = +20. */
+export const TRANSFER_CALLDATA_BYTES = 68 as const;
+export const REFERENCED_CALLDATA_BYTES = 88 as const;
+
+export const REPORT_SCHEMA = "remitweft.report/v1" as const;
+export const PAIN001_VERSION = "pain.001.001.09" as const;
+export const BASIS_TREASURY_DECISION = 1 as const;
