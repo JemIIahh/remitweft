@@ -275,7 +275,14 @@ describe("RemitWeft never sends and never holds a key", () => {
   it("the chain reader the CLI is given has no way to write: reads only", async () => {
     const env = makeEnv();
     const reader = env.deps.makeReader(undefined);
-    expect(Object.keys(reader).sort()).toEqual(["chainId", "fetchRaw", "headBlock", "kind", "readAnchor", "readLatestSeq", "readPayerLedger", "readTransferEvent"]);
+    const entries = Object.entries(reader);
+    // every callable member is a read, by name: a new method (a send, a sign, a write) would fail here until someone looks at it
+    expect(entries.filter(([, v]) => typeof v === "function").map(([k]) => k).sort()).toEqual(["chainId", "fetchRaw", "headBlock", "readAnchor", "readLatestSeq", "readPayerLedger", "readTransferEvent"]);
+    // the rest is plain data that cannot act: which kind of reader this is, and the registry a fixture declares as pinned (null on a live reader)
+    const data = Object.fromEntries(entries.filter(([, v]) => typeof v !== "function"));
+    expect(Object.keys(data).sort()).toEqual(["kind", "trustedAnchor"]);
+    expect(["live", "fixture"]).toContain(data.kind);
+    expect(data.trustedAnchor === null || (typeof data.trustedAnchor === "string" && /^0x[0-9a-f]{40}$/.test(data.trustedAnchor))).toBe(true);
   });
 });
 
