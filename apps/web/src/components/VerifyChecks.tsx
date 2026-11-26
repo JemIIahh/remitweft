@@ -5,6 +5,8 @@ import { TRUST_WORD } from "../lib/anchor";
 import { CLI_COMMAND, CLI_FIXTURE_COMMAND, CLI_HINT, cliFilesHint } from "../lib/copy";
 import { invoiceStatusInfo } from "../lib/status";
 import { VERDICT_WORD, checkStatus, countChecks, limitLines, verdictOf, type CheckStatus, type Verdict } from "../lib/verify";
+import { checkNotes } from "../lib/checkNotes";
+import { VALID_WORDING, validStrength } from "../lib/verdictStrength";
 import { CARD, CodePill, CommandText, CopyButton, EvidenceChip, INNER, Icon, MICRO, Micro, PANEL_TITLE, PRIMARY_SM, SECONDARY_SM, Skeleton, StatusChip, type IconName } from "./ui";
 import { TrustMark, type TrustKind } from "./TrustChip";
 
@@ -38,13 +40,14 @@ const STATUS: Record<CheckStatus, { word: string; icon: IconName; ink: string; s
 };
 
 const VERDICT: Record<Verdict, { icon: IconName; ink: string; ring: string }> = {
-  // a verdict's colour is its edge's and its word's, never its ground's; a valid one is white, with a little light
-  valid: { icon: "check", ink: "text-bone", ring: "border-white/40 shadow-glow-soft" },
+  // a verdict's colour is its edge's and its word's, never its ground's. A valid one is white; how much light it gets
+  // depends on what it was valid against (see VerdictHead)
+  valid: { icon: "check", ink: "text-bone", ring: "border-white/15" },
   invalid: { icon: "cross", ink: "text-bad", ring: "border-bad/55" },
   undetermined: { icon: "question", ink: "text-hint", ring: "border-hint/55" },
 };
 
-function Row({ n, title, plain, status, label, code, i }: { n: number; title: string; plain: string; status?: CheckStatus; label?: VerifyCheck["label"]; code?: string | undefined; i: number }) {
+function Row({ n, title, plain, status, label, code, notes = [], i }: { n: number; title: string; plain: string; status?: CheckStatus; label?: VerifyCheck["label"]; code?: string | undefined; notes?: readonly string[]; i: number }) {
   const s = status ? STATUS[status] : null;
   return (
     <li
@@ -64,6 +67,16 @@ function Row({ n, title, plain, status, label, code, i }: { n: number; title: st
           {code && (status === "fail" || status === "unknown") ? <CodePill tone={status === "fail" ? "bad" : "plain"}>{code}</CodePill> : null}
         </p>
         <p className={`text-sm leading-relaxed wrap-anywhere ${status === "fail" ? "text-bone" : "text-muted"}`}>{plain}</p>
+        {/* what the verifier adds beside its result: neither a pass nor a fail, and said in its own words */}
+        {notes.length > 0 ? (
+          <ul data-testid="check-notes" className="mt-1 grid grid-cols-1 gap-1 border-l border-white/20 pl-4">
+            {notes.map((note) => (
+              <li key={note} className="text-sm leading-relaxed text-muted wrap-anywhere">
+                <span className="font-bold text-bone">Note.</span> {note}
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
       <span aria-hidden="true" className={`flex items-center gap-2 self-start text-sm leading-6 max-sm:col-start-2 max-sm:pt-1 ${status === "fail" ? "font-bold" : "font-medium"} ${s ? s.ink : "text-muted"}`}>
         {s ? <Icon name={s.icon} size={14} /> : <span className="size-1.5 rounded-full border border-current" />}
@@ -79,13 +92,28 @@ export function VerdictHead({ report }: { report: VerifyReport }) {
   const v = VERDICT[verdict];
   const counts = countChecks(report.checks);
   const firstFail = report.checks.find((c) => checkStatus(c) === "fail");
+  // A pass is worded and drawn from what it was a pass against, never from the verdict alone: only a
+  // pass against the pinned registry, on mainnet, is plain "Valid" with the full light.
+  const strength = verdict === "valid" ? validStrength(report) : null;
+  const wording = strength ? VALID_WORDING[strength] : null;
+  const strongest = strength === "pinned";
   return (
-    <div data-testid="verdict" data-verdict={verdict} className={`pop flex flex-wrap items-center gap-x-6 gap-y-4 rounded-2xl border bg-black/40 p-6 ${v.ring}`}>
-      <span aria-hidden="true" className={`grid size-12 shrink-0 grid-cols-1 place-items-center rounded-full ${verdict === "valid" ? "bg-white text-black shadow-glow" : `border border-current ${v.ink}`}`}>
+    <div
+      data-testid="verdict"
+      data-verdict={verdict}
+      data-strength={strength ?? undefined}
+      className={`pop flex flex-wrap items-center gap-x-6 gap-y-4 rounded-2xl border bg-black/40 p-6 ${verdict === "valid" ? (strongest ? "border-white/40 shadow-glow-soft" : "border-white/15") : v.ring}`}
+    >
+      <span aria-hidden="true" className={`grid size-12 shrink-0 grid-cols-1 place-items-center rounded-full ${strongest ? "bg-white text-black shadow-glow" : `border border-current ${verdict === "valid" ? "text-muted" : v.ink}`}`}>
         <Icon name={v.icon} size={20} />
       </span>
       <div className="grid min-w-0 flex-1 grid-cols-1 gap-2">
-        <p className={`text-3xl leading-none font-bold tracking-tight ${v.ink}`}>{VERDICT_WORD[verdict]}</p>
+        <p className={`text-3xl leading-none font-bold tracking-tight ${v.ink}`}>{wording?.head ?? VERDICT_WORD[verdict]}</p>
+        {wording?.line ? (
+          <p data-testid="verdict-against" className="text-[15px] leading-relaxed font-medium text-hint">
+            {wording.line}
+          </p>
+        ) : null}
         <p className="text-[15px] leading-relaxed text-muted">
           {report.summary.replace(/^(Verified|Rejected|Valid|Invalid)[.:]\s*/i, "")}
           {verdict === "invalid" && firstFail ? ` First failure: ${firstFail.title}.` : ""}
@@ -317,7 +345,7 @@ export function VerifyChecks({
           <RpcLine report={report} />
           <ol key={`${report.reportHash}-${report.tampered?.kind ?? "real"}`}>
             {report.checks.map((c, i) => (
-              <Row key={c.id} n={i + 1} title={c.title} plain={c.plain} status={checkStatus(c)} label={c.label} code={c.code} i={i} />
+              <Row key={c.id} n={i + 1} title={c.title} plain={c.plain} status={checkStatus(c)} label={c.label} code={c.code} notes={checkNotes(c)} i={i} />
             ))}
           </ol>
           {verdictOf(report) === "valid" && report.statuses.length > 0 ? (
@@ -413,6 +441,12 @@ export function CliCard({ onDownload, onDownloadChain, fixture = false }: { onDo
         {onDownload || onDownloadChain ? `${cliFilesHint(onDownloadChain ? 2 : 1) ?? ""} ` : ""}
         {fixture ? "A local fixture is checked against the chain file saved with it." : "It reads QIE mainnet itself."}
       </p>
+      <dl aria-label="Verifier exit codes" className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm text-muted">
+        <dt>0</dt><dd>Valid against the pinned registry on QIE mainnet</dd>
+        <dt>1</dt><dd>Invalid report</dd>
+        <dt>2</dt><dd>Undetermined or incorrect command usage</dd>
+        <dt>3</dt><dd>Valid against a simulated registry, an unpinned registry, or a local chain</dd>
+      </dl>
       {onDownload || onDownloadChain ? (
         <div className="flex flex-wrap gap-2">
           {onDownload ? (

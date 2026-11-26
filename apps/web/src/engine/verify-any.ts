@@ -83,7 +83,7 @@ function explainMissingChain(r: VerifyReport, why: string): VerifyReport {
 
 export async function verifyAnyReport(input: unknown, o: VerifyAnyOptions = {}, deps: VerifyAnyDeps = {}): Promise<VerifyReport> {
   const c = await chooseReader(modeOf(input), o, deps);
-  const result = await verifyReport(input, { reader: c.reader, ...(deps.trustedAnchor ? { trustedAnchor: deps.trustedAnchor } : {}) });
+  const result = await verifyReport(input, { reader: c.reader, localChain: c.rpc?.localChain === true, ...(deps.trustedAnchor ? { trustedAnchor: deps.trustedAnchor } : {}) });
   const out = toVerifyReport(result, { report: input, ...(c.rpc ? { rpc: c.rpc } : {}) });
   return c.missingChainFile ? explainMissingChain(out, NO_CHAIN_FILE) : c.badChainFile ? explainMissingChain(out, c.badChainFile) : out;
 }
@@ -100,7 +100,7 @@ export async function verifyAnyReportText(text: string, o: VerifyAnyOptions = {}
     parsed = undefined; // not JSON at all: the verifier says so below
   }
   const c = await chooseReader(modeOf(parsed), o, deps);
-  const result = await verifyReportText(text, { reader: c.reader, ...(deps.trustedAnchor ? { trustedAnchor: deps.trustedAnchor } : {}) });
+  const result = await verifyReportText(text, { reader: c.reader, localChain: c.rpc?.localChain === true, ...(deps.trustedAnchor ? { trustedAnchor: deps.trustedAnchor } : {}) });
   const out = toVerifyReport(result, { report: parsed, ...(c.rpc ? { rpc: c.rpc } : {}) });
   return c.missingChainFile ? explainMissingChain(out, NO_CHAIN_FILE) : c.badChainFile ? explainMissingChain(out, c.badChainFile) : out;
 }

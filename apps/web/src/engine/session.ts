@@ -244,8 +244,8 @@ export function createLedgerSession(opts: LedgerSessionOpts): LedgerSession {
     const reader = await readerFor();
     const total = Array.isArray(report?.events) ? report.events.length : 0;
     const watched = observed(reader, (done) => o?.onProgress?.({ done, total }));
-    const result = await verifyReport(report, { reader: watched, ...(trusted ? { trustedAnchor: trusted } : {}) });
     const rpc = opts.chain.kind === "port" ? opts.chain.rpc?.() : undefined;
+    const result = await verifyReport(report, { reader: watched, localChain: rpc?.localChain === true, ...(trusted ? { trustedAnchor: trusted } : {}) });
     return toVerifyReport(result, { report, ...(tampered ? { tampered } : {}), ...(rpc ? { rpc } : {}) });
   };
 

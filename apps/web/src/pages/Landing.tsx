@@ -38,7 +38,7 @@ function TopBar() {
           <ul className="flex items-center gap-1 rounded-full border border-white/10 bg-black/60 p-1 shadow-2xl shadow-black/60 backdrop-blur-xl">
             {BAR_LINKS.map(([href, label]) => (
               <li key={href}>
-                <Link to={href} className="inline-flex min-h-10 items-center rounded-full px-5 text-sm font-medium text-muted transition-colors duration-300 hover:text-bone motion-reduce:transition-none">
+                <Link to={href} className="inline-flex min-h-10 items-center rounded-full px-5 text-sm font-medium text-muted outline-offset-2 transition-colors duration-300 hover:text-bone motion-reduce:transition-none">
                   {label}
                 </Link>
               </li>

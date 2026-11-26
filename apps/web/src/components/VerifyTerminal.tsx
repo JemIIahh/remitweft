@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { engine } from "../engine";
-import { CLI_COMMAND, CLI_HINT } from "../lib/copy";
+import { CLI_FIXTURE_COMMAND, CLI_HINT } from "../lib/copy";
 import { terminalLines, type TerminalLine } from "../lib/verify";
 import { CARD, CopyButton, Icon, Micro, SEGMENT, SEGMENTS } from "./ui";
 import { prefersReducedMotion } from "../lib/motion";
@@ -80,6 +80,7 @@ export function VerifyTerminal({ className = "" }: { className?: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run.phase, which]);
 
+  const command = lines[0]?.text ?? CLI_FIXTURE_COMMAND;
   return (
     <div ref={box} className={`${CARD} overflow-hidden ${className}`} data-testid="verify-terminal">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-rule px-6 py-4 sm:px-8">
@@ -125,10 +126,10 @@ export function VerifyTerminal({ className = "" }: { className?: string }) {
       </div>
       <div className="flex items-center justify-between gap-4 border-t border-rule px-6 py-3 sm:px-8">
         <code translate="no" className="min-w-0 truncate font-mono text-[12px] text-muted">
-          <span>$</span> <span className="text-bone">{CLI_COMMAND}</span>
+          <span>$</span> <span className="text-bone">{command}</span>
           {CLI_HINT ? <span className="font-sans text-[13px] text-muted max-sm:hidden">, {CLI_HINT.replace(/\.$/, "").toLowerCase()}</span> : null}
         </code>
-        <CopyButton value={CLI_COMMAND} label="the command" />
+        <CopyButton value={command} label="the command" />
       </div>
     </div>
   );

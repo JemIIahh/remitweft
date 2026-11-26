@@ -44,6 +44,14 @@ export const SHEET_WINDOW = "flex max-h-[calc(100dvh-1.5rem)] flex-col overflow-
 export const SHEET_FOOT = "flex flex-wrap items-center justify-end gap-2 border-t border-rule px-6 py-4 sm:px-8";
 /** A sheet's body: what scrolls between its head and its foot. */
 export const SHEET_BODY = "grid grid-cols-1 content-start gap-6 overflow-y-auto px-6 py-6 sm:px-8";
+/**
+ * Where lines that come and go are shown, so that they never sit over what the page says: from
+ * laptop width, the foot of the screen at the right; narrower, just above the nav that floats at
+ * the foot. The region is as wide as the page's own column, so a toast lines up with its right edge.
+ */
+export const TOAST_REGION = "pointer-events-none fixed inset-x-0 bottom-24 z-40 px-4 sm:px-6 xl:bottom-6";
+export const TOAST_COLUMN = "grid grid-cols-1 justify-items-center gap-2 xl:justify-items-end";
+export const TOAST = "rise pointer-events-auto flex max-w-sm items-start gap-3 rounded-2xl border bg-[#0a0a0a]/95 px-5 py-3 text-sm leading-relaxed font-medium text-bone shadow-glass backdrop-blur-xl";
 /** A card that is a way on: its edge lifts on hover and while a link inside has the keyboard. */
 export const LINK_CARD = `${CARD} relative transition-colors duration-300 hover:border-white/30 has-[:focus-visible]:border-white/50 motion-reduce:transition-none`;
 
@@ -68,7 +76,7 @@ export const FIELD =
 /** A segmented control: one rounded track, the chosen choice a white pill. */
 export const SEGMENTS = "inline-flex max-w-full items-center gap-1 rounded-xl border border-white/10 bg-black/30 p-1";
 export const SEGMENT =
-  "inline-flex min-h-9 shrink-0 items-center justify-center gap-2 rounded-lg px-4 font-sans text-sm font-medium whitespace-nowrap text-muted transition-colors duration-300 hover:text-bone motion-reduce:transition-none aria-pressed:bg-white aria-pressed:text-black aria-[current=step]:bg-white aria-[current=step]:text-black aria-selected:bg-white aria-selected:text-black";
+  "inline-flex min-h-9 shrink-0 items-center justify-center gap-2 rounded-lg px-4 font-sans text-sm font-medium whitespace-nowrap text-muted outline-offset-2 transition-colors duration-300 hover:bg-white/[0.08] hover:text-bone motion-reduce:transition-none aria-pressed:bg-white aria-pressed:text-black aria-pressed:hover:bg-white aria-[current=step]:bg-white aria-[current=step]:text-black aria-selected:bg-white aria-selected:text-black";
 
 /** A small square icon button. */
 export const ICON_BUTTON = "grid size-9 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-white/10 hover:text-bone motion-reduce:transition-none";

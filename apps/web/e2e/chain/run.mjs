@@ -400,6 +400,7 @@ async function main() {
     check(s.anchoring.status === "anchored" && s.anchoring.records.length === 1, "the workspace says anchored", s.anchoring);
     eq(sh("cast", ["call", ANCHOR, "anchorOf(bytes32,uint64)(bytes32)", s.ledger.ledgerId, "1", "--rpc-url", RPC]), built.draft.hash, "the chain stores the report hash at seq 1");
     check(s.verification.status === "done" && s.verification.result.verdict === "valid" && s.verification.result.trust.pinned === false && s.verification.result.trust.simulated === false && s.verification.result.trust.source === "configured", "the in-browser verification is VALID, and says it rests on a configured registry (not pinned, not simulated)", { verdict: s.verification.result?.verdict, checks: s.verification.result?.checks?.map((c) => `${c.id}:${c.status}`) });
+    eq(s.verification.result.trust.localChain, true, "the browser identifies its loopback RPC as a local chain");
     eq(s.verification.result.statuses.map((x) => [x.invoice, x.status, x.label]).sort((a, b) => a[0].localeCompare(b[0])), [["INV-E2E-1", "settled", "CHAIN"], ["INV-E2E-2", "settled", "SIGNER"], ["INV-E2E-3", "outstanding", "IMPORTED"], ["INV-E2E-4", "settled", "CHAIN"]], "result: E2E-1 CHAIN, E2E-2 SIGNER, E2E-3 still outstanding (its signature was withdrawn), E2E-4 CHAIN by reference");
     eq(s.rpcSources.used >= 1 && s.rpcSources.total >= 1, true, "the page reports which RPC sources it used");
 

@@ -12,6 +12,7 @@ import {
   ReportJsonError,
   TrustSourceError,
   peekReportMode,
+  verdictLine,
   verifyReport as verifyPackage,
   verifyReportText as verifyPackageText,
   type Check,
@@ -43,6 +44,7 @@ export type { Check, CheckStatus, TrustSource, VerifyResult };
 export type TrustBasis = VerifyResult["trust"]["basis"] | "user-supplied";
 /** the verifier's own result, with the trust basis derived from its `source` (a VerifyResult is one) */
 export type VerifierResult = Omit<VerifyResult, "trust"> & {
+  terminalVerdict: string;
   trust: { anchor: VerifyResult["trust"]["anchor"]; source: TrustSource | null; basis: TrustBasis; pinned: boolean; simulated: boolean; localChain: boolean };
 };
 
@@ -53,7 +55,7 @@ export interface VerifyContext {
   /**
    * The caller's statement that every chain read of this run goes to a node on this machine (a rehearsal on a local chain). Only the
    * caller can know it; it is carried to the verifier, which labels the run `trust.localChain` and never lets it make a pass
-   * stronger. Nothing in the app sets it today.
+   * stronger. The browser RPC connection sets it for loopback endpoints.
    */
   localChain?: boolean;
 }
@@ -108,7 +110,7 @@ function relabelTrust(r: VerifyResult): VerifierResult {
   const localChain = t.localChain === true;
   const pinned = t.pinned === true && !localChain;
   const basis: TrustBasis = source === null ? t.basis : source === "pinned" ? (pinned ? "pinned" : simulated ? "fixture-declared" : "supplied") : BASIS_OF_SOURCE[source];
-  return { ...r, trust: { anchor: t.anchor, source, basis, pinned, simulated, localChain } };
+  return { ...r, terminalVerdict: verdictLine(r), trust: { anchor: t.anchor, source, basis, pinned, simulated, localChain } };
 }
 
 /**
@@ -252,6 +254,7 @@ export function toVerifyReport(
         : `${n("unknown")} of ${r.checks.length} checks could not be completed, and none failed. That is not a pass.`;
   return {
     verdict: r.verdict,
+    terminalVerdict: r.terminalVerdict,
     ok: r.verdict === "valid",
     mode: r.mode ?? "local-fixture",
     summary,

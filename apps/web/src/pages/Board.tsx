@@ -45,7 +45,7 @@ export default function Board() {
       <PageHead title="The ledger board." muted="Every crossing is a question.">
         Did this transfer pay this invoice? Press a crossing for its evidence, allocate what you like, then run the verifier on what you made.
       </PageHead>
-      <div ref={cue} className="scroll-cue no-scrollbar -mx-4 overflow-x-auto px-4 sm:-mx-6 sm:px-6 xl:mx-0 xl:px-0">
+      <div ref={cue} className="scroll-cue no-scrollbar -mx-4 -my-2 overflow-x-auto px-4 py-2 sm:-mx-6 sm:px-6 xl:-mx-2 xl:px-2">
         <div role="group" aria-label="Scenario" className={`${SEGMENTS} max-w-none`}>
           {scenarios.map((s) => (
             <button key={s.id} type="button" title={s.start} aria-pressed={s.id === ledger.scenario} onClick={() => void ledger.openScenario(s.id)} className={SEGMENT} data-testid={`scenario-${s.id}`}>

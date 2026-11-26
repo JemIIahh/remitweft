@@ -4,8 +4,7 @@
  * The reviewer's proof-of-concept tests asserted the WRONG behaviour; each is inverted here to assert the fixed one, and
  * most findings gained extra negative checks (the other commands, the other forms, the failure paths).
  */
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, lstatSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { getAddress, hashTypedData } from "viem";
@@ -14,7 +13,7 @@ import { accounts, makeReferencedEvent, OUTSIDER } from "@remitweft/core/testkit
 import { addEvents, fromReport, getInstructions, summarize, type Address, type Hex } from "@remitweft/core";
 import { serializeWorkspace, writeTextAtomic } from "../src/workspace.js";
 import type { CliReader } from "../src/context.js";
-import { ONE_P, PAYER, STD_SALT, SUPPLIER, TEST_VERIFIER, TREASURY, TWO_EQUAL, UETR_P, cliReader, digestOfRequest, makeEnv, stripBanner, painXml, txh, usdc, type Env } from "./helpers.js";
+import { ONE_P, PAYER, STD_SALT, SUPPLIER, TEST_VERIFIER, TREASURY, TWO_EQUAL, UETR_P, cliReader, digestOfRequest, makeEnv, stripBanner, painXml, tempDir, txh, usdc, type Env } from "./helpers.js";
 
 const EVIL = "0x00000000000000000000000000000000000e0e1e" as Address;
 const PINNED = "0x00000000000000000000000000000000000000a1" as Address;
@@ -508,7 +507,7 @@ describe("F5 what is signed is what was displayed: inline typed data, and alloca
 
 describe("F6 writeTextAtomic never follows a link and never reuses a file it did not create", () => {
   const victimIn = (): { victim: string; dir: string } => {
-    const dir = mkdtempSync(join(tmpdir(), "remitweft-victim-"));
+    const dir = tempDir("remitweft-victim-");
     const victim = join(dir, "precious.txt");
     writeFileSync(victim, "operator's own file\n");
     return { victim, dir };
@@ -529,7 +528,7 @@ describe("F6 writeTextAtomic never follows a link and never reuses a file it did
   });
 
   it("the temp name is unpredictable and created exclusively: a link planted at the exact name makes the write FAIL, victim and target untouched", () => {
-    const dir = mkdtempSync(join(tmpdir(), "remitweft-atomic-"));
+    const dir = tempDir("remitweft-atomic-");
     const target = join(dir, "ws.json");
     writeFileSync(target, "old\n");
     const { victim } = victimIn();
@@ -544,7 +543,7 @@ describe("F6 writeTextAtomic never follows a link and never reuses a file it did
   });
 
   it("two writes use two different temp names, and no temp file is left behind", () => {
-    const dir = mkdtempSync(join(tmpdir(), "remitweft-atomic-"));
+    const dir = tempDir("remitweft-atomic-");
     const target = join(dir, "ws.json");
     const seen: string[] = [];
     for (let n = 0; n < 3; n++) {
@@ -563,7 +562,7 @@ describe("F6 writeTextAtomic never follows a link and never reuses a file it did
   });
 
   it("the file is created private (0600)", () => {
-    const dir = mkdtempSync(join(tmpdir(), "remitweft-atomic-"));
+    const dir = tempDir("remitweft-atomic-");
     const target = join(dir, "ws.json");
     writeTextAtomic(target, "x");
     expect(lstatSync(target).mode & 0o777).toBe(0o600);

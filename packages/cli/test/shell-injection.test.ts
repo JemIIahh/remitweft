@@ -10,8 +10,7 @@
  * A mutation check proves the harness fails when the quoting is removed or weakened.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { syntheticFixture, syntheticTx } from "@remitweft/chain";
@@ -19,11 +18,11 @@ import { fromReport, getInstructions, type EventView, type InvoiceView } from "@
 import { displacedNotes } from "../src/commands/status.js";
 import { castCall, castSendCall, castSendRaw, castSignTypedData } from "../src/castcmd.js";
 import { clean, cleanOutput, hex, hexData, pathArg, rpcArg, shq, uint } from "../src/shell.js";
-import { PAYER, SUPPLIER, TEST_VERIFIER, makeEnv, painXml, txh, usdc, type Env } from "./helpers.js";
+import { PAYER, SUPPLIER, TEST_VERIFIER, makeEnv, painXml, tempDir, txh, usdc, type Env } from "./helpers.js";
 
 // ---------------------------------------------------------------- the harness
 
-const ROOT = mkdtempSync(join(tmpdir(), "remitweft-inject-"));
+const ROOT = tempDir("remitweft-inject-", { perTest: false });
 const STUBS = join(ROOT, "stubs");
 const WORK = join(ROOT, "work"); // the shell's cwd: must stay empty
 const LOG = join(ROOT, "argv.log");

@@ -114,7 +114,7 @@ describe("nextStep, on the real workspace", () => {
     expect((await anchorAsShown(r)).ok).toBe(true);
     r.actions().dismissOperation();
     const end = nextStep(r.state());
-    expect(end).toMatchObject({ id: "verified", head: "Verified, live.", tone: "ok" });
+    expect(end).toMatchObject({ id: "verified", head: "Valid, not pinned", tone: "hint" });
   });
 
   it("sends only what a sheet showed: no quote, or a wallet that changed since, sends nothing", async () => {

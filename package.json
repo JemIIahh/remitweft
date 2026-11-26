@@ -11,7 +11,7 @@
     "test": "pnpm -r --if-present test",
     "typecheck": "pnpm -r --if-present typecheck",
     "build": "pnpm -r --if-present build",
-    "verify": "pnpm --filter remitweft-verify --silent build > /dev/null && node packages/verify/dist/cli.mjs"
+    "verify": "pnpm --filter remitweft-verify --silent build > /dev/null && runner=\"$PWD/packages/verify/dist/cli.mjs\" && cd \"${INIT_CWD:-$PWD}\" && node \"$runner\""
   },
   "devDependencies": {
     "typescript": "^5.9.0",

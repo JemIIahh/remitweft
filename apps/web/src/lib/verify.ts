@@ -96,7 +96,7 @@ const short = (hash: string | null | undefined) => (hash ? `${hash.slice(0, 18)}
  * A verifier run as the command line prints it: the banner for a fixture, the report's hash and
  * mode, one line a check, and the verdict last. Built from a real run, never written by hand.
  */
-export function terminalLines(report: Pick<VerifyReport, "ok" | "checks" | "mode"> & { verdict?: string; reportHash?: string | null }, file = "./report.json"): TerminalLine[] {
+export function terminalLines(report: VerifyReport, file = "./report.json"): TerminalLine[] {
   // A local fixture is checked against the recorded chain file that goes with it.
   const out: TerminalLine[] = [{ tone: "prompt", text: `${CLI_RUNNER} ${file}${report.mode === "local-fixture" ? " --fixture ./chain.json" : ""}` }];
   if (report.mode === "local-fixture") out.push({ tone: "banner", text: "LOCAL FIXTURE: chain facts below come from a recorded file, not QIE mainnet." });
@@ -109,10 +109,6 @@ export function terminalLines(report: Pick<VerifyReport, "ok" | "checks" | "mode
     out.push({ tone: status === "pass" ? "pass" : status === "fail" ? "fail" : "warn", word: WORD[status], text: `${c.title}${label}${code}` });
   }
   const verdict = verdictOf(report);
-  const failed = report.checks.filter((c) => checkStatus(c) === "fail").length;
-  out.push({
-    tone: `verdict-${verdict}`,
-    text: verdict === "valid" ? "VALID" : verdict === "invalid" ? `INVALID: ${failed} ${failed === 1 ? "check" : "checks"} failed` : "UNDETERMINED: some checks could not be completed",
-  });
+  out.push({ tone: `verdict-${verdict}`, text: report.terminalVerdict });
   return out;
 }

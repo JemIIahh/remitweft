@@ -7,12 +7,12 @@ import { prefersReducedMotion } from "../../lib/motion";
 import type { AllocatePreset, DrawerTarget } from "../../state/useLedger";
 import type { Gate, Outcome, PayerBinding, Workspace, WorkspaceState } from "../../workspace/api";
 import { AllocateDialog, type AllocateOutcome, type LiveAllocate } from "../AllocateDialog";
-import { BoardLegend, LedgerBoard } from "../board/LedgerBoard";
+import { BoardHead, LedgerBoard } from "../board/LedgerBoard";
 import { EvidenceDrawer } from "../EvidenceDrawer";
 import { ImportCard, InvoiceCard, StatBlocks, TransferList } from "../ledger/cards";
 import { useImportHandler, useShell, useShellAnchor, useShellMode } from "../shell/ShellContext";
 import { TrustChip } from "../TrustChip";
-import { CARD, CARD_HEAVY, CARD_SOLID, CodePill, DotChip, EmptyState, FIELD, Hash, INNER, Icon, MICRO, Micro, Notice, PANEL_TITLE, PRIMARY, PRIMARY_SM, PageHead, SECONDARY, SECONDARY_SM, SectionRule, Skeleton, type IconName } from "../ui";
+import { CARD, CARD_HEAVY, CARD_SOLID, CodePill, DotChip, EmptyState, FIELD, Hash, INNER, Icon, MICRO, Micro, Notice, PANEL_TITLE, PRIMARY, PRIMARY_SM, PageHead, SECONDARY, SECONDARY_SM, SectionRule, Skeleton, TOAST, TOAST_COLUMN, TOAST_REGION, type IconName } from "../ui";
 import { CliCard, VerifyChecks, type VerifyState } from "../VerifyChecks";
 import { AnchorDialog, BindDialog, PayDialog } from "./dialogs";
 import { sheetWallet } from "./useSheet";
@@ -933,12 +933,7 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
 
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
             <section aria-labelledby="live-board-title" className={`${CARD_SOLID} min-w-0 overflow-hidden`}>
-              <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-rule px-4 py-4 sm:px-8">
-                <h2 id="live-board-title" className="text-lg leading-tight font-bold tracking-tight text-bone">
-                  Ledger board
-                </h2>
-                <BoardLegend />
-              </header>
+              <BoardHead id="live-board-title" />
               {view.invoices.length === 0 ? (
                 <div className="grid min-h-[20rem] grid-cols-1 content-center gap-3 p-6 sm:p-8" data-testid="board-empty">
                   <p className={PANEL_TITLE}>Nothing is on the loom yet.</p>
@@ -1090,16 +1085,20 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
         </p>
       ) : null}
 
-      <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 top-20 z-40 grid grid-cols-1 justify-items-center gap-2 px-4 xl:top-24">
-        {said.map((t) => (
-          <p key={t.id} data-testid="said" data-tone={t.tone} className={`rise pointer-events-auto flex max-w-xl items-start gap-3 rounded-2xl border bg-black/80 px-6 py-4 text-sm leading-relaxed font-medium text-bone shadow-glass backdrop-blur-xl ${t.tone === "bad" ? "border-bad/55" : "border-white/15"}`}>
-            <Icon name={t.tone === "bad" ? "alert" : "check"} size={14} className={`mt-[3px] ${t.tone === "bad" ? "text-bad" : "text-bone"}`} />
-            {t.text}
-          </p>
-        ))}
+      {/* At the foot of the screen, clear of the page's words: what was just said, and under it the work in flight. */}
+      <div className={TOAST_REGION}>
+        <div className="mx-auto grid w-full max-w-7xl grid-cols-1 gap-2">
+          <div role="status" aria-live="polite" className={TOAST_COLUMN}>
+            {said.map((t) => (
+              <p key={t.id} data-testid="said" data-tone={t.tone} className={`${TOAST} ${t.tone === "bad" ? "border-bad/55" : "border-white/15"}`}>
+                <Icon name={t.tone === "bad" ? "alert" : "check"} size={14} className={`mt-[3px] ${t.tone === "bad" ? "text-bad" : "text-bone"}`} />
+                {t.text}
+              </p>
+            ))}
+          </div>
+          <OperationDock operation={state.operation} onDismiss={actions.dismissOperation} />
+        </div>
       </div>
-
-      <OperationDock operation={state.operation} onDismiss={actions.dismissOperation} />
     </div>
   );
 }

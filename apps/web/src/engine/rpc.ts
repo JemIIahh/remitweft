@@ -73,18 +73,27 @@ export interface LiveChainOptions {
 
 export function createLiveChain(opts: LiveChainOptions = {}): LiveChain {
   const urls = opts.urls ?? configuredRpcUrls();
+  const local = urls.map((url) => {
+    try {
+      return ["127.0.0.1", "[::1]", "localhost"].includes(new URL(url).hostname);
+    } catch {
+      return false;
+    }
+  });
+  const localChain = local.includes(true);
+  if (localChain && local.includes(false)) throw new Error("Use either local or remote RPC endpoints for a verification run.");
   let ready: Promise<{ port: ChainPort; status: RpcStatus }> | null = null;
   let status: RpcStatus | undefined;
 
   const start = async () => {
     if (opts.reader) {
-      status = { configured: urls.length, reachable: urls.length, blocked: [] };
+      status = { ...(localChain ? { localChain } : {}), configured: urls.length, reachable: urls.length, blocked: [] };
       return { port: opts.reader, status };
     }
     const fetchFn = opts.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
     const probes = await Promise.all(urls.map((u) => probeRpc(u, fetchFn)));
     const usable = probes.filter((p) => p.ok).map((p) => p.url);
-    status = { configured: urls.length, reachable: usable.length, blocked: probes.filter((p) => !p.ok).map((p) => p.url) };
+    status = { ...(localChain ? { localChain } : {}), configured: urls.length, reachable: usable.length, blocked: probes.filter((p) => !p.ok).map((p) => p.url) };
     // Nothing usable: hand the reader the full list anyway, so a failed read says "rpc_unavailable" the honest way.
     const port = createChainReader({ rpcUrls: usable.length > 0 ? usable : urls, fetch: fetchFn }) as ChainPort;
     return { port, status };

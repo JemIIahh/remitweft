@@ -38,8 +38,8 @@ function TxHash({ hash }: { hash: string }) {
 }
 
 /**
- * The one thing in progress, or just finished, pinned to the foot of the screen so that it is in
- * view wherever the page is scrolled. A transaction shows its four steps as dots on a line (the
+ * The one thing in progress, or just finished. The page pins it to the foot of the screen (with
+ * what was just said above it), so that it is in view wherever the page is scrolled. A transaction shows its four steps as dots on a line (the
  * wallet, sent, its confirmations, read back from QIE); other work says what it is doing. A
  * finished one stays, with what it came to, until it is dismissed.
  */
@@ -52,14 +52,13 @@ export function OperationDock({ operation, onDismiss }: { operation: Operation |
   const at = transactionStep(phase);
   const txHash = "txHash" in phase ? phase.txHash : undefined;
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-24 z-40 grid grid-cols-1 justify-items-center px-4 xl:bottom-6">
       <section
         role="status"
         aria-live="polite"
         data-testid="operation"
         data-kind={kind}
         data-phase={phase.phase}
-        className={`rise pointer-events-auto grid w-full max-w-[42rem] grid-cols-1 gap-4 rounded-3xl border bg-[#060606]/95 p-6 shadow-2xl shadow-black backdrop-blur-2xl ${failed ? "border-bad/60" : done ? "border-white/40" : "border-glass-border"}`}
+        className={`rise pointer-events-auto mx-auto grid w-full max-w-[42rem] grid-cols-1 gap-4 rounded-3xl border bg-[#060606]/95 p-6 shadow-2xl shadow-black backdrop-blur-2xl ${failed ? "border-bad/60" : done ? "border-white/40" : "border-glass-border"}`}
       >
         <div className="flex items-start justify-between gap-4">
           <div className="grid min-w-0 grid-cols-1 gap-2">
@@ -122,6 +121,5 @@ export function OperationDock({ operation, onDismiss }: { operation: Operation |
           </p>
         ) : null}
       </section>
-    </div>
   );
 }

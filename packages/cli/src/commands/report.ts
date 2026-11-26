@@ -8,7 +8,7 @@ import { notConfirmed, recheckEvents } from "../chaincheck.js";
 import { CliError, UsageError, type Ctx } from "../context.js";
 import { explainChainFailure } from "../explain.js";
 import { checksum, plural } from "../format.js";
-import { clean, pathArg } from "../shell.js";
+import { clean, pathArg, rpcArg } from "../shell.js";
 import { allBoundHere, bindingProblems, readPayerBindings } from "../payers.js";
 import { invoiceLabels } from "../resolve.js";
 import { hint, loadSound, registryLabel, registryNote } from "../guard.js";
@@ -129,7 +129,15 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
   const env = { rpcUrl: printedRpc(listOption(values.rpc)), from: cfg.ledger.owner, signer: signerFlags({ castSigner: values["cast-signer"], account: values.account }), legacy: values.legacy === true };
   const anchorCmd = castSendCall(cfg.verifier, "anchor(bytes32,bytes32,uint64)", [cfg.ledger.salt, hash, String(seq)], env);
   const readBack = castCall(cfg.verifier, "anchorOf(bytes32,uint64)(bytes32)", [cfg.ledger.id, String(seq)], env.rpcUrl);
-  const verifyCmd = `pnpm verify ${pathArg(out)}`;
+  // while this build pins no ReportAnchor (or the workspace names another one, a rehearsal) the verifier must be told which
+  // registry to trust; once the workspace names the pinned one it is not told, and a good report can exit 0
+  const pin = ctx.deps.reportAnchor;
+  const needsAnchor = cfg.mode === "mainnet" && (pin === null || cfg.verifier.toLowerCase() !== pin.toLowerCase());
+  const verifyArgs = [pathArg(out)];
+  if (cfg.mode === "local-fixture") verifyArgs.push("--fixture", "chain.json");
+  else for (const url of rpcs) verifyArgs.push("--rpc", rpcArg(url));
+  if (needsAnchor) verifyArgs.push("--anchor", checksum(cfg.verifier));
+  const verifyCmd = `pnpm verify ${verifyArgs.join(" ")}`;
   writeTextAtomic(outPath, text);
 
   const view = summarize(state);
@@ -160,5 +168,9 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
   ctx.say(`After 2 confirmations, read it back (must print ${hash}):`);
   ctx.say(`  ${readBack}`);
   ctx.say(`Then verify: ${verifyCmd}`);
+  if (cfg.mode === "local-fixture") ctx.say("  Save the matching recorded chain file as chain.json before verification.");
+  if (needsAnchor) {
+    ctx.say(`  (the registry is not pinned in this build, so --anchor names the one you trust; a good report then exits 3, "registry supplied by you, not pinned". Exit 0 comes once REPORT_ANCHOR is pinned.)`);
+  }
   return 0;
 }

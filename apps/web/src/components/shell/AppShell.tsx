@@ -16,7 +16,7 @@ import { WalletDialog } from "./WalletDialog";
 /** The track the nav's links sit in: one rounded pill of glass, floating over the page. */
 const NAV_TRACK = "flex items-center gap-1 rounded-full border border-white/10 bg-black/60 p-1 shadow-2xl shadow-black/60 backdrop-blur-xl";
 const NAV_LINK =
-  "inline-flex min-h-10 items-center rounded-full border border-transparent px-4 text-sm font-medium whitespace-nowrap text-muted transition-colors duration-300 hover:text-bone motion-reduce:transition-none aria-[current=page]:border-white/20 aria-[current=page]:bg-white/10 aria-[current=page]:text-bone";
+  "inline-flex min-h-10 items-center rounded-full border border-transparent px-4 text-sm font-medium whitespace-nowrap text-muted outline-offset-2 transition-colors duration-300 hover:text-bone motion-reduce:transition-none aria-[current=page]:border-white/20 aria-[current=page]:bg-white/10 aria-[current=page]:text-bone";
 
 function NavLinks({ items, current }: { items: readonly NavItem[]; current: string | undefined }) {
   return (

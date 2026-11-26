@@ -63,7 +63,7 @@ describe("terminalLines", () => {
     expect(lines[1]?.tone).toBe("banner");
     expect(lines[1]?.text).toContain("LOCAL FIXTURE");
     expect(lines.filter((l) => l.word === "PASS").length).toBeGreaterThan(3);
-    expect(lines.at(-1)).toEqual({ tone: "verdict-valid", text: "VALID" });
+    expect(lines.at(-1)).toEqual({ tone: "verdict-valid", text: "VALID (SIMULATED: local fixture, registry named by the chain file)" });
   });
   it("names the failed check and its code on a tampered copy", async () => {
     const session = await engine.open("S6");
@@ -73,7 +73,7 @@ describe("terminalLines", () => {
     expect(failed[0]?.word).toBe("FAIL");
     expect(failed.some((l) => /[a-z]+_[a-z_]+/.test(l.text))).toBe(true);
     expect(lines.at(-1)?.tone).toBe("verdict-invalid");
-    expect(lines.at(-1)?.text).toMatch(/^INVALID: \d+ checks? failed$/);
+    expect(lines.at(-1)?.text).toMatch(/^INVALID — \d+ check\(s\) failed:/);
   });
 });
 

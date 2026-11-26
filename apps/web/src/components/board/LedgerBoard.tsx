@@ -348,9 +348,8 @@ export function LedgerBoard({ view: whole, flash, rejection, onInvoice, onEvent,
                 } as CSSProperties
               }
             >
-              <div className={`${stuck} flex items-end pb-4`}>
-                <p className="max-w-[11rem] text-[13px] leading-snug text-muted dense:hidden">Each crossing asks one question: did this transfer pay this invoice?</p>
-              </div>
+              {/* the corner over the transfer heads: empty, and opaque, so that invoices scroll under it */}
+              <div aria-hidden="true" className={stuck} />
               {view.invoices.map((inv) => (
                 <div key={inv.invoiceKey} data-col className="mx-auto w-full max-w-[15rem] self-end">
                   <InvoiceTag inv={inv} onOpen={() => onInvoice(inv.invoiceKey)} />
@@ -526,6 +525,21 @@ export function LedgerBoard({ view: whole, flash, rejection, onInvoice, onEvent,
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** The head of the board's card: its title, the one question every crossing asks, and the legend. */
+export function BoardHead({ id }: { id: string }) {
+  return (
+    <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 border-b border-rule px-4 py-4 sm:px-8 sm:py-6">
+      <div className="grid grid-cols-1 gap-1">
+        <h2 id={id} className="text-lg leading-tight font-bold tracking-tight text-bone">
+          Ledger board
+        </h2>
+        <p className="text-sm leading-snug text-muted">Each crossing asks one question: did this transfer pay this invoice?</p>
+      </div>
+      <BoardLegend />
+    </header>
   );
 }
 

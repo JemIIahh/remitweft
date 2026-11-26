@@ -3,10 +3,10 @@ import { FIXTURE_LINE } from "../../lib/copy";
 import { plural } from "../../lib/format";
 import type { Ledger } from "../../state/useLedger";
 import { AllocateDialog } from "../AllocateDialog";
-import { BoardLegend, LedgerBoard } from "../board/LedgerBoard";
+import { BoardHead, LedgerBoard } from "../board/LedgerBoard";
 import { EvidenceDrawer } from "../EvidenceDrawer";
 import { useShell } from "../shell/ShellContext";
-import { CARD, CARD_SOLID, ErrorState, EvidenceChip, INNER, Icon, MICRO, SECONDARY_SM, SectionRule, Skeleton } from "../ui";
+import { CARD, CARD_SOLID, ErrorState, EvidenceChip, INNER, Icon, MICRO, SECONDARY_SM, SectionRule, Skeleton, TOAST, TOAST_COLUMN, TOAST_REGION } from "../ui";
 import { CliCard, TamperCards, VerifyChecks } from "../VerifyChecks";
 import { ImportCard, InvoiceCard, StatBlocks, TransferList } from "./cards";
 
@@ -40,16 +40,18 @@ function BoardSkeleton() {
   );
 }
 
-/** Small lines that come and go at the foot of the screen: what an action came to. */
+/** Small lines that come and go at the foot of the screen, clear of the page's words: what an action came to. */
 export function Toasts({ toasts }: { toasts: Ledger["toasts"] }) {
   return (
-    <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-24 z-40 grid grid-cols-1 justify-items-center gap-2 px-4 xl:bottom-6">
-      {toasts.map((t) => (
-        <p key={t.id} data-testid="toast" className="rise pointer-events-auto flex max-w-lg items-center gap-3 rounded-full border border-white/15 bg-black/80 px-5 py-3 text-sm font-medium text-bone shadow-glass backdrop-blur-xl">
-          <Icon name={t.tone === "bad" ? "alert" : t.tone === "ok" ? "check" : "dash"} size={14} className={t.tone === "bad" ? "text-bad" : t.tone === "ok" ? "text-bone" : "text-muted"} />
-          {t.text}
-        </p>
-      ))}
+    <div role="status" aria-live="polite" className={TOAST_REGION}>
+      <div className={`${TOAST_COLUMN} mx-auto w-full max-w-7xl`}>
+        {toasts.map((t) => (
+          <p key={t.id} data-testid="toast" className={`${TOAST} ${t.tone === "bad" ? "border-bad/55" : "border-white/15"}`}>
+            <Icon name={t.tone === "bad" ? "alert" : t.tone === "ok" ? "check" : "dash"} size={14} className={`mt-[3px] ${t.tone === "bad" ? "text-bad" : t.tone === "ok" ? "text-bone" : "text-muted"}`} />
+            {t.text}
+          </p>
+        ))}
+      </div>
     </div>
   );
 }
@@ -72,12 +74,7 @@ export function LedgerWorkspace({ ledger: w, aside }: { ledger: Ledger; aside: R
     <>
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
         <section aria-labelledby="board-title" className={`${CARD_SOLID} min-w-0 overflow-hidden`}>
-          <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-rule px-4 py-4 sm:px-8">
-            <h2 id="board-title" className="text-lg leading-tight font-bold tracking-tight text-bone">
-              Ledger board
-            </h2>
-            <BoardLegend />
-          </header>
+          <BoardHead id="board-title" />
           {ready && view ? (
             <LedgerBoard
               key={`${w.scenario}-${w.stepIndex}-${info?.ledgerId}`}

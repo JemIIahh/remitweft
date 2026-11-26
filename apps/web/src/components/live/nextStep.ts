@@ -2,6 +2,7 @@
 // as it stands. Pure, so that every state of a ledger has words and a test.
 
 import { formatQusdc } from "../../lib/format";
+import { VALID_WORDING, validStrength } from "../../lib/verdictStrength";
 import { verdictOf } from "../../lib/verify";
 import type { Gate, PayerBinding, WorkspaceState } from "../../workspace/api";
 
@@ -217,7 +218,16 @@ export function nextStep(state: WorkspaceState): NextStep {
   if (state.verification.status === "done" && result) {
     const verdict = verdictOf(result);
     if (verdict === "valid") {
-      return { id: "verified", head: "Verified, live.", body: `${result.summary} Anyone can run the same checks on the file.`, action: { kind: "download", label: "Download report.json" }, gate: OPEN, tone: "ok" };
+      const strength = validStrength(result);
+      const wording = VALID_WORDING[strength];
+      return {
+        id: "verified",
+        head: strength === "pinned" ? "Verified, live." : wording.head,
+        body: [wording.line, result.summary].filter(Boolean).join(" "),
+        action: { kind: "download", label: "Download report.json" },
+        gate: OPEN,
+        tone: strength === "pinned" ? "ok" : "hint",
+      };
     }
     const failed = result.checks.find((c) => c.status === "fail") ?? result.checks.find((c) => (c.status as string) === "unknown");
     return {

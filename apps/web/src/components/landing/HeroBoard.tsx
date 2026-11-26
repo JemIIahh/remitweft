@@ -71,9 +71,15 @@ export function HeroBoard() {
     return () => clearTimeout(timer);
   }, [playing, onScreen, index, stage, go]);
 
+  /** Who the signer signs for. Asked at any stage, it goes to "Signed" to show the answer. */
   const choose = (next: HeroChoice) => {
     setChoice(next);
     setPlaying(false);
+    const signed = HERO_STAGES.indexOf("signed");
+    if (index !== signed) {
+      setTurn((n) => n + 1);
+      setIndex(signed);
+    }
   };
 
   const copy = stageCopy(stage, choice);
@@ -153,17 +159,18 @@ export function HeroBoard() {
         <p key={`${stage}-${choice}`} className="rise flex flex-wrap items-baseline gap-x-3 gap-y-1 text-lg leading-snug font-bold tracking-tight text-bone">
           {copy.head}
           {copy.code ? <CodePill>{copy.code}</CodePill> : null}
-          {stage === "verified" ? <span className="text-xs font-bold tracking-[0.1em] text-chain uppercase">Valid</span> : null}
+          {/* the hero's ledger is a local fixture, so its pass is a simulated one and says so */}
+          {stage === "verified" ? <span className="text-xs font-bold text-hint">Valid, simulated</span> : null}
         </p>
         <p className="text-sm leading-relaxed text-muted">{copy.body}</p>
       </div>
 
-      {/* The what-if: who does the signer sign for? It has its place whether or not it is shown, so the card does not jump. */}
-      <div data-shown={stage === "signed"} className="grid grid-cols-1 gap-3 border-t border-rule pt-6 transition-opacity duration-300 data-[shown=false]:pointer-events-none data-[shown=false]:opacity-30 motion-reduce:transition-none">
+      {/* The what-if: who does the signer sign for? It can be asked at any stage: the answer is shown at "Signed". */}
+      <div className="grid grid-cols-1 gap-3 border-t border-rule pt-6">
         <span className={MICRO}>What if the signer signs for</span>
         <div role="group" aria-label="Who the signer signs for" className={`${SEGMENTS} w-full`}>
           {(["A", "B", "both"] as const).map((c) => (
-            <button key={c} type="button" disabled={stage !== "signed"} aria-pressed={choice === c} onClick={() => choose(c)} data-testid={`sign-${c}`} className={`${SEGMENT} flex-1 disabled:cursor-default`}>
+            <button key={c} type="button" aria-pressed={choice === c} onClick={() => choose(c)} data-testid={`sign-${c}`} className={`${SEGMENT} flex-1`}>
               {c === "both" ? "Both" : `INV-${c}`}
             </button>
           ))}

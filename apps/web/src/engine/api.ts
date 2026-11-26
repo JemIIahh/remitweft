@@ -98,6 +98,7 @@ export interface VerifyCheck {
 }
 
 export interface VerifyReport {
+  terminalVerdict: string;
   verdict: Verdict;
   /** verdict === "valid". Kept for callers that only need a boolean. */
   ok: boolean;
@@ -113,7 +114,7 @@ export interface VerifyReport {
   /** how many independent RPC endpoints backed the chain reads (fewest..most); null when no chain read succeeded */
   sources: { min: number; max: number } | null;
   /** how many RPCs were asked / could be reached from this browser, when known */
-  rpc?: { configured: number; reachable: number; blocked: string[] };
+  rpc?: { configured: number; reachable: number; blocked: string[]; localChain?: boolean };
   /** set when this run was on a deliberately modified copy */
   tampered?: { kind: TamperKind; what: string };
   /**

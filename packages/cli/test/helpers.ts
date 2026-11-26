@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { keccak256, toBytes } from "viem";
+import { afterEach } from "vitest";
 import { ChainError, fixtureReader, normalizeReceipt, normalizeTx, syntheticFixture, type ChainFixture, type PayerLedgerRead } from "@remitweft/chain";
 import { PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, usdc } from "@remitweft/core/testkit";
 import { QUSDC, allocationDigest, allocationMessage, ledgerIdOf, type Address, type Hex32 } from "@remitweft/core";
@@ -11,7 +11,25 @@ import type { CliReader, Deps } from "../src/context.js";
 import { readWorkspace } from "../src/workspace.js";
 import { formatQusdc, parseQusdc } from "../src/amount.js";
 
+import { TEST_ROOT_ENV } from "./global-setup.js";
+
 export { PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, usdc };
+
+const perTest = new Set<string>();
+
+/** File-level fixtures clean up in afterAll. The run teardown checks both lifetimes. */
+export function tempDir(prefix: string, opts: { perTest?: boolean } = {}): string {
+  const root = process.env[TEST_ROOT_ENV];
+  if (!root) throw new Error("CLI test run has no temporary directory");
+  const dir = mkdtempSync(join(root, prefix));
+  if (opts.perTest !== false) perTest.add(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of perTest) rmSync(dir, { recursive: true, force: true });
+  perTest.clear();
+});
 
 export interface Result {
   code: number;
@@ -167,7 +185,7 @@ export interface Env {
 }
 
 export function makeEnv(opts: EnvOptions = {}): Env {
-  const dir = mkdtempSync(join(tmpdir(), "remitweft-cli-test-"));
+  const dir = tempDir("remitweft-cli-test-");
   let reader: CliReader = cliReader(opts.fixture ?? syntheticFixture({ headBlock: 1000, transactions: [] }));
   let counter = 0;
   let out = "";
