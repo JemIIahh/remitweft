@@ -46,7 +46,7 @@
 //   4. import a pain.001 whose invoice has the UETR PREVIEW_REFERENCED_UETR (25.00, same supplier).
 // The payment's own reference now names that invoice, and the signature from step 3 no longer counts.
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Address, AllocationView, Hex16, Hex32 } from "@remitweft/core";
 import { displacedPlain } from "../../engine/messages";
 import { formatQusdc, shortHex } from "../../lib/format";
@@ -214,15 +214,7 @@ function withOverCap(workspace: Workspace, onWithdraw: () => void): Workspace {
 export default function PreviewLedger({ query }: { query: string }) {
   const { controller, controls } = useMemo(() => build(new URLSearchParams(query)), [query]);
   const workspace = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
-  // Started once per controller and never stopped. React's development double mount would otherwise run init,
-  // cleanup, init back to back, and two restores that overlap lose a saved transfer the chain confirms (reported
-  // to the workspace's owners). The preview must show what a single restore does.
-  const started = useRef<WorkspaceController | null>(null);
-  useEffect(() => {
-    if (started.current === controller) return;
-    started.current = controller;
-    controller.init();
-  }, [controller]);
+  useEffect(() => controller.init(), [controller]);
   const [capWithdrawn, setCapWithdrawn] = useState(false);
   const shown = useMemo(
     () => (new URLSearchParams(query).get("displaced") === "cap" && !capWithdrawn ? withOverCap(workspace, () => setCapWithdrawn(true)) : workspace),

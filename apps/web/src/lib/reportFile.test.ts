@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { engine } from "../engine";
 import { ANCHOR_NOT_DEPLOYED, TRUST_MEANING, TRUST_WORD, anchorAddress, trustedAnchor } from "./anchor";
-import { chainFileOf, classifyFile, pairSavedNote, parseReportFile, withoutBom } from "./reportFile";
+import { CHAIN_FILE_BOM, chainFileOf, classifyFile, hasBom, pairSavedNote, parseReportFile, readFileText, sortDropped, withoutBom } from "./reportFile";
 
 describe("parseReportFile", () => {
   it("reads the report the app downloads", async () => {
@@ -94,26 +94,75 @@ describe("a fixture ledger's pair of files", () => {
   });
 });
 
-describe("a file that begins with a byte-order mark", () => {
+describe("a file that begins with a byte-order mark: read exactly as the command line reads it", () => {
   const BOM = String.fromCharCode(0xfeff);
 
-  it("is read as what it is: the mark is not a reason to call it not JSON", async () => {
+  it("a REPORT with the mark is accepted, and reaches the verifier as the file is", async () => {
     const session = await engine.open("S6");
     const report = `${BOM}${JSON.stringify(session.report())}`;
-    const chain = `${BOM}${chainFileOf(session)}`;
-    expect(report.charCodeAt(0)).toBe(0xfeff);
-    const parsed = parseReportFile(report);
-    expect(parsed.ok).toBe(true);
-    expect(classifyFile("anything.json", report)).toBe("report");
-    expect(classifyFile("anything.json", chain)).toBe("chain");
-    expect(withoutBom(report).startsWith("{")).toBe(true);
-    expect(withoutBom("{}")).toBe("{}");
-    // the verifier reads the report's text as it is, mark and all; the chain file is only data, so the page hands it over without its mark
-    expect((await engine.verifyReportText(report, { chainFixtureText: withoutBom(chain) })).verdict).toBe("valid");
+    const chain = chainFileOf(session)!;
+    expect(hasBom(report)).toBe(true);
+    expect(parseReportFile(report).ok).toBe(true);
+    const sorted = sortDropped([
+      { name: "chain.json", text: chain },
+      { name: "report.json", text: report },
+    ]);
+    if (!sorted.ok) throw new Error(sorted.error);
+    // nothing is repaired on the way: the mark is still there in what goes to the verifier
+    expect(sorted.report?.text).toBe(report);
+    expect(sorted.report?.facts?.schema).toBe("remitweft.report/v1");
+    expect(sorted.chain?.text).toBe(chain);
+    expect((await engine.verifyReportText(sorted.report!.text, { chainFixtureText: sorted.chain!.text })).verdict).toBe("valid");
   });
 
-  it("is still refused when what follows the mark is not JSON", () => {
+  it("a CHAIN FILE with the mark is refused in a sentence, not quietly repaired", async () => {
+    const session = await engine.open("S6");
+    const report = JSON.stringify(session.report());
+    const chain = `${BOM}${chainFileOf(session)}`;
+    // it is still recognised for what it is, so that the refusal is about the right file
+    expect(classifyFile("anything.json", chain)).toBe("chain");
+    const sorted = sortDropped([
+      { name: "report.json", text: report },
+      { name: "chain.json", text: chain },
+    ]);
+    expect(sorted).toEqual({ ok: false, name: "chain.json", chainName: "chain.json", error: CHAIN_FILE_BOM });
+    expect(CHAIN_FILE_BOM).toContain("byte-order mark");
+    expect(CHAIN_FILE_BOM).toContain("plain UTF-8");
+    // the verifier itself does not read such a chain file either: the page and the command line agree
+    expect((await engine.verifyReportText(report, { chainFixtureText: chain })).verdict).not.toBe("valid");
+  });
+
+  it("reads a file's text as its bytes say, mark included, which a browser's own decoding would drop", async () => {
+    const bytes = new Uint8Array([0xef, 0xbb, 0xbf, 0x7b, 0x7d]); // the mark, then {}
+    const file = new Blob([bytes]);
+    expect(await file.text()).toBe("{}"); // the mark is gone: the page could not have known
+    const text = await readFileText(file);
+    expect(hasBom(text)).toBe(true);
+    expect(withoutBom(text)).toBe("{}");
+    expect(await readFileText(new Blob(["{}"]))).toBe("{}");
+  });
+
+  it("is still refused when what follows the mark is not a report", () => {
     expect(parseReportFile(`${BOM}not json`)).toMatchObject({ ok: false });
     expect(classifyFile("x.json", `${BOM}[]`)).toBe("other");
+    expect(withoutBom("{}")).toBe("{}");
+    expect(hasBom("{}")).toBe(false);
+  });
+});
+
+describe("files dropped on the verify page", () => {
+  it("are a report and its chain file in either order, or a chain file alone", async () => {
+    const session = await engine.open("S3");
+    const report = { name: "r.json", text: JSON.stringify(session.report()) };
+    const chain = { name: "c.json", text: chainFileOf(session)! };
+    for (const order of [[report, chain], [chain, report]]) {
+      const sorted = sortDropped(order);
+      if (!sorted.ok) throw new Error(sorted.error);
+      expect(sorted.report?.name).toBe("r.json");
+      expect(sorted.chain?.name).toBe("c.json");
+    }
+    expect(sortDropped([chain])).toMatchObject({ ok: true, report: null, chain: { name: "c.json" } });
+    // anything that is not a chain file is handed over as a report: the verifier says what is wrong with it
+    expect(sortDropped([{ name: "notes.txt", text: "hello" }])).toMatchObject({ ok: true, report: { name: "notes.txt", facts: null }, chain: null });
   });
 });

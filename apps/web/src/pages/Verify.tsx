@@ -9,7 +9,7 @@ import { prefersReducedMotion } from "../components/WeaveCanvas";
 import { engine, type FixtureEntry, type VerifyReport } from "../engine";
 import { TRUST_MEANING, trustedAnchor } from "../lib/anchor";
 import { checksum, plural } from "../lib/format";
-import { MAX_REPORT_BYTES, classifyFile, parseReportFile, type ReportFacts, withoutBom } from "../lib/reportFile";
+import { MAX_REPORT_BYTES, type ReportFacts, sortDropped, readFileText } from "../lib/reportFile";
 import { HEADLINE_ATTACKS, failedCodes } from "../lib/verify";
 
 /** The two bundled reports that show the attacks the verifier exists to stop. They are set apart. */
@@ -106,10 +106,13 @@ export default function Verify() {
         setSource({ kind: "file", name: files[0]?.name ?? "file", facts: null, chainName: null });
         return setOutcome({ phase: "bad-file", error: "That file is over 5 MB. A report is far smaller." });
       }
-      const read = await Promise.all(files.map(async (f) => ({ name: f.name, text: await f.text() })));
-      const chain = read.find((f) => classifyFile(f.name, f.text) === "chain") ?? null;
-      const dropped = read.find((f) => f !== chain) ?? null;
-      const report: Held | null = dropped ? { name: dropped.name, text: dropped.text, facts: ((p) => (p.ok ? p.facts : null))(parseReportFile(dropped.text)) } : held;
+      const sorted = sortDropped(await Promise.all(files.map(async (f) => ({ name: f.name, text: await readFileText(f) }))));
+      if (!sorted.ok) {
+        setSource({ kind: "file", name: sorted.name, facts: null, chainName: sorted.chainName });
+        return setOutcome({ phase: "bad-file", error: sorted.error });
+      }
+      const { chain } = sorted;
+      const report: Held | null = sorted.report ?? held;
       if (!report) {
         setSource({ kind: "file", name: chain?.name ?? "file", facts: null, chainName: chain?.name ?? null });
         return setOutcome({ phase: "bad-file", error: "That is a chain file. Drop the report.json it goes with, too." });
@@ -117,8 +120,8 @@ export default function Verify() {
       setHeld(report);
       setSource({ kind: "file", name: report.name, facts: report.facts, chainName: chain?.name ?? null });
       show();
-      // The report goes to the verifier as the file is (it reads a leading byte-order mark itself). The chain file is only data.
-      void verify(() => engine.verifyReportText(report.text, chain ? { chainFixtureText: withoutBom(chain.text) } : {}));
+      // Both files go to the verifier as they are: it reads them exactly as the command line does.
+      void verify(() => engine.verifyReportText(report.text, chain ? { chainFixtureText: chain.text } : {}));
     },
     [held, verify],
   );

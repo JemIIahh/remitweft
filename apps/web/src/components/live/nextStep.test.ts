@@ -7,7 +7,7 @@ import { HEADLINE_ATTACKS, failedCodes } from "../../lib/verify";
 import type { Workspace, WorkspaceState } from "../../workspace/api";
 import { createWorkspace } from "../../workspace/controller";
 import { FakeQie } from "../../workspace/fake-qie";
-import { sheetWallet, walletKey } from "./dialogs";
+import { sheetChanged, sheetWallet, walletKey } from "./useSheet";
 import { bindingSummary, nextStep } from "./nextStep";
 import { transactionStep } from "./OperationDock";
 
@@ -144,9 +144,8 @@ describe("nextStep, on the real workspace", () => {
     r.actions().dismissOperation();
     expect(r.state().operation).toBeNull();
 
-    // the sheet's answer is a fresh quote. Once the workspace has read the wallet again (a wallet event, or the person
-    // connecting again), the quote names the account that would sign now
-    await r.actions().connect();
+    // the workspace read the wallet again before refusing, so it knows where the wallet is now: the sheet's
+    // answer, a fresh quote, names the account that would sign
     expect(r.state().wallet).toMatchObject({ status: "connected", account: second });
     const again = r.actions().quoteBindPayer();
     if (!again.ok) throw new Error(again.plain);
@@ -375,6 +374,35 @@ describe("the headline attacks", () => {
     const check = (status: string, extra: object) => ({ id: "x", title: "t", status: status as "fail", plain: "", ...extra });
     expect(failedCodes({ checks: [check("pass", { code: "wrong_verifier" }), check("fail", { code: "a", codes: ["a", "payer_not_bound"] }), check("unknown", { code: "rpc_unavailable" })] })).toEqual(["a", "payer_not_bound", "rpc_unavailable"]);
     expect(Object.keys(HEADLINE_ATTACKS).sort()).toEqual(["payer_not_bound", "wrong_verifier"]);
+  });
+});
+
+describe("whether a confirm sheet changed under the person", () => {
+  const A = "0xbFa1C2675CFE848c33464D76f8F715462eC85620";
+  const B = "0x8a2c50c08d5e69a37fe905f605563a409500faaa";
+  const on = (account: string | null, chainOk = true) => ({ account, chainId: chainOk ? 1990 : 1, chainOk });
+
+  it("has not, while the sheet is for the account it was read for", () => {
+    expect(sheetChanged(null, A, on(A))).toBeNull(); // nothing read yet
+    expect(sheetChanged(A, A, on(A))).toBeNull();
+    expect(sheetChanged(A, A.toLowerCase(), on(A))).toBeNull();
+  });
+  it("has, once the sheet is for another account, and says which it was read for", () => {
+    expect(sheetChanged(A, B, on(B))).toEqual({ was: A });
+    // no quote could be made for the new wallet: the wallet's own account is what the sheet would be for
+    expect(sheetChanged(A, null, on(null))).toEqual({ was: A });
+  });
+  it("has, when the wallet left the network, even on the same account", () => {
+    expect(sheetChanged(A, A, on(A, false))).toEqual({ was: A });
+  });
+  it("says nothing while the wallet is being read", () => {
+    expect(sheetChanged(A, null, { account: null, chainId: null, chainOk: false, reading: true })).toBeNull();
+  });
+  it("comes out the same whatever order the page heard things in: it is worked out from where they stand", () => {
+    // refused as stale, then the wallet read; or the wallet read, then the refusal: the same three facts either way
+    const facts: [string, string, ReturnType<typeof on>] = [A, B, on(B)];
+    expect(sheetChanged(...facts)).toEqual(sheetChanged(...facts));
+    expect(sheetChanged(B, B, on(B))).toBeNull(); // and once the person has read and confirmed the new sheet
   });
 });
 

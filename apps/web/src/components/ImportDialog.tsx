@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ImportResult } from "../engine";
+import { importConflicts, importLine, type ImportConflict } from "../lib/importResult";
 import { CodePill, DialogHead, EvidenceChip, Icon, Notice, PRIMARY, SECONDARY, useDialog } from "./ui";
 
 /** Where an imported file came from: one the app made ("sample"), or anything the person supplied. */
@@ -15,16 +16,10 @@ interface Props {
   extra?(run: (xml: string, label: string, source: ImportSource) => Promise<void>): ReactNode;
 }
 
-/** An invoice in the file that was not added, and why, under the engine's code for it. */
-interface Conflict {
-  code: string;
-  plain: string;
-}
-
 type Phase =
   | { phase: "idle" }
   | { phase: "reading"; name: string }
-  | { phase: "done"; name: string; text: string; conflicts: Conflict[] }
+  | { phase: "done"; name: string; text: string; conflicts: ImportConflict[] }
   | { phase: "error"; name: string | null; text: string; code?: string };
 
 /**
@@ -46,16 +41,7 @@ export function ImportDialog({ open, onClose, onImport, sampleXml, extra }: Prop
     setState({ phase: "reading", name });
     const r = await onImport(xml, { source });
     if (!r.ok) return setState({ phase: "error", name, text: r.error, ...(r.code ? { code: r.code } : {}) });
-    const s = r.summary;
-    // Each invoice that was left out, with its code. An engine that only names them gets the usual reason.
-    const conflicts: Conflict[] =
-      s?.conflictDetails ?? (s?.conflicts ?? []).map((c) => ({ code: "instruction_conflict", plain: c.includes(" ") ? c : `${c} is already here with different content, so it wasn't imported.` }));
-    setState({
-      phase: "done",
-      name,
-      conflicts,
-      text: s ? `${s.added} added, ${s.unchanged} already on the ledger (unchanged).${conflicts.length === 0 ? " Importing the same file again changes nothing." : ""}` : "Imported.",
-    });
+    setState({ phase: "done", name, conflicts: importConflicts(r.summary), text: importLine(r.summary) });
   };
 
   const readFile = async (f: File | undefined) => {

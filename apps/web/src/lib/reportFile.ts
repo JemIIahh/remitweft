@@ -19,12 +19,18 @@ export const MAX_REPORT_BYTES = 5_000_000;
 
 const count = (value: unknown) => (Array.isArray(value) ? value.length : 0);
 
+/** Does the text begin with a byte-order mark (code point 0xFEFF)? Some editors save one at the start of a file. */
+export const hasBom = (text: string): boolean => text.charCodeAt(0) === 0xfeff;
+
+/** The text without a leading byte-order mark, for LOOKING at a file. What is handed to the verifier is never changed. */
+export const withoutBom = (text: string): string => (hasBom(text) ? text.slice(1) : text);
+
 /**
- * A file saved by some editors begins with a byte-order mark (code point 0xFEFF), which JSON.parse
- * refuses. The verifier reads such a file, so the page must not call it "not JSON": the mark is
- * dropped before the text is looked at here. (What is handed to the verifier is the file as it is.)
+ * The page reads files exactly as the command line does, no more leniently and no more strictly:
+ *   a REPORT may begin with a byte-order mark (the strict reader accepts it; the raw text is handed over as it is);
+ *   a CHAIN FILE may not (the command line refuses it), and the page says so instead of quietly repairing it.
  */
-export const withoutBom = (text: string): string => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+export const CHAIN_FILE_BOM = "This chain file starts with a byte-order mark, which the verifier does not read in a chain file. Save it as plain UTF-8 (without a BOM) and add it again.";
 
 export function parseReportFile(text: string): ParsedReport {
   let value: unknown;
@@ -105,4 +111,35 @@ export function pairSavedNote(savedNow: PairFile, other: { saved: boolean; stale
   if (!other.saved) return `Saved ${savedNow}. Save ${twin} too: the command reads both.`;
   if (other.stale) return `Saved ${savedNow}. The ledger changed since ${twin} was saved: save that again, so the two match.`;
   return `Saved ${savedNow}. With ${twin}, that is the pair the command reads.`;
+}
+
+export interface DroppedFile {
+  name: string;
+  text: string;
+}
+
+/**
+ * A file's text exactly as its bytes say, a leading byte-order mark included. (`Blob.text()` drops
+ * the mark while decoding, which would make the page read a file the command line refuses, and hand
+ * the verifier a report that is not the file.)
+ */
+export async function readFileText(file: { arrayBuffer(): Promise<ArrayBuffer> }): Promise<string> {
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(await file.arrayBuffer());
+}
+
+/** What a drop held: a report (with what the page could read of it), the chain file that goes with it, or a refusal. */
+export type Dropped =
+  | { ok: true; report: (DroppedFile & { facts: ReportFacts | null }) | null; chain: DroppedFile | null }
+  | { ok: false; name: string; chainName: string | null; error: string };
+
+/**
+ * Sorts dropped files into a report and its chain file, in any order, and refuses what the command
+ * line would refuse. Nothing is repaired on the way: both texts go to the verifier as they are.
+ */
+export function sortDropped(files: readonly DroppedFile[]): Dropped {
+  const chain = files.find((f) => classifyFile(f.name, f.text) === "chain") ?? null;
+  if (chain && hasBom(chain.text)) return { ok: false, name: chain.name, chainName: chain.name, error: CHAIN_FILE_BOM };
+  const dropped = files.find((f) => f !== chain) ?? null;
+  const parsed = dropped ? parseReportFile(dropped.text) : null;
+  return { ok: true, report: dropped ? { ...dropped, facts: parsed?.ok ? parsed.facts : null } : null, chain };
 }
