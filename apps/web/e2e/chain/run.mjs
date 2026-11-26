@@ -1,0 +1,382 @@
+#!/usr/bin/env node
+/**
+ * Browser end-to-end against a LOCAL chain (never a real network, never real funds):  pnpm --filter @remitweft/web e2e:chain
+ *
+ * What runs:
+ *   - anvil (chain id 1990) with MockQUSDC at the pinned QUSDC address and a freshly deployed ReportAnchor, exactly as
+ *     scripts/rehearsal/run.sh sets them up. anvil's PUBLIC dev accounts are the only keys: account 0 is the treasury (owner,
+ *     payer and signer), account 1 the supplier.
+ *   - the Vite dev server for this app, pointed at the local node with VITE_RPC_URLS and at the new ReportAnchor with
+ *     VITE_ANCHOR_ADDRESS (a "configured" trusted anchor).
+ *   - headless Chromium with a minimal EIP-1193 `window.ethereum` shim that forwards to anvil. anvil signs for its dev account,
+ *     so eth_sendTransaction and eth_signTypedData_v4 work. The shim stands in for a wallet and logs every request.
+ *   - the real `useWorkspace()` actions, driven through the harness page (e2e/chain/harness.html):
+ *       connect -> create ledger -> import sample -> (report refused: payer not bound) -> bind payer -> pay with reference ->
+ *       the transfer is CHAIN-referenced -> pay plain -> sign an allocation -> build report -> anchor -> verify VALID.
+ *     Then the report the browser built is checked by the separate read-only verifier program (VALID; tampered copy INVALID;
+ *     wrong trusted registry INVALID).
+ *
+ * Needs: anvil, cast, forge on PATH, Node 22+, and a Chromium that playwright-core can launch (E2E_CHROMIUM=/path/to/chrome to
+ * choose one). Processes started here are stopped by exact PID, and only after checking the PID is still ours.
+ */
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const APP = resolve(HERE, "../..");
+const ROOT = resolve(APP, "../..");
+const QUSDC = "0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5";
+const lc = (s) => s.toLowerCase();
+
+let passed = 0;
+const say = (s = "") => console.log(s);
+const step = (s) => say(`\n==> ${s}`);
+const ok = (s) => {
+  passed += 1;
+  say(`    ok: ${s}`);
+};
+const check = (cond, name, detail) => {
+  if (!cond) throw new Error(`CHECK FAILED: ${name}${detail === undefined ? "" : `\n      ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
+  ok(name);
+};
+const eq = (actual, expected, name) => {
+  try {
+    assert.deepEqual(actual, expected);
+  } catch {
+    throw new Error(`CHECK FAILED: ${name}\n      expected ${JSON.stringify(expected)}\n      actual   ${JSON.stringify(actual)}`);
+  }
+  ok(`${name}`);
+};
+
+const sh = (cmd, args, opts = {}) => (execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts }) ?? "").trim();
+
+function freePort() {
+  return new Promise((res, rej) => {
+    const s = net.createServer();
+    s.once("error", rej);
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => res(port));
+    });
+  });
+}
+
+async function rpcCall(url, method, params = []) {
+  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  const j = await r.json();
+  if (j.error) throw new Error(`${method}: ${j.error.message}`);
+  return j.result;
+}
+
+async function until(fn, what, ms = 30_000) {
+  const t0 = Date.now();
+  for (;;) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch {
+      /* not yet */
+    }
+    if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+// ---- process bookkeeping: exact PIDs only -------------------------------------------------------------------------
+const started = []; // { name, child, mustContain }
+function stopAll() {
+  for (const { name, child, mustContain } of started.splice(0).reverse()) {
+    const pid = child.pid;
+    if (!pid) continue;
+    let cmd = "";
+    try {
+      cmd = sh("ps", ["-p", String(pid), "-o", "command="]);
+    } catch {
+      continue; // already gone
+    }
+    if (mustContain.every((s) => cmd.includes(s))) {
+      try {
+        process.kill(pid);
+        say(`stopped ${name} (pid ${pid})`);
+      } catch {
+        /* gone */
+      }
+    } else {
+      say(`NOT stopping pid ${pid}: it is no longer the ${name} this script started`);
+    }
+  }
+}
+process.on("exit", stopAll);
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
+
+// ---- the wallet shim (runs in the page before any app code) --------------------------------------------------------
+function shimSource(rpc, account) {
+  return `(() => {
+  const RPC = ${JSON.stringify(rpc)};
+  const ACCOUNT = ${JSON.stringify(account)};
+  let id = 0;
+  window.__walletLog = [];
+  const call = async (method, params) => {
+    const res = await fetch(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) });
+    const j = await res.json();
+    if (j.error) { const e = new Error(j.error.message); e.code = j.error.code; throw e; }
+    return j.result;
+  };
+  window.ethereum = {
+    isE2EShim: true,
+    async request({ method, params = [] }) {
+      window.__walletLog.push({ method });
+      switch (method) {
+        case "eth_requestAccounts":
+        case "eth_accounts":
+          return [ACCOUNT];
+        case "wallet_switchEthereumChain":
+        case "wallet_addEthereumChain":
+          return null;
+        case "eth_signTypedData_v4": {
+          const [from, data] = params;
+          return call(method, [from, typeof data === "string" ? JSON.parse(data) : data]);
+        }
+        default:
+          return call(method, params);
+      }
+    },
+    on() {},
+    removeListener() {},
+  };
+})();`;
+}
+
+// ---- main ---------------------------------------------------------------------------------------------------------
+async function main() {
+  for (const tool of ["anvil", "cast", "forge"]) {
+    try {
+      sh("which", [tool]);
+    } catch {
+      throw new Error(`missing tool: ${tool}`);
+    }
+  }
+  const work = mkdtempSync(join(tmpdir(), "remitweft-e2e-chain."));
+  say("RemitWeft browser E2E against a LOCAL chain (nothing real is touched)");
+  say(`  work directory: ${work}`);
+
+  // 1. anvil
+  const anvilPort = await freePort();
+  const RPC = `http://127.0.0.1:${anvilPort}`;
+  step(`start anvil (chain id 1990) on ${RPC}`);
+  const anvil = spawn("anvil", ["--chain-id", "1990", "--hardfork", "paris", "--port", String(anvilPort), "--host", "127.0.0.1", "--silent"], { stdio: ["ignore", "ignore", "ignore"] });
+  started.push({ name: "anvil", child: anvil, mustContain: ["anvil", `--port ${anvilPort}`] });
+  await until(async () => (await rpcCall(RPC, "eth_chainId")) === "0x7c6", "anvil", 20_000);
+  const [TREASURY, SUPPLIER] = (await rpcCall(RPC, "eth_accounts")).map(lc);
+  ok(`anvil answers chain 1990; treasury ${TREASURY}, supplier ${SUPPLIER} (public dev accounts)`);
+
+  // 2. MockQUSDC at the pinned address, ReportAnchor
+  step("put MockQUSDC at the pinned QUSDC address, fund the treasury, deploy ReportAnchor");
+  const forgeEnv = { ...process.env, FOUNDRY_OUT: join(work, "forge-out"), FOUNDRY_CACHE_PATH: join(work, "forge-cache") };
+  sh("forge", ["build"], { cwd: join(ROOT, "contracts"), env: forgeEnv });
+  const runtime = JSON.parse(readFileSync(join(work, "forge-out/MockQUSDC.sol/MockQUSDC.json"), "utf8")).deployedBytecode.object;
+  await rpcCall(RPC, "anvil_setCode", [QUSDC, runtime]);
+  sh("cast", ["send", QUSDC, "mint(address,uint256)", TREASURY, "100000000", "--rpc-url", RPC, "--unlocked", "--from", TREASURY]);
+  const deployOut = sh("forge", ["script", "script/Deploy.s.sol:Deploy", "--rpc-url", RPC, "--broadcast", "--unlocked", "--sender", TREASURY], { cwd: join(ROOT, "contracts"), env: forgeEnv });
+  const anchorMatch = deployOut.match(/^\s*ReportAnchor\s*:\s*(0x[0-9a-fA-F]{40})/m);
+  if (!anchorMatch) throw new Error(`could not read the ReportAnchor address from the deploy output:\n${deployOut}`);
+  const ANCHOR = lc(anchorMatch[1]);
+  eq(sh("cast", ["call", ANCHOR, "VERSION()(string)", "--rpc-url", RPC]), '"remitweft.anchor/v1"', "ReportAnchor VERSION()");
+  eq(sh("cast", ["call", QUSDC, "balanceOf(address)(uint256)", TREASURY, "--rpc-url", RPC]).split(" ")[0], "100000000", "treasury QUSDC balance (base units)");
+  // blocks every second from here on, so a transaction really waits for its 2 confirmations
+  await rpcCall(RPC, "evm_setIntervalMining", [1]);
+  ok("blocks now arrive every second (confirmations are real waits)");
+
+  // 3. the app
+  const appPort = await freePort();
+  const APP_URL = `http://127.0.0.1:${appPort}`;
+  step(`start the web app (Vite dev server) on ${APP_URL} with VITE_RPC_URLS=${RPC} and VITE_ANCHOR_ADDRESS=${ANCHOR}`);
+  const viteBin = join(dirname(createRequire(join(APP, "package.json")).resolve("vite/package.json")), "bin/vite.js");
+  const viteLog = join(work, "vite.log");
+  const logFd = (await import("node:fs")).openSync(viteLog, "w");
+  const vite = spawn(process.execPath, [viteBin, "--port", String(appPort), "--strictPort", "--host", "127.0.0.1"], {
+    cwd: APP,
+    env: { ...process.env, VITE_RPC_URLS: RPC, VITE_ANCHOR_ADDRESS: ANCHOR },
+    stdio: ["ignore", logFd, logFd],
+  });
+  started.push({ name: "vite", child: vite, mustContain: ["vite.js", `--port ${appPort}`] });
+  await until(async () => (await fetch(`${APP_URL}/e2e/chain/harness.html`)).ok, "the dev server", 30_000);
+  ok("dev server is up");
+
+  // 4. the browser
+  step("open the harness page in headless Chromium with the wallet shim");
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({ headless: true, ...(process.env.E2E_CHROMIUM ? { executablePath: process.env.E2E_CHROMIUM } : {}) });
+  try {
+    const context = await browser.newContext();
+    await context.addInitScript({ content: shimSource(RPC, TREASURY) });
+    const page = await context.newPage();
+    const problems = [];
+    page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+    page.on("console", (m) => {
+      if (m.type() === "error") problems.push(`console.error: ${m.text()}`);
+    });
+    await page.goto(`${APP_URL}/e2e/chain/harness.html`);
+    await page.waitForFunction(() => Boolean(window.__e2e));
+    const act = (name, ...args) => page.evaluate(([n, a]) => window.__e2e.act(n, ...a), [name, args]);
+    const state = () => page.evaluate(() => window.__e2e.state());
+    const walletLog = () => page.evaluate(() => window.__walletLog);
+    const count = async (method) => (await walletLog()).filter((x) => x.method === method).length;
+    const invoice = (s, id) => s.view.invoices.find((i) => i.endToEndId === id);
+    ok("the harness page loaded");
+
+    // ---- connect
+    step("connect the wallet");
+    eq(await act("connect"), { ok: true, account: TREASURY }, "connect() returns the treasury account");
+    let s = await state();
+    check(s.wallet.status === "connected" && s.wallet.chainOk === true && s.wallet.chainId === 1990, "the wallet is connected on chain 1990", s.wallet);
+    check(s.trustedAnchor.address === ANCHOR && s.trustedAnchor.trust === "configured" && s.trustedAnchor.canSupplyManually === false, "the trusted anchor is the configured one", s.trustedAnchor);
+
+    // ---- create ledger and import
+    step("create the ledger and import a sample");
+    const created = await act("createLedger");
+    check(created.ok === true, "createLedger() ok", created);
+    s = await state();
+    check(s.ledger.verifier === ANCHOR && s.ledger.anchorTrust === "configured" && s.ledger.owner === TREASURY, "the ledger anchors to the configured ReportAnchor", s.ledger);
+    eq([s.ledger.payers, s.ledger.signers], [[TREASURY], [TREASURY]], "the connected wallet is the payer and the signer");
+    const imported = await act("useSample", { supplierName: "Kestrel Textiles Ltd", supplierWallet: SUPPLIER, lines: [{ id: "INV-E2E-1", amount: "2.50" }, { id: "INV-E2E-2", amount: "5.00" }] });
+    check(imported.ok === true && imported.summary.added === 2, "two invoices imported from the sample", imported);
+    s = await state();
+    eq(s.view.invoices.map((i) => [i.endToEndId, i.source, i.status, i.amount]), [["INV-E2E-1", "sample", "outstanding", "2500000"], ["INV-E2E-2", "sample", "outstanding", "5000000"]], "invoices are IMPORTED (source sample) and outstanding");
+
+    // ---- binding gate
+    step("a report can't be built until the paying wallet binds itself");
+    check((await act("refreshPayerBindings")).ok === true, "refreshPayerBindings() ok");
+    s = await state();
+    eq(s.payerBindings, { [TREASURY]: "unbound" }, "the payer reads as unbound on chain");
+    check(s.gates.buildReport.ok === false && s.gates.buildReport.code === "payer_not_bound", "the buildReport gate says payer_not_bound", s.gates.buildReport);
+    const refused = await act("buildReport");
+    check(refused.ok === false && refused.code === "payer_not_bound", "buildReport() is refused with payer_not_bound", refused);
+    eq(await count("eth_sendTransaction"), 0, "no transaction has been sent yet");
+
+    // ---- bind
+    step("bind the payer (one permanent transaction)");
+    const bq = await act("quoteBindPayer");
+    check(bq.ok && bq.quote.permanent === true && /PERMANENT/.test(bq.quote.lines.join(" ")) && /only this ledger/.test(bq.quote.lines.join(" ")), "the confirm text says PERMANENT and that the wallet serves only this ledger", bq.quote?.lines);
+    const bound = await act("bindPayer", { confirmed: true });
+    check(bound.ok === true, "bindPayer({ confirmed: true }) ok", bound);
+    s = await state();
+    eq(s.payerBindings, { [TREASURY]: "bound-here" }, "the payer is bound-here");
+    eq(sh("cast", ["call", ANCHOR, "ledgerOfPayer(address)(bytes32)", TREASURY, "--rpc-url", RPC]), s.ledger.ledgerId, "the chain agrees: ledgerOfPayer(treasury) is this ledger");
+    check(s.gates.buildReport.ok === true, "the buildReport gate is open now", s.gates.buildReport);
+
+    // ---- pay with reference
+    step("pay INV-E2E-1 with the invoice reference");
+    const pq = await act("quotePay", invoice(s, "INV-E2E-1").invoiceKey, { withReference: true });
+    check(pq.ok && pq.quote.realFunds === true && /real QUSDC/.test(pq.quote.lines[0]) && pq.quote.amount === "2500000", "the quote says real QUSDC and 2.50", pq.quote?.lines);
+    const paid1 = await act("payWithReference", invoice(s, "INV-E2E-1").invoiceKey, { confirmed: true });
+    check(paid1.ok === true && paid1.settledByReference === true, "payWithReference() ok, settled by reference", paid1);
+    s = await state();
+    const inv1 = invoice(s, "INV-E2E-1");
+    check(inv1.status === "settled" && inv1.allocations.length === 1 && inv1.allocations[0].label === "CHAIN", "INV-E2E-1 is settled by a CHAIN reference with no signature", inv1);
+    const tx1 = s.view.events.find((e) => e.txHash === paid1.txHash);
+    check(tx1 && tx1.referencedInvoice === inv1.invoiceKey && tx1.status !== "unallocated", "the transfer appears in the ledger as referencing INV-E2E-1", tx1);
+    eq((sh("cast", ["tx", paid1.txHash, "input", "--rpc-url", RPC]).length - 2) / 2, 88, "on chain the payment's calldata is 88 bytes (transfer + RWFT tag + UETR)");
+    eq(sh("cast", ["call", QUSDC, "balanceOf(address)(uint256)", SUPPLIER, "--rpc-url", RPC]).split(" ")[0], "2500000", "the supplier holds 2.50 QUSDC");
+
+    // ---- pay plain
+    step("pay INV-E2E-2 plainly (no reference): it is only a hint until signed");
+    const paid2 = await act("payPlain", invoice(s, "INV-E2E-2").invoiceKey, "5000000", { confirmed: true });
+    check(paid2.ok === true, "payPlain() ok", paid2);
+    s = await state();
+    check(invoice(s, "INV-E2E-2").status !== "settled", "INV-E2E-2 is NOT settled by a plain transfer", invoice(s, "INV-E2E-2"));
+    eq((sh("cast", ["tx", paid2.txHash, "input", "--rpc-url", RPC]).length - 2) / 2, 68, "on chain the plain payment's calldata is 68 bytes (no reference)");
+    eq(sh("cast", ["call", QUSDC, "balanceOf(address)(uint256)", SUPPLIER, "--rpc-url", RPC]).split(" ")[0], "7500000", "the supplier holds 7.50 QUSDC");
+
+    // ---- sign
+    step("sign an allocation of the plain transfer to INV-E2E-2 (EIP-712 through the wallet)");
+    const ev2 = s.view.events.find((e) => e.txHash === paid2.txHash);
+    const inv2 = invoice(s, "INV-E2E-2");
+    const pre = await act("precheck", inv2.invoiceKey, ev2.eventKey, "5000000");
+    check(pre.ok === true, "precheck() accepts it without signing", pre);
+    eq(await count("eth_signTypedData_v4"), 0, "nothing has been signed yet");
+    const signed = await act("allocate", inv2.invoiceKey, ev2.eventKey, "5000000");
+    check(signed.ok === true, "allocate() ok", signed);
+    eq(await count("eth_signTypedData_v4"), 1, "the wallet was asked for exactly one typed-data signature");
+    s = await state();
+    const inv2b = invoice(s, "INV-E2E-2");
+    check(inv2b.status === "settled" && inv2b.allocations.length === 1 && inv2b.allocations[0].label === "SIGNER" && inv2b.allocations[0].signer === TREASURY, "INV-E2E-2 is settled by a SIGNER allocation from the treasury", inv2b);
+
+    // ---- build, anchor, verify
+    step("build the report, anchor it, and verify it live");
+    const built = await act("buildReport");
+    check(built.ok === true && built.draft.seq === 1 && built.draft.prevReportHash === null && built.draft.invoices === 2 && built.draft.transfers === 2, "buildReport() ok: seq 1, 2 invoices, 2 transfers", built);
+    const anchored = await act("anchor");
+    check(anchored.ok === true, "anchor() ok", anchored);
+    s = await state();
+    check(s.anchoring.status === "anchored" && s.anchoring.records.length === 1, "the workspace says anchored", s.anchoring);
+    eq(sh("cast", ["call", ANCHOR, "anchorOf(bytes32,uint64)(bytes32)", s.ledger.ledgerId, "1", "--rpc-url", RPC]), built.draft.hash, "the chain stores the report hash at seq 1");
+    check(s.verification.status === "done" && s.verification.result.verdict === "valid", "the in-browser verification is VALID", { verdict: s.verification.result?.verdict, checks: s.verification.result?.checks?.map((c) => `${c.id}:${c.status}`) });
+    eq(s.verification.result.statuses.map((x) => [x.invoice, x.status, x.label]), [["INV-E2E-1", "settled", "CHAIN"], ["INV-E2E-2", "settled", "SIGNER"]], "result: INV-E2E-1 settled CHAIN, INV-E2E-2 settled SIGNER");
+    eq(s.rpcSources.used >= 1 && s.rpcSources.total >= 1, true, "the page reports which RPC sources it used");
+
+    // ---- operation phases
+    step("the operations walked their phases");
+    const phases = await page.evaluate(() => window.__e2e.phases);
+    const seq = (kind) => phases.filter((p) => p.split(":")[1] === kind).map((p) => p.split(":")[2]);
+    for (const kind of ["bind-payer", "pay", "anchor"]) {
+      const got = seq(kind);
+      // an anchor is re-verified after it confirms (verifying); a payment or binding is re-read (reading-chain)
+      const want = ["working", "confirming-in-wallet", "broadcast", "waiting-confirmations", kind === "anchor" ? "verifying" : "reading-chain"];
+      check(want.every((p) => got.includes(p)) && got.at(-1) === "done", `${kind}: ${got.join(" > ")}`, got);
+    }
+    eq(await count("eth_sendTransaction"), 4, "the wallet was asked to send exactly 4 transactions (bind, pay, pay, anchor)");
+
+    // ---- the separate verifier program
+    step("the report built in the browser, checked by the separate read-only verifier");
+    const text = await page.evaluate(() => window.__e2e.reportText());
+    check(typeof text === "string" && text.length > 100, "the page produced the report text");
+    const reportFile = join(work, "report.json");
+    writeFileSync(reportFile, text);
+    sh("pnpm", ["--filter", "remitweft-verify", "--silent", "build"], { cwd: ROOT });
+    const verifier = join(ROOT, "packages/verify/dist/cli.mjs");
+    const runVerifier = (file, anchor) => {
+      try {
+        return { code: 0, out: sh("node", [verifier, file, "--rpc", RPC, "--anchor", anchor, "--no-color"]) };
+      } catch (e) {
+        return { code: e.status, out: `${e.stdout ?? ""}${e.stderr ?? ""}`.trim() };
+      }
+    };
+    const good = runVerifier(reportFile, ANCHOR);
+    check(good.code === 0 && /\bVALID\b/.test(good.out.split("\n").at(-1)), "verifier: VALID, exit 0", good);
+    const tampered = JSON.parse(text);
+    tampered.batches[0].instructions[0].amount = "1";
+    writeFileSync(join(work, "tampered.json"), JSON.stringify(tampered, null, 2));
+    const bad = runVerifier(join(work, "tampered.json"), ANCHOR);
+    check(bad.code === 1 && /\bINVALID\b/.test(bad.out.split("\n").at(-1)), "verifier: a tampered copy is INVALID, exit 1", bad);
+    const wrongRegistry = runVerifier(reportFile, "0x00000000000000000000000000000000000000ee");
+    check(wrongRegistry.code === 1 && /wrong_verifier/.test(wrongRegistry.out), "verifier: trusting a different registry fails with wrong_verifier, exit 1", wrongRegistry);
+
+    // ---- no uncaught errors in the page
+    step("the page raised no uncaught errors");
+    check(problems.length === 0, "no page errors or console errors", problems);
+  } finally {
+    await browser.close();
+  }
+
+  say("");
+  say("================================================================================");
+  say(`E2E PASS: ${passed} checks (local anvil, chain id 1990; nothing real was touched)`);
+  say(`  ReportAnchor  ${ANCHOR}`);
+  say(`  work files    ${work}`);
+}
+
+main().then(
+  () => process.exit(0),
+  (e) => {
+    say("");
+    say(`E2E FAIL: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  },
+);

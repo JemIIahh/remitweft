@@ -62,6 +62,10 @@ Each paying wallet binds itself to its ledger once, permanently, with `bindPayer
 
 The verifier is `remitweft-verify` (packages/verify), called from `src/engine/verifier.ts`, a thin adapter: it passes the trusted anchor and maps the result to plain sentences. Plain sentences for codes come from the verifier's own table (`CODE_PLAIN`).
 
+## Browser E2E against a local chain
+
+`pnpm --filter @remitweft/web e2e:chain` (not part of `test`). Needs anvil, cast and forge on PATH. It starts anvil (chain id 1990) with MockQUSDC at the pinned QUSDC address and a fresh ReportAnchor (the same setup as `scripts/rehearsal/run.sh`), starts the dev server with `VITE_RPC_URLS` and `VITE_ANCHOR_ADDRESS` pointing at them, and opens `e2e/chain/harness.html` in headless Chromium (`playwright-core`; set `E2E_CHROMIUM=/path/to/chrome` to pick a browser). A small EIP-1193 shim stands in for the wallet and forwards to anvil, which signs for its public dev account. The runner drives the real workspace actions: connect, create ledger, import sample, report refused while the payer is unbound, bind payer, pay with reference (CHAIN), pay plain, sign (SIGNER), build, anchor, verify VALID; then the separate `remitweft-verify` program re-checks the browser's report (VALID; a tampered copy INVALID; another registry `wrong_verifier`). Only public anvil keys and a local node are involved; processes it starts are stopped by exact PID.
+
 ## Tests
 
 `pnpm --filter @remitweft/web test` runs vitest with a fake EIP-1193 wallet and a fake QIE chain (`src/workspace/fake-qie.ts`, test support only). Nothing talks to a network and no test moves funds.
