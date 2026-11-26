@@ -4,6 +4,7 @@
 // could not be carried out is "unknown". Either one reads correctly.
 
 import type { VerifyCheck, VerifyReport } from "../engine";
+import { CLI_RUNNER } from "./copy";
 
 export type Verdict = "valid" | "invalid" | "undetermined";
 export type CheckStatus = "pass" | "fail" | "skip" | "unknown";
@@ -96,7 +97,8 @@ const short = (hash: string | null | undefined) => (hash ? `${hash.slice(0, 18)}
  * mode, one line a check, and the verdict last. Built from a real run, never written by hand.
  */
 export function terminalLines(report: Pick<VerifyReport, "ok" | "checks" | "mode"> & { verdict?: string; reportHash?: string | null }, file = "./report.json"): TerminalLine[] {
-  const out: TerminalLine[] = [{ tone: "prompt", text: `remitweft-verify ${file}` }];
+  // A local fixture is checked against the recorded chain file that goes with it.
+  const out: TerminalLine[] = [{ tone: "prompt", text: `${CLI_RUNNER} ${file}${report.mode === "local-fixture" ? " --fixture ./chain.json" : ""}` }];
   if (report.mode === "local-fixture") out.push({ tone: "banner", text: "LOCAL FIXTURE: chain facts below come from a recorded file, not QIE mainnet." });
   out.push({ tone: "dim", text: `Report hash  ${short(report.reportHash)}` });
   out.push({ tone: "dim", text: `Mode         ${report.mode}` });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { engine } from "../engine";
-import { LIMITS } from "./copy";
+import { CLI_COMMAND, CLI_FIXTURE_COMMAND, CLI_HINT, CLI_PUBLISHED, CLI_RUNNER, LIMITS } from "./copy";
 import { countChecks, limitLines, terminalLines, verdictOf } from "./verify";
 
 const check = (status: string, extra: object = {}) => ({ id: status, title: `A ${status} check`, status: status as "pass", plain: "", ...extra });
@@ -58,7 +58,7 @@ describe("terminalLines", () => {
   it("prints a real run as the command line does: banner, hash, a line a check, the verdict last", async () => {
     const session = await engine.open("S6");
     const lines = terminalLines(await session.verify());
-    expect(lines[0]).toEqual({ tone: "prompt", text: "remitweft-verify ./report.json" });
+    expect(lines[0]).toEqual({ tone: "prompt", text: `${CLI_RUNNER} ./report.json --fixture ./chain.json` });
     expect(lines[1]?.tone).toBe("banner");
     expect(lines[1]?.text).toContain("LOCAL FIXTURE");
     expect(lines.filter((l) => l.word === "PASS").length).toBeGreaterThan(3);
@@ -73,5 +73,17 @@ describe("terminalLines", () => {
     expect(failed.some((l) => /[a-z]+_[a-z_]+/.test(l.text))).toBe(true);
     expect(lines.at(-1)?.tone).toBe("verdict-invalid");
     expect(lines.at(-1)?.text).toMatch(/^INVALID: \d+ checks? failed$/);
+  });
+});
+
+describe("the command line the pages print", () => {
+  it("is the from-source command until the package is published, with its hint", () => {
+    expect(CLI_PUBLISHED).toBe(false);
+    expect(CLI_RUNNER).toBe("pnpm verify");
+    expect(CLI_COMMAND).toBe("pnpm verify ./report.json");
+    expect(CLI_HINT).toBe("From a clone of the repository.");
+  });
+  it("gives a fixture its chain file, from the pair that ships with the repository", () => {
+    expect(CLI_FIXTURE_COMMAND).toBe("pnpm verify fixtures/local/s3-signed.report.json --fixture fixtures/local/s3-signed.chain.json");
   });
 });

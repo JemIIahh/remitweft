@@ -32,8 +32,30 @@ export function eventStatusInfo(e: Pick<EventView, "status" | "ambiguous" | "can
 
 export type CellKind = "empty" | "hint" | "allocated" | "displaced";
 
-/** A signed allocation that no longer counts: a chain reference now wins its place (SPEC 6.2). */
-export const isDisplaced = (a: Pick<AllocationView, "conflict">) => a.conflict === "reference_displaced";
+/**
+ * A signed allocation that no longer counts (SPEC 6.2). Whatever the reason, it is shown, left out
+ * of every total, and makes a report invalid until the treasury withdraws it.
+ */
+export const isDisplaced = (a: Pick<AllocationView, "conflict">) => a.conflict !== undefined && a.conflict !== null;
+
+/** Why it no longer counts: a chain reference won its place, or the signatures together run over a cap. */
+export type ConflictKind = "reference_displaced" | "over_cap" | "other";
+
+export function conflictOf(a: Pick<AllocationView, "conflict">): ConflictKind | null {
+  const c = a.conflict as string | undefined | null;
+  if (c === undefined || c === null) return null;
+  return c === "reference_displaced" || c === "over_cap" ? c : "other";
+}
+
+export const CONFLICT_WORD: Record<ConflictKind, string> = { reference_displaced: "Displaced", over_cap: "Over the cap", other: "Not counted" };
+
+export const CONFLICT_TEXT: Record<ConflictKind, string> = {
+  reference_displaced:
+    "This signature no longer counts. A payment that carries a reference in its own calldata names its invoice, and the chain's word wins over a signer's. It is left out of every total, and a report that still holds it is invalid until it is withdrawn.",
+  over_cap:
+    "This signature does not fit. Together with the others it would assign more than the transfer carries, or more than the invoice is for. It is left out of every total, and a report that still holds it is invalid until it is withdrawn.",
+  other: "This signature is not counted. It is left out of every total, and a report that still holds it is invalid until it is withdrawn.",
+};
 
 export interface CellState {
   kind: CellKind;

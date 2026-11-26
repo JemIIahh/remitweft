@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { EventView, InvoiceView, LedgerView } from "@remitweft/core";
 import { formatQusdc, ratio, shortHex } from "../../lib/format";
-import { cellState, eventStatusInfo, invoiceEvidenceLabel, isDisplaced } from "../../lib/status";
+import { CONFLICT_WORD, cellState, conflictOf, eventStatusInfo, invoiceEvidenceLabel, isDisplaced } from "../../lib/status";
 import { useScrollCue } from "../../lib/useScrollCue";
 import { Amount, CodePill, EvidenceChip, ICON_BUTTON, Icon, Micro, StatusChip } from "../ui";
 import { WeaveCanvas, type WeaveBuilder } from "../WeaveCanvas";
@@ -214,7 +214,7 @@ export function LedgerBoard({ view, flash, rejection, onInvoice, onEvent, onPair
                 const aria = refused
                   ? `${pair}: refused, ${rejection?.code}. Open details.`
                   : cs.kind === "displaced"
-                    ? `${pair}: a signed allocation here was displaced by a chain reference and counts for nothing. Open it to withdraw.`
+                    ? `${pair}: a signed allocation here is not counted (${CONFLICT_WORD[conflictOf(cs.displaced[0] ?? {}) ?? "other"].toLowerCase()}). Open it to withdraw.`
                     : cs.kind === "allocated"
                       ? `${pair}: ${formatQusdc(cs.amount)} QUSDC assigned, ${cs.labels.join(" and ")}${cs.displaced.length > 0 ? ", and a displaced signature to withdraw" : ""}. Open evidence.`
                     : cs.kind === "hint"
@@ -245,7 +245,7 @@ export function LedgerBoard({ view, flash, rejection, onInvoice, onEvent, onPair
                       ) : cs.kind === "displaced" ? (
                         <span className="flex items-center gap-1.5 font-mono text-[10px] tracking-[0.1em] whitespace-nowrap text-bad uppercase">
                           <Icon name="cross" size={12} />
-                          Displaced
+                          {CONFLICT_WORD[conflictOf(cs.displaced[0] ?? {}) ?? "other"]}
                         </span>
                       ) : cs.kind === "allocated" ? (
                         <span className="flex items-center gap-2 whitespace-nowrap">
@@ -256,7 +256,7 @@ export function LedgerBoard({ view, flash, rejection, onInvoice, onEvent, onPair
                           {cs.displaced.length > 0 ? (
                             <span className="flex items-center gap-1 font-mono text-[10px] tracking-[0.1em] text-bad uppercase">
                               <Icon name="cross" size={11} />
-                              <span className="max-sm:hidden">Displaced</span>
+                              <span className="max-sm:hidden">{CONFLICT_WORD[conflictOf(cs.displaced[0] ?? {}) ?? "other"]}</span>
                             </span>
                           ) : null}
                         </span>

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { CHAIN_ID, QUSDC, type AllocationView, type EventView, type InvoiceView, type LedgerView } from "@remitweft/core";
 import type { SessionInfo } from "../engine";
 import { checksum, formatQusdc, shortHex, splitEventKey } from "../lib/format";
-import { cellState, eventStatusInfo, invoiceEvidenceLabel, invoiceStatusInfo, isDisplaced } from "../lib/status";
+import { CONFLICT_TEXT, cellState, conflictOf, eventStatusInfo, invoiceEvidenceLabel, invoiceStatusInfo, isDisplaced } from "../lib/status";
 import { DisplacedChip } from "./ledger/cards";
 import type { AllocatePreset, DrawerTarget } from "../state/useLedger";
 import { Amount, DialogHead, DotChip, EvidenceChip, Fact, Hash, Icon, MICRO, Notice, PRIMARY, PRIMARY_SM, SECONDARY_SM, StatusChip, useDialog } from "./ui";
@@ -66,16 +66,14 @@ function AllocationCard({ a, view, info, onWithdraw }: { a: AllocationView; view
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="flex flex-wrap items-center gap-2">
           <EvidenceChip kind={a.label} className={displaced ? "line-through decoration-bad" : ""} />
-          {displaced ? <DisplacedChip /> : null}
+          {displaced ? <DisplacedChip kind={conflictOf(a) ?? "other"} /> : null}
         </span>
         <span className={`text-lg font-medium tracking-[-0.02em] ${displaced ? "text-muted line-through decoration-bad" : "text-bone"}`}>
           <Amount units={a.amount} />
         </span>
       </div>
       {displaced ? (
-        <p className="text-[13.5px] leading-relaxed text-bone/90">
-          This signature no longer counts. A payment that carries a reference in its own calldata names its invoice, and the chain's word wins over a signer's. It is left out of every total, and a report that still holds it is invalid until it is withdrawn.
-        </p>
+        <p className="text-[13.5px] leading-relaxed text-bone/90">{CONFLICT_TEXT[conflictOf(a) ?? "other"]}</p>
       ) : (
         <p className="text-[13.5px] leading-relaxed text-bone/80">{howLinked(a, inv?.endToEndId ?? "the invoice")}</p>
       )}
@@ -335,7 +333,7 @@ function PairBody({ inv, ev, view, info, onOpen, onAllocate, onWithdraw }: { inv
         </Section>
       ) : null}
       {cs.displaced.length > 0 ? (
-        <Section title="Displaced by a chain reference" aside={<DisplacedChip count={cs.displaced.length} />}>
+        <Section title={conflictOf(cs.displaced[0] ?? {}) === "reference_displaced" ? "Displaced by a chain reference" : "Signed, and not counted"} aside={<DisplacedChip count={cs.displaced.length} kind={conflictOf(cs.displaced[0] ?? {}) ?? "other"} />}>
           <ul className="grid grid-cols-1 gap-3">
             {cs.displaced.map((a, i) => (
               <AllocationCard key={i} a={a} view={view} info={info} onWithdraw={onWithdraw} />

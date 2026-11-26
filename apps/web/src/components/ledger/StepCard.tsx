@@ -1,6 +1,7 @@
 import { STEPS, type ActionKind } from "../../judge/steps";
 import { stepMessage } from "../../judge/story";
-import { CLI_COMMAND } from "../../lib/copy";
+import { useNavigate } from "react-router-dom";
+import { CLI_FIXTURE_COMMAND, CLI_HINT } from "../../lib/copy";
 import type { Ledger } from "../../state/useLedger";
 import { CodePill, CopyButton, Icon, Micro, PRIMARY, type IconName } from "../ui";
 
@@ -10,7 +11,7 @@ const ACTION_ICON: Record<ActionKind, IconName> = {
   "sign-a": "pen",
   "inspect-p": "arrow",
   tamper: "sliders",
-  download: "download",
+  "verify-bundled": "shield",
 };
 
 /**
@@ -18,7 +19,11 @@ const ACTION_ICON: Record<ActionKind, IconName> = {
  * thing to do. What it says follows the ledger: "50.00 received. 50.00 still owed." becomes
  * "INV-A is settled." once the signer has signed, and "Refused." when the rules stop something.
  */
+/** The bundled fixture that records the judge path's signed scenario, with its chain file. */
+const BUNDLED_TWIN = "s3-signed";
+
 export function StepCard({ ledger: w }: { ledger: Ledger }) {
+  const navigate = useNavigate();
   const { step, view, stepIndex } = w;
   const next = STEPS[stepIndex + 1];
 
@@ -45,8 +50,8 @@ export function StepCard({ ledger: w }: { ledger: Ledger }) {
         w.scrollToVerify();
         w.setPulseTamper(Date.now());
         break;
-      case "download":
-        w.downloadReport();
+      case "verify-bundled":
+        navigate(`/app/verify?fixture=${BUNDLED_TWIN}`);
         break;
     }
   };
@@ -91,19 +96,22 @@ export function StepCard({ ledger: w }: { ledger: Ledger }) {
         </ol>
       ) : null}
 
-      {step.action === "download" ? (
-        <div className="mt-5 flex items-center justify-between gap-2 rounded-xl border border-ink/20 py-1.5 pr-1.5 pl-3.5">
-          <code translate="no" className="min-w-0 truncate font-mono text-[11.5px]">
-            <span aria-hidden="true" className="text-chain">
-              ${" "}
-            </span>
-            {CLI_COMMAND}
-          </code>
-          <CopyButton value={CLI_COMMAND} label="the command" />
+      {step.action === "verify-bundled" ? (
+        <div className="mt-5 grid grid-cols-1 gap-2">
+          <div className="flex items-start justify-between gap-2 rounded-xl border border-ink/20 py-2 pr-1.5 pl-3.5">
+            <code translate="no" data-testid="step-command" className="min-w-0 py-1 font-mono text-[11.5px] leading-relaxed break-all">
+              <span aria-hidden="true" className="text-chain">
+                ${" "}
+              </span>
+              {CLI_FIXTURE_COMMAND}
+            </code>
+            <CopyButton value={CLI_FIXTURE_COMMAND} label="the command" />
+          </div>
+          {CLI_HINT ? <p className="text-[12.5px] leading-relaxed text-ink/65">{CLI_HINT}</p> : null}
         </div>
       ) : null}
 
-      <div className="pt-7">
+      <div className="pt-7 pb-6">
         <button
           type="button"
           data-testid="step-cta"

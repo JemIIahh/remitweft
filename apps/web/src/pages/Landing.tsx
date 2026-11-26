@@ -4,7 +4,6 @@ import { FactBlocks } from "../components/FactBlocks";
 import { HeroBoard } from "../components/landing/HeroBoard";
 import { Ticker } from "../components/landing/Ticker";
 import { Wordmark } from "../components/Mark";
-import { StillWeave } from "../components/StillWeave";
 import { H2, Icon, Micro, PILL_SM, PRIMARY, SECONDARY } from "../components/ui";
 import { VerifyTerminal } from "../components/VerifyTerminal";
 import { LIMITS, NO_GATEWAY, RULE } from "../lib/copy";
@@ -48,9 +47,7 @@ function TopBar() {
 
 function Hero() {
   return (
-    <section aria-labelledby="hero-title" className="relative isolate flex min-h-svh flex-col">
-      {/* The cloth carries on, faintly, behind the words: the whole hero is on the loom. */}
-      <StillWeave name="veil" className="pointer-events-none absolute top-0 right-0 -z-10 h-[26rem] w-[72%] [mask-image:linear-gradient(to_bottom,transparent_22%,black_96%)] max-lg:hidden" />
+    <section aria-labelledby="hero-title" className="flex min-h-svh flex-col">
       <TopBar />
       <div className="grid grid-cols-1 gap-x-12 gap-y-7 px-4 pt-8 pb-9 sm:px-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] lg:items-end lg:pt-7 lg:pb-9">
         <div>

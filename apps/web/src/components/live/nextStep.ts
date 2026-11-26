@@ -43,7 +43,7 @@ export function nextStep(state: WorkspaceState): NextStep {
     const first = state.displaced[0];
     return {
       id: "displaced",
-      head: state.displaced.length === 1 ? "A signature was displaced." : `${state.displaced.length} signatures were displaced.`,
+      head: state.displaced.length === 1 ? "A signature no longer counts." : `${state.displaced.length} signatures no longer count.`,
       body: first?.plain ?? "A payment that names its own invoice wins over a signer's word. Withdraw the signature it displaced.",
       code: "reference_displaced",
       action: { kind: "withdraw", label: "Withdraw it" },

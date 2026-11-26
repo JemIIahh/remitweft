@@ -1,6 +1,6 @@
 import type { ScenarioId } from "../engine";
 
-export type ActionKind = "inspect-transfer" | "double-assign" | "sign-a" | "inspect-p" | "tamper" | "download";
+export type ActionKind = "inspect-transfer" | "double-assign" | "sign-a" | "inspect-p" | "tamper" | "verify-bundled";
 
 export interface JudgeStep {
   n: number;
@@ -76,9 +76,9 @@ export const STEPS: JudgeStep[] = [
     dock: "Verify",
     title: "Verify it yourself.",
     muted: "No wallet, no key, no gas.",
-    text: "Anyone can re-check this report against QIE with one command.",
-    cta: "Download report.json",
-    action: "download",
+    text: "Anyone can run the same checks: in the browser, or with one command from a clone of the repository.",
+    cta: "Verify the bundled report",
+    action: "verify-bundled",
     autoVerify: true,
   },
 ];

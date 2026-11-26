@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type PointerEvent } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { CHAIN_ID, QUSDC } from "@remitweft/core";
-import { ANCHOR_NOT_DEPLOYED, anchorAddress } from "../../lib/anchor";
+import { ANCHOR_NOT_DEPLOYED, TRUST_MEANING, TRUST_WORD, trustedAnchor, type TrustedAnchorInfo } from "../../lib/anchor";
 import { checksum, shortHex } from "../../lib/format";
 import { ImportDialog } from "../ImportDialog";
 import { Wordmark } from "../Mark";
@@ -106,14 +106,14 @@ function WalletPill({ shell }: { shell: Shell }) {
   );
 }
 
-/** Pinned under the links: the facts every page stands on. They are constants, not live readings. */
-function Pinned() {
-  const anchor = anchorAddress();
-  const rows: Array<[string, string]> = [
-    ["Chain id", String(CHAIN_ID)],
-    ["Token", `QUSDC ${shortHex(checksum(QUSDC), 4, 4)}`],
-    ["Anchor", anchor ? shortHex(checksum(anchor), 4, 4) : ANCHOR_NOT_DEPLOYED],
-  ];
+const ANCHOR_DOT: Record<TrustedAnchorInfo["trust"], string> = { pinned: "bg-chain", configured: "bg-chain", "user-supplied": "bg-hint", none: "bg-dim" };
+
+/**
+ * Pinned under the links: the facts every page stands on. They are constants, not live readings.
+ * The anchor is the registry this build trusts (or, on a live ledger, the one that ledger is
+ * anchored to), with how it is trusted; until there is one it says "not deployed yet".
+ */
+function Pinned({ anchor }: { anchor: TrustedAnchorInfo }) {
   return (
     <div className={`grid grid-cols-1 shrink-0 gap-2.5 border-t border-line px-3 pt-4 ${FADE} lg:rail:pointer-events-none lg:rail:opacity-0`}>
       <p className={`${MICRO} flex items-center gap-2 whitespace-nowrap`}>
@@ -121,7 +121,12 @@ function Pinned() {
         QIE mainnet
       </p>
       <dl className="grid grid-cols-1 gap-1.5">
-        {rows.map(([k, v]) => (
+        {(
+          [
+            ["Chain id", String(CHAIN_ID)],
+            ["Token", `QUSDC ${shortHex(checksum(QUSDC), 4, 4)}`],
+          ] as const
+        ).map(([k, v]) => (
           <div key={k} className="flex items-baseline justify-between gap-3 whitespace-nowrap">
             <dt className="text-[13px] text-muted">{k}</dt>
             <dd className="font-mono text-[11.5px] text-bone" translate="no">
@@ -129,6 +134,14 @@ function Pinned() {
             </dd>
           </div>
         ))}
+        <div className="flex items-baseline justify-between gap-3 whitespace-nowrap" data-testid="pinned-anchor" data-trust={anchor.trust} title={`${TRUST_WORD[anchor.trust]}. ${TRUST_MEANING[anchor.trust]}`}>
+          <dt className="text-[13px] text-muted">Anchor</dt>
+          <dd className="flex items-center gap-1.5 font-mono text-[11.5px] text-bone" translate="no">
+            <span aria-hidden="true" className={`size-1.5 rounded-full ${ANCHOR_DOT[anchor.trust]}`} />
+            <span className="sr-only">{TRUST_WORD[anchor.trust]}: </span>
+            {anchor.address ? shortHex(checksum(anchor.address), 4, 4) : ANCHOR_NOT_DEPLOYED}
+          </dd>
+        </div>
       </dl>
     </div>
   );
@@ -155,6 +168,7 @@ export function AppShell() {
   const [mode, setMode] = useState<ShellMode>("none");
   const [importOpen, setImportOpen] = useState(false);
   const [walletOpen, setWalletOpen] = useState(false);
+  const [anchor, setAnchor] = useState<TrustedAnchorInfo | null>(null);
   const importHandler = useRef<ImportHandler | null>(null);
   const wantImport = useRef(false);
   const wallet = useWallet();
@@ -177,7 +191,7 @@ export function AppShell() {
     }
   }, [navigate]);
   const openWallet = useCallback(() => setWalletOpen(true), []);
-  const shell = useMemo<Shell>(() => ({ mode, setMode, setImportHandler, openImport, wallet, openWallet }), [mode, setImportHandler, openImport, wallet, openWallet]);
+  const shell = useMemo<Shell>(() => ({ mode, setMode, setImportHandler, openImport, wallet, openWallet, setAnchor }), [mode, setImportHandler, openImport, wallet, openWallet]);
 
   const toggle = useCallback(() => setRail(!sidebarStore.getSnapshot()), []);
   useEffect(() => {
@@ -268,7 +282,7 @@ export function AppShell() {
             <span className="sr-only">Menu</span>
             <Icon name={open ? "cross" : "menu"} size={20} />
           </button>
-          <div className="lg:hidden lg:rail:block">
+          <div className="lg:hidden lg:rail:block lg:rail:[animation:page-in_0.2s_ease-out_both] lg:motion-reduce:rail:[animation:none]">
             <Link to="/" className="flex min-h-10 items-center rounded-lg" aria-label="RemitWeft, home">
               <Wordmark compact />
             </Link>
@@ -326,12 +340,14 @@ export function AppShell() {
               ))}
             </nav>
           </div>
-          <Pinned />
+          <Pinned anchor={anchor ?? trustedAnchor()} />
         </aside>
 
         <main id="main" {...(open ? ({ inert: "" } as object) : {})} className="min-w-0 border-line px-4 pt-8 pb-16 sm:px-8 lg:col-start-2 lg:row-start-2 lg:border-l">
           <div className="mx-auto w-full max-w-[1320px]">
-            <Outlet />
+            <div key={pathname} className="page-in">
+              <Outlet />
+            </div>
             <footer className="mt-20 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-line pt-5 text-[13px] text-muted">
               <Link to="/app/how-it-works" className="inline-flex min-h-10 items-center transition-colors hover:text-bone motion-reduce:transition-none">
                 How it works
@@ -347,11 +363,14 @@ export function AppShell() {
         {tip === null ? null : (
           <div
             aria-hidden="true"
+            data-testid="sidebar-tip"
+            data-side={tip.side}
+            key={`${tip.label ?? "toggle"}-${tip.top}`}
             style={{ left: tip.left, top: tip.top }}
-            className={`pointer-events-none fixed z-50 flex items-center gap-2.5 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-[13px] whitespace-nowrap text-bone shadow-lg shadow-black/50 ${tip.side === "right" ? "-translate-y-1/2" : ""}`}
+            className="tip pointer-events-none fixed z-50 flex items-center gap-2.5 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-[13px] whitespace-nowrap text-bone shadow-lg shadow-black/50"
           >
             {tip.label ?? (rail ? "Show sidebar" : "Hide sidebar")}
-            {tip.label === null ? <span className="font-mono text-[11px] text-muted">{shortcutText()}</span> : null}
+            {tip.label === null ? <kbd className="rounded border border-line bg-ink px-1.5 py-0.5 font-mono text-[10.5px] text-muted">{shortcutText()}</kbd> : null}
           </div>
         )}
 

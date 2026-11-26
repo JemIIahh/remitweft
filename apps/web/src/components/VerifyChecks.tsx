@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { InvoiceStatus } from "@remitweft/core";
 import type { TamperKind, VerifyCheck, VerifyReport } from "../engine";
-import { CLI_COMMAND } from "../lib/copy";
+import { CLI_COMMAND, CLI_FIXTURE_COMMAND, CLI_HINT } from "../lib/copy";
 import { invoiceStatusInfo } from "../lib/status";
 import { VERDICT_WORD, checkStatus, countChecks, limitLines, verdictOf, type CheckStatus, type Verdict } from "../lib/verify";
 import { CodePill, CopyButton, EvidenceChip, Icon, MICRO, Micro, PRIMARY_SM, SECONDARY_SM, Skeleton, StatusChip, type IconName } from "./ui";
@@ -353,23 +353,32 @@ export function TamperCards({ active, disabled, hasSigned, pulse, onTamper }: { 
   );
 }
 
-/** Run it on your own machine: the command, and the report to run it on. */
-export function CliCard({ onDownload, downloadNote }: { onDownload?: (() => void) | undefined; downloadNote?: string }) {
+/**
+ * Run it on your own machine: the command, and the report to run it on. For a local fixture the
+ * command names the chain file too, and the card says why a report made in the browser cannot be
+ * checked anywhere else.
+ */
+export function CliCard({ onDownload, downloadNote, fixture = false }: { onDownload?: (() => void) | undefined; downloadNote?: string; fixture?: boolean }) {
+  const command = fixture ? CLI_FIXTURE_COMMAND : CLI_COMMAND;
   return (
     <div className="grid grid-cols-1 gap-3 rounded-2xl border border-line bg-panel p-4 sm:p-5" data-testid="cli-card">
       <div className="grid grid-cols-1 gap-1.5">
         <Micro marker>Run it on your machine</Micro>
         <p className="text-[13px] leading-relaxed text-muted">Read-only. No wallet, no key, no gas.</p>
       </div>
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-ink py-1.5 pr-1.5 pl-3.5">
-        <code translate="no" className="min-w-0 truncate font-mono text-[12.5px] text-bone">
+      <div className="flex items-start justify-between gap-2 rounded-xl border border-line bg-ink py-2 pr-1.5 pl-3.5">
+        <code translate="no" data-testid="cli-command" className="min-w-0 py-1 font-mono text-[12px] leading-relaxed break-all text-bone">
           <span aria-hidden="true" className="text-chain">
             ${" "}
           </span>
-          {CLI_COMMAND}
+          {command}
         </code>
-        <CopyButton value={CLI_COMMAND} label="the command" />
+        <CopyButton value={command} label="the command" />
       </div>
+      <p className="text-[12.5px] leading-relaxed text-muted">
+        {CLI_HINT ? `${CLI_HINT} ` : ""}
+        {fixture ? "A local fixture is checked against the recorded chain file that goes with it." : "It reads QIE mainnet itself."}
+      </p>
       {onDownload ? (
         <button type="button" className={`${SECONDARY_SM} w-fit`} onClick={onDownload} data-testid="download-report">
           <Icon name="download" size={13} />

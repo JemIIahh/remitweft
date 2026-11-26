@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { engine } from "../engine";
-import { CLI_COMMAND } from "../lib/copy";
+import { CLI_COMMAND, CLI_HINT } from "../lib/copy";
 import { terminalLines, type TerminalLine } from "../lib/verify";
 import { CopyButton, Icon, Micro, SEGMENT, SEGMENTS } from "./ui";
 import { prefersReducedMotion } from "./WeaveCanvas";
@@ -126,6 +126,7 @@ export function VerifyTerminal({ className = "" }: { className?: string }) {
       <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2.5 sm:px-5">
         <code translate="no" className="min-w-0 truncate font-mono text-[12px] text-muted">
           <span className="text-chain">$</span> {CLI_COMMAND}
+          {CLI_HINT ? <span className="font-sans text-[12.5px] text-muted max-sm:hidden"> · {CLI_HINT.replace(/\.$/, "").toLowerCase()}</span> : null}
         </code>
         <CopyButton value={CLI_COMMAND} label="the command" />
       </div>

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { EventView, EvidenceLabel, InvoiceView, LedgerView } from "@remitweft/core";
 import { formatQusdc, plural, shortHex } from "../../lib/format";
-import { eventStatusInfo, invoiceEvidenceLabel, isDisplaced } from "../../lib/status";
+import { CONFLICT_WORD, conflictOf, eventStatusInfo, invoiceEvidenceLabel, isDisplaced, type ConflictKind } from "../../lib/status";
 import { Meter } from "../board/LedgerBoard";
 import { Amount, CARD, DotChip, EvidenceChip, ICON_ROUND, Icon, LINK_CARD, MICRO, StatusChip } from "../ui";
 
@@ -20,7 +20,8 @@ const sumBy = (inv: InvoiceView, label: "CHAIN" | "SIGNER") => inv.allocations.f
  */
 export function InvoiceCard({ inv, onOpen, action }: { inv: InvoiceView; onOpen(): void; action?: ReactNode }) {
   const kinds: EvidenceLabel[] = ["IMPORTED", ...(["CHAIN", "SIGNER"] as const).filter((k) => inv.allocations.some((a) => a.label === k && !isDisplaced(a)))];
-  const displaced = inv.allocations.filter(isDisplaced).length;
+  const conflicted = inv.allocations.filter(isDisplaced);
+  const displaced = conflicted.length;
   return (
     <li data-testid="invoice-card" data-status={inv.status} className={`${LINK_CARD} group flex min-w-0 flex-col p-6 sm:p-7`}>
       <div className="flex items-center gap-3">
@@ -39,7 +40,7 @@ export function InvoiceCard({ inv, onOpen, action }: { inv: InvoiceView; onOpen(
         ))}
         {displaced > 0 ? (
           <li>
-            <DisplacedChip count={displaced} />
+            <DisplacedChip count={displaced} kind={conflictOf(conflicted[0] ?? {}) ?? "other"} />
           </li>
         ) : null}
       </ul>
@@ -65,12 +66,13 @@ export function InvoiceCard({ inv, onOpen, action }: { inv: InvoiceView; onOpen(
   );
 }
 
-/** A signature a chain reference displaced: it is shown, counts for nothing, and waits to be withdrawn. */
-export function DisplacedChip({ count = 1 }: { count?: number }) {
+/** A signature that no longer counts (displaced by a reference, or over a cap): shown, counted nowhere, waiting to be withdrawn. */
+export function DisplacedChip({ count = 1, kind = "reference_displaced" }: { count?: number; kind?: ConflictKind }) {
+  const word = CONFLICT_WORD[kind];
   return (
-    <span data-testid="displaced-chip" className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-bad/55 px-2 py-[5px] font-mono text-[10px] leading-none tracking-[0.12em] text-bad uppercase">
+    <span data-testid="displaced-chip" data-kind={kind} className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-bad/55 px-2 py-[5px] font-mono text-[10px] leading-none tracking-[0.12em] text-bad uppercase">
       <Icon name="cross" size={11} />
-      {count > 1 ? `${count} displaced` : "Displaced"}
+      {count > 1 ? `${count} ${word.toLowerCase()}` : word}
     </span>
   );
 }

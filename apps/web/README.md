@@ -4,7 +4,8 @@ Static Vite + React + TypeScript app. No backend: everything runs in the browser
 
 ```
 pnpm --filter @remitweft/web dev        # http://localhost:5173
-pnpm --filter @remitweft/web build      # tsc --noEmit + vite build -> dist/
+pnpm --filter @remitweft/web build      # tsc --noEmit + vite build -> dist/, then check:dist
+pnpm --filter @remitweft/web check:dist # fails if dist/ holds the development preview or test support
 pnpm --filter @remitweft/web test       # vitest: tokens and contrast, the cloth, verdict logic, the judge path's words, engine adapter, messages, live workspace (fake wallet + chain), wallet, formatting
 pnpm --filter @remitweft/web typecheck
 ```
@@ -26,6 +27,8 @@ Every unknown path is rewritten to `index.html` (`vercel.json`), and the app is 
 
 - `VITE_ANCHOR_ADDRESS` and `VITE_RPC_URLS`: see "Configuration (build time)" below. Until a ReportAnchor is pinned or configured, every place that names the anchor says "not deployed yet" (`src/lib/anchor.ts`, which asks `src/engine/anchor.ts`).
 
+- The command line the pages print is behind one constant, `CLI_PUBLISHED` in `src/lib/copy.ts`: `pnpm verify …` from a clone of the repository until the package is published, `npx remitweft-verify …` after.
+
 ## How it is put together
 
 - `src/styles/app.css`: Tailwind v4 with the tokens in `@theme` (near-black ground, bone type, one accent: jade). `src/styles/tokens.ts` holds the same values; `tokens.test.ts` keeps the two in step and checks every text pairing against WCAG AA.
@@ -40,7 +43,7 @@ Every unknown path is rewritten to `index.html` (`vercel.json`), and the app is 
 
 ### Looking at the live ledger without a wallet (development only)
 
-`/app/ledger?preview=fake` runs the REAL workspace controller on the functional layer's fake wallet and fake chain (`src/workspace/fake-qie.ts`), under a "Dev preview" banner. Options are listed at the top of `src/components/live/PreviewLedger.tsx` (`&anchor=none`, `&wallet=none`, `&net=wrong`, `&bound=here|elsewhere`, `&decline=connect|send|sign`, `&slow=700`, `&displaced=1`). It is imported only behind `import.meta.env.DEV`: a build contains neither that file nor the test support it uses.
+`/app/ledger?preview=fake` runs the REAL workspace controller on the functional layer's fake wallet and fake chain (`src/workspace/fake-qie.ts`), under a "Dev preview" banner. Options are listed at the top of `src/components/live/PreviewLedger.tsx` (`&anchor=none`, `&wallet=none`, `&net=wrong`, `&bound=here|elsewhere`, `&decline=connect|send|sign`, `&slow=700`, `&displaced=1`). It is imported only behind `import.meta.env.DEV`: a build contains neither that file nor the test support it uses, and the URL parameter does nothing there. `scripts/check-dist.mjs` runs after every build and fails if `dist/` holds any of five marker strings (`scripts/dist-guard.mjs`: two from `fake-qie.ts`, two from the preview, and the page's reading of `?preview=`); `src/lib/distGuard.test.ts` keeps those markers true to the source.
 
 `.shots/` is git-ignored.
 

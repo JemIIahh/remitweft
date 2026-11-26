@@ -212,6 +212,57 @@
   animation: shake 0.36s ease-in-out both;
 }
 
+/* The sidebar's tooltips: a link's name beside its icon on the rail, and what the toggle does under
+   it. Each arrives from the side it points to, with a small caret at that side. */
+@keyframes tip-right {
+  from {
+    opacity: 0;
+    transform: translate(-4px, -50%);
+  }
+}
+@keyframes tip-below {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.tip {
+  animation: tip-below 0.14s var(--ease-out-quint) both;
+}
+.tip[data-side="right"] {
+  transform: translateY(-50%);
+  animation-name: tip-right;
+}
+.tip::before {
+  content: "";
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: var(--color-raised);
+  border-left: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
+}
+.tip[data-side="right"]::before {
+  left: -5px;
+  top: calc(50% - 4px);
+  transform: rotate(45deg);
+}
+.tip[data-side="below"]::before {
+  left: 14px;
+  top: -5px;
+  transform: rotate(135deg);
+}
+
+/* A page arrives quietly when it is chosen. */
+@keyframes page-in {
+  from {
+    opacity: 0;
+  }
+}
+.page-in {
+  animation: page-in 0.18s ease-out both;
+}
+
 /* Native <dialog>: the drawer slides from the right, a window rises in the middle. */
 dialog.drawer,
 dialog.window {
@@ -325,6 +376,8 @@ input[type="range"].slider::-moz-range-thumb {
   .rise,
   .pop,
   .shake,
+  .tip,
+  .page-in,
   .stage-fill,
   dialog.drawer[open] > *,
   dialog.window[open] > *,

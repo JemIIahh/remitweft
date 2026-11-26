@@ -2,14 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link } from "react-router-dom";
 import type { ImportResult, VerifyReport } from "../../engine";
 import { TRUST_MEANING } from "../../lib/anchor";
-import { checksum, explorerTx, plural, shortHex } from "../../lib/format";
+import { checksum, explorerTx, plural } from "../../lib/format";
 import type { AllocatePreset, DrawerTarget } from "../../state/useLedger";
 import type { Gate, Outcome, PayerBinding, Workspace, WorkspaceState } from "../../workspace/api";
 import { AllocateDialog, type AllocateOutcome, type LiveAllocate } from "../AllocateDialog";
 import { BoardLegend, LedgerBoard } from "../board/LedgerBoard";
 import { EvidenceDrawer } from "../EvidenceDrawer";
 import { ImportCard, InvoiceCard, StatBlocks, TransferList } from "../ledger/cards";
-import { useImportHandler, useShell, useShellMode } from "../shell/ShellContext";
+import { useImportHandler, useShell, useShellAnchor, useShellMode } from "../shell/ShellContext";
 import { StillWeave } from "../StillWeave";
 import { TrustChip } from "../TrustChip";
 import { CARD, CodePill, DotChip, EmptyState, FIELD, Hash, Icon, MICRO, Micro, Notice, PRIMARY, PRIMARY_SM, PageHead, SECONDARY_SM, SectionRule, Skeleton, type IconName } from "../ui";
@@ -231,8 +231,30 @@ const ACTION_ICON: Record<NextAction, IconName> = {
 
 function NextCard({ state, busy, onAct }: { state: WorkspaceState; busy: boolean; onAct(kind: NextAction): void }) {
   const step = nextStep(state);
+  const draft = state.reportDraft;
+  const anchored = state.anchoring.records.at(-1);
+  // Once there is a report, the card carries what identifies it: its position, its hash, where it was anchored.
+  const facts: Array<[string, ReactNode]> = [];
+  if (draft ?? anchored) {
+    facts.push(["Position", <span key="p">{(anchored ?? draft)?.seq}</span>]);
+    facts.push(["Report hash", <Hash key="h" value={(anchored?.reportHash ?? draft?.hash) as string} label="the report hash" head={8} tail={6} />]);
+  }
+  if (anchored) {
+    facts.push([
+      "Anchored",
+      <a key="a" href={explorerTx(anchored.txHash)} target="_blank" rel="noreferrer" className="underline decoration-ink/30 underline-offset-4 hover:decoration-ink">
+        block {anchored.blockNumber.toLocaleString("en-US")}
+      </a>,
+    ]);
+  }
   return (
-    <section data-testid="next-card" data-step={step.id} data-tone={step.tone} aria-labelledby="next-head" className="on-paper flex min-h-[22rem] flex-col rounded-2xl bg-paper p-6 pb-4 text-ink sm:p-7 sm:pb-5">
+    <section
+      data-testid="next-card"
+      data-step={step.id}
+      data-tone={step.tone}
+      aria-labelledby="next-head"
+      className="on-paper flex min-h-[22rem] flex-col rounded-2xl bg-paper p-6 pb-4 text-ink sm:p-7 sm:pb-5 xl:sticky xl:top-20 xl:self-start"
+    >
       <Micro marker>Next</Micro>
       <div key={step.id + step.head} className="rise mt-7 grid grid-cols-1 gap-3">
         <h2 id="next-head" className="text-[1.95rem] leading-[1.04] font-semibold tracking-[-0.04em] text-balance">
@@ -256,7 +278,18 @@ function NextCard({ state, busy, onAct }: { state: WorkspaceState; busy: boolean
           )}
         </div>
       ) : null}
-      <p className="mt-auto border-t border-ink/15 pt-4 font-mono text-[10.5px] leading-relaxed tracking-[0.12em] text-ink/55 uppercase">Kept in this browser · nothing is sent unless you ask</p>
+      {facts.length > 0 ? (
+        <dl data-testid="next-facts" className="mt-7 grid grid-cols-1 border-t border-ink/15">
+          {facts.map(([k, v]) => (
+            <div key={k} className="grid min-h-11 grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-x-3 border-b border-ink/15 py-1.5 last:border-b-0">
+              <dt className={MICRO}>{k}</dt>
+              <dd className="min-w-0 text-[14px] text-ink">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      <div aria-hidden="true" className="min-h-6 flex-1" />
+      <p className="border-t border-ink/15 pt-4 font-mono text-[10.5px] leading-relaxed tracking-[0.12em] text-ink/55 uppercase">Kept in this browser · nothing is sent unless you ask</p>
     </section>
   );
 }
@@ -633,6 +666,8 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
   const shell = useShell();
   const { ledger, view, gates } = state;
   useShellMode(ledger ? "mainnet" : "none");
+  // The sidebar names the registry this ledger is anchored to (which its owner may have supplied).
+  useShellAnchor(ledger ? ledger.verifier : state.trustedAnchor.address, ledger ? ledger.anchorTrust : state.trustedAnchor.trust);
 
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null);
   const [allocate, setAllocate] = useState<{ open: boolean; preset: AllocatePreset }>({ open: false, preset: {} });
@@ -783,7 +818,7 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
             <div role="alert" data-testid="displaced-notice" className="grid grid-cols-1 gap-3 rounded-2xl border border-bad/50 bg-bad/[0.06] p-5">
               <p className="flex items-center gap-2 font-mono text-[10.5px] tracking-[0.14em] text-bad uppercase">
                 <Icon name="cross" size={13} />
-                {plural(state.displaced.length, "signature")} displaced by a chain reference
+                {plural(state.displaced.length, "signature")} no longer {state.displaced.length === 1 ? "counts" : "count"}
               </p>
               <ul className="grid grid-cols-1 gap-2.5">
                 {state.displaced.map((d) => (

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Address, AllocationView, EventView, InvoiceView, LedgerView } from "@remitweft/core";
 import { boardCells } from "../board/boardModel";
-import { cellState, invoiceEvidenceLabel } from "../../lib/status";
+import { CONFLICT_WORD, cellState, conflictOf, invoiceEvidenceLabel } from "../../lib/status";
 import { HEADLINE_ATTACKS, failedCodes } from "../../lib/verify";
 import type { Workspace, WorkspaceState } from "../../workspace/api";
 import { createWorkspace } from "../../workspace/controller";
@@ -105,7 +105,7 @@ describe("nextStep, on the real workspace", () => {
     r.actions().createLedger();
     await r.actions().useSample(SAMPLE);
     const state: WorkspaceState = { ...r.state(), displaced: [{ digest: ("0x" + "d1".repeat(32)) as `0x${string}`, invoiceKey: key(r.state(), "INV-2041"), eventKey: "1990:0x:0x:0", amount: "25000000", plain: "It no longer counts." }] };
-    expect(nextStep(state)).toMatchObject({ id: "displaced", head: "A signature was displaced.", body: "It no longer counts.", action: { kind: "withdraw" }, tone: "bad" });
+    expect(nextStep(state)).toMatchObject({ id: "displaced", head: "A signature no longer counts.", body: "It no longer counts.", action: { kind: "withdraw" }, tone: "bad" });
   });
 });
 
@@ -123,6 +123,13 @@ describe("a displaced signature on the board", () => {
   });
   it("is its own state where nothing else covers the crossing", () => {
     expect(cellState(inv([signed]), ev)).toMatchObject({ kind: "displaced", amount: 0n, labels: [] });
+    expect(conflictOf(signed)).toBe("reference_displaced");
+    // A signature that runs over a cap is left out in the same way, under its own word.
+    const over = { ...signed, conflict: "over_cap" } as unknown as AllocationView;
+    expect(conflictOf(over)).toBe("over_cap");
+    expect(CONFLICT_WORD.over_cap).toBe("Over the cap");
+    expect(cellState(inv([over]), ev).kind).toBe("displaced");
+    expect(conflictOf(chain)).toBeNull();
     expect(invoiceEvidenceLabel(inv([signed]))).toBe("IMPORTED");
     const view: LedgerView = { invoices: [inv([signed])], events: [ev], totals: { due: "0", allocated: "0", outstanding: "0", transferred: "0", unallocatedOnChain: "0" }, issues: [] };
     expect(boardCells(view, null)).toEqual([[{ state: "displaced" }]]);

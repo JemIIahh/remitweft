@@ -39,8 +39,11 @@ export interface HeroLayout {
   gain: number;
 }
 
-export const HERO_WIDE: HeroLayout = { warpX: [0.575, 0.805], weftY: 0.6, weftFrom: 0.345, warpTop: 0.29, pitch: 48, gain: 0.5 };
-export const HERO_NARROW: HeroLayout = { warpX: [0.32, 0.74], weftY: 0.63, weftFrom: 0.045, warpTop: 0.34, pitch: 40, gain: 0.4 };
+// The cloth is the hero's one focal object, so it sits in the middle of its band: the weft runs
+// nearly edge to edge and the two invoices hang either side of the centre. On a phone the cloth
+// behind them is fainter still, so that two threads and a crossing are all there is to read.
+export const HERO_WIDE: HeroLayout = { warpX: [0.4, 0.6], weftY: 0.6, weftFrom: 0.07, warpTop: 0.27, pitch: 48, gain: 0.3 };
+export const HERO_NARROW: HeroLayout = { warpX: [0.3, 0.72], weftY: 0.64, weftFrom: 0.045, warpTop: 0.3, pitch: 42, gain: 0.16 };
 
 export interface HeroState {
   stage: HeroStage;
@@ -64,11 +67,6 @@ export function heroCrossings(stage: HeroStage, choice: HeroChoice): [HeroCrossi
   const picked = choice === "B" ? 1 : 0;
   return picked === 0 ? ["signer", "plain"] : ["plain", "signer"];
 }
-
-/** Crossings of the hero's quiet cloth that are already settled on the chain, in grid steps from the first invoice and the transfer. */
-const HERO_SETTLED: ReadonlyArray<readonly [number, number]> = [
-  [-3, -2], [3, -1], [-6, 1], [9, -2], [11, 1], [-2, 2], [-10, -1],
-];
 
 /** The hero's cloth at `t`: the warps fall, the weft is shot across, and the crossings say what is known. */
 export function heroModel(w: number, h: number, cell: number, t: number, state: HeroState): WeaveModel {
@@ -113,16 +111,20 @@ export function heroModel(w: number, h: number, cell: number, t: number, state: 
     else crossings.push({ ...base, state: "plain" });
   });
 
-  const lit = new Map<number, Ink>();
-  for (const [ix, iy] of HERO_SETTLED) lit.set(groundKey(ix, iy), "jade");
+  // The quiet cloth thins out toward both ends of the band, so that the eye rests on the crossing.
+  const edge = w * 0.2;
+  const mask = (x: number) => {
+    const d = Math.min(x, w - x) / edge;
+    return d >= 1 ? 0 : 1 - d * d * (3 - 2 * d);
+  };
 
   return {
     warps,
     wefts: [weft],
     crossings,
     patch,
-    sheen: 0.12,
-    ground: { originX: x0, originY: weftY, pitch, half, gain: layout.gain, top: 0, bottom: h - 2, fade: h * 0.16, fringe, lit },
+    sheen: 0.1,
+    ground: { originX: x0, originY: weftY, pitch, half, gain: layout.gain, top: 0, bottom: h - 2, fade: h * 0.22, fringe, mask },
   };
 }
 

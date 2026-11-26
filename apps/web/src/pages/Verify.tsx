@@ -280,7 +280,7 @@ export default function Verify() {
             {trusted.address ? <Hash value={checksum(trusted.address)} label="the trusted ReportAnchor" /> : null}
             <p className="text-[13px] leading-relaxed text-muted">{TRUST_MEANING[trusted.trust]} The address written inside a report is never trusted. A local fixture's registry is simulated in its chain file.</p>
           </div>
-          <CliCard />
+          <CliCard fixture={report ? report.mode === "local-fixture" : true} />
         </div>
 
         <div ref={result} className="grid min-w-0 scroll-mt-24 grid-cols-1 gap-4">
