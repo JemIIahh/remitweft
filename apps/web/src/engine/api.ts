@@ -166,6 +166,13 @@ export interface Session {
   importXml(xml: string, opts?: { source?: "sample" | "uploaded" }): Promise<ImportResult>;
   /** The disclosed report JSON (`remitweft.report/v1`) for download / `npx remitweft-verify`. */
   report(): unknown;
+  /**
+   * The recorded / simulated chain this session verifies against, as the exact JSON text the verifier accepts
+   * (`remitweft-verify --fixture`, `verifyReportText(..., { chainFixtureText })`): the transfers, the SIMULATED anchor of the CURRENT
+   * report, the simulated payer bindings and the registry it trusts (`trustedAnchor`). Download it next to `report()`: without it a
+   * local-fixture report can't be verified by anyone. `null` for a mainnet session: a live chain has no file.
+   */
+  chainFixtureText(): string | null;
 }
 
 /** One bundled LOCAL fixture for a "pick a fixture" list. Nothing here came from QIE mainnet. */

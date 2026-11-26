@@ -32,7 +32,7 @@ import {
   type SignedAllocation,
   type TransferEvent,
 } from "@remitweft/core";
-import { fixtureReader } from "@remitweft/chain";
+import { fixtureReader, type ChainFixture } from "@remitweft/chain";
 import { formatQusdc, shortHex, splitEventKey } from "../lib/format";
 import { plainWalletError, type AllocationSigner } from "../wallet/signer";
 import type { AllocateResult, ImportResult, Session, SessionInfo, TamperKind, VerifyOptions, VerifyReport } from "./api";
@@ -219,14 +219,15 @@ export function createLedgerSession(opts: LedgerSessionOpts): LedgerSession {
 
   // ---- verification --------------------------------------------------------------------------------------------
 
-  /** the chain the verifier reads for `report`: a fixture (with a simulated anchor for the CURRENT report) or the live reader */
-  const readerFor = async () => {
-    if (opts.chain.kind === "fixture") {
-      const current = draftReport();
-      return fixtureReader(fixtureFromEvents(opts.chain.truth, { verifier: state.cfg.verifier, ledgerId: state.cfg.ledger.id, seq: current.seq, hash: hashReport(current), payers: state.cfg.ledger.payers }));
-    }
-    return opts.chain.port();
+  /** the recorded chain for the CURRENT report (transfers, its simulated anchor and payer bindings, its trust root); null on a live chain */
+  const currentFixture = () => {
+    if (opts.chain.kind !== "fixture") return null;
+    const current = draftReport();
+    return fixtureFromEvents(opts.chain.truth, { verifier: state.cfg.verifier, ledgerId: state.cfg.ledger.id, seq: current.seq, hash: hashReport(current), payers: state.cfg.ledger.payers });
   };
+
+  /** the chain the verifier reads for `report`: a fixture (with a simulated anchor for the CURRENT report) or the live reader */
+  const readerFor = async () => (opts.chain.kind === "fixture" ? fixtureReader(currentFixture() as ChainFixture) : opts.chain.port());
 
   const verifyOther: LedgerSession["verifyOther"] = async (report, o, tampered) => {
     const reader = await readerFor();
@@ -283,6 +284,10 @@ export function createLedgerSession(opts: LedgerSessionOpts): LedgerSession {
     tamper,
     importXml,
     report: draftReport,
+    chainFixtureText: () => {
+      const f = currentFixture();
+      return f ? `${JSON.stringify(f, null, 2)}\n` : null;
+    },
     state: () => state,
     meta: () => meta,
     setMeta: (m) => {

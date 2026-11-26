@@ -4,6 +4,7 @@
  * dev server at /e2e/chain/harness.html and is not part of the production build (only index.html is).
  */
 import { createRoot } from "react-dom/client";
+import { engine } from "../../src/engine";
 import { buildPain001 } from "../../src/engine/sample-pain001";
 import { WorkspaceDebug } from "../../src/workspace/WorkspaceDebug";
 import { workspaceController } from "../../src/workspace/useWorkspace";
@@ -28,6 +29,8 @@ declare global {
       state(): unknown;
       phases: string[];
       reportText(): string | null;
+      /** a judge-path scenario session: its report and chain file as text (what the Download buttons would save) and its own verdict */
+      judge(id: "S1" | "S2" | "S3" | "S4" | "S5" | "S6"): Promise<{ reportText: string; chainText: string | null; verdict: string }>;
       /** a pain.001.001.09 document with the given UETRs, so the runner knows the references it will pay with */
       pain001(a: { msgId: string; debtor: string; creditor: string; rows: Array<{ id: string; uetr: string; amount: string }> }): string;
     };
@@ -45,6 +48,11 @@ window.__e2e = {
   state: () => plain(controller.getSnapshot().state),
   phases,
   reportText: () => controller.getSnapshot().actions.reportText(),
+  async judge(id) {
+    const s = await engine.open(id);
+    const v = await s.verify();
+    return { reportText: `${JSON.stringify(s.report(), null, 2)}\n`, chainText: s.chainFixtureText(), verdict: v.verdict };
+  },
   pain001: (a) =>
     buildPain001({
       msgId: a.msgId,

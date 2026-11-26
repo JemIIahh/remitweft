@@ -87,6 +87,8 @@ Each paying wallet binds itself to its ledger once, permanently, with `bindPayer
 
 `loadMainnetEvidence()` loads `public/mainnet/report.json` (absent until the real mainnet run exists) and returns `{ state: "absent" | "invalid" | "present", ... }`; verify a present one with `engine.verifyReportText(loaded.text)`.
 
+A judge-path (local-fixture) session also offers `session.chainFixtureText()`: its recorded chain as the exact JSON the verifier accepts (`remitweft-verify --fixture`, `verifyReportText(..., { chainFixtureText })`), with the registry it trusts, the simulated anchor of the CURRENT report and the simulated payer bindings. Download it next to `session.report()`: without that file a local-fixture report can't be verified by anyone. A mainnet session returns `null` (a live chain has no file).
+
 ### Configuration (build time)
 
 | Variable | Meaning |

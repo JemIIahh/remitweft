@@ -402,6 +402,27 @@ async function main() {
     const wrongRegistry = runVerifier(reportFile, "0x00000000000000000000000000000000000000ee");
     check(wrongRegistry.code === 1 && /wrong_verifier/.test(wrongRegistry.out), "verifier: trusting a different registry fails with wrong_verifier, exit 1", wrongRegistry);
 
+    // ---- a fixture session's downloads, through the real CLI
+    step("a judge-path session's downloaded report and chain file, checked by the real CLI (--fixture)");
+    for (const id of ["S1", "S2", "S3", "S4", "S5", "S6"]) {
+      const j = await page.evaluate((x) => window.__e2e.judge(x), id);
+      check(typeof j.chainText === "string" && j.chainText.length > 100, `${id}: the session offers its chain file`);
+      const rf = join(work, `${id}.report.json`);
+      const cf = join(work, `${id}.chain.json`);
+      writeFileSync(rf, j.reportText);
+      writeFileSync(cf, j.chainText);
+      let code = 0;
+      let out = "";
+      try {
+        out = sh("node", [verifier, rf, "--fixture", cf, "--no-color"]);
+      } catch (e) {
+        code = e.status;
+        out = `${e.stdout ?? ""}${e.stderr ?? ""}`.trim();
+      }
+      const want = j.verdict === "valid" ? 0 : j.verdict === "invalid" ? 1 : 2;
+      check(code === want && /LOCAL FIXTURE/.test(out), `${id}: the CLI agrees with the session (${j.verdict}, exit ${want})`, { verdict: j.verdict, code, tail: out.split("\n").slice(-2) });
+    }
+
     // ---- no uncaught errors in the page
     step("the page raised no uncaught errors");
     check(problems.length === 0, "no page errors or console errors", problems);
