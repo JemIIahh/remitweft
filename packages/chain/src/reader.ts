@@ -1,9 +1,9 @@
-import { CHAIN_ID, EXPLORER_URL, MIN_CONFIRMATIONS, RPC_URLS, type Address, type Hex32 } from "@remitweft/core";
-import { decodeAnchorOf, decodeLatestSeq, encodeAnchorOf, encodeLatestSeq } from "./anchor.js";
+import { CHAIN_ID, EXPLORER_URL, MIN_CONFIRMATIONS, RPC_URLS, type Address, type Hex, type Hex32 } from "@remitweft/core";
+import { decodeAnchorOf, decodeLatestSeq, decodeLedgerOfPayer, encodeAnchorOf, encodeLatestSeq, encodeLedgerOfPayer } from "./anchor.js";
 import { evaluateTransfer, normalizeReceipt, normalizeTx, parseQuantity } from "./decode.js";
 import { ChainError } from "./errors.js";
 import { RpcTransport, type TransportStats } from "./rpc.js";
-import type { AnchorRead, ChainReader, NormReceipt, NormTx, RawFetchResult, ReadTransferResult } from "./types.js";
+import type { AnchorRead, ChainReader, NormReceipt, NormTx, PayerLedgerRead, RawFetchResult, ReadTransferResult } from "./types.js";
 
 export interface ChainReaderOptions {
   /** default: the two pinned QIE mainnet RPCs. Cross-checked when more than one is configured. */
@@ -169,6 +169,78 @@ export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainRea
     }
   }
 
+  /**
+   * ONE trust model for every read of the ReportAnchor contract (anchorOf/latestSeq, ledgerOfPayer):
+   * the same call set is issued on EVERY healthy RPC at ONE pinned, already-confirmed block
+   *   atBlock = conservativeHead - (minConfirmations - 1)       (conservativeHead = min eth_blockNumber, see getHead)
+   * and the answers must be identical, field by field. Pinning (instead of "latest") means a node that is a block
+   * behind cannot cause a false disagreement, and no single RPC can decide an answer on its own. Consequence: a state
+   * change (an anchor, a payer binding) becomes visible to this reader only once it has `minConfirmations`
+   * confirmations. One reachable RPC -> its answer with `sources: 1`. A node that refuses the pinned block is counted
+   * out and its exact message reported, never silently answered from "latest".
+   *
+   * The head comes from the shared head cache (not a fresh call), so reads made back to back (e.g. readAnchor then
+   * readPayerLedger) land on the SAME atBlock for as long as the cache is fresh (`headCacheMs`).
+   */
+  async function readPinned(spec: {
+    contract: Address;
+    /** what to call it in error messages */
+    abiName: string;
+    /** field values when there is no code at the contract */
+    absent: Record<string, unknown>;
+    /** eth_calls to make (in order) when there is code; each fills one field */
+    calls: { field: string; data: Hex; decode: (raw: unknown) => unknown }[];
+  }): Promise<{ read: Record<string, unknown> & { hasCode: boolean }; sources: number; atBlock: number }> {
+    const candidates = await requireChain();
+    const head = await getHead(candidates, false);
+    const atBlock = Math.max(head.value - (minConfirmations - 1), 0);
+    const tag = "0x" + atBlock.toString(16);
+
+    type Read = Record<string, unknown> & { hasCode: boolean };
+    type Outcome =
+      | { kind: "ok"; url: string; read: Read }
+      | { kind: "bad"; url: string; err: ChainError }
+      | { kind: "fail"; url: string; err: ChainError };
+    const readFrom = async (url: string): Promise<Outcome> => {
+      try {
+        const code = await transport.call(url, "eth_getCode", [spec.contract, tag]);
+        if (typeof code !== "string" || !/^0x([0-9a-fA-F]{2})*$/.test(code)) throw new ChainError("rpc_unavailable", "malformed eth_getCode response");
+        if (code === "0x") return { kind: "ok", url, read: { hasCode: false, ...spec.absent } };
+        const read: Read = { hasCode: true };
+        for (const c of spec.calls) read[c.field] = c.decode(await transport.call(url, "eth_call", [{ to: spec.contract, data: c.data }, tag]));
+        return { kind: "ok", url, read };
+      } catch (e) {
+        if (!(e instanceof ChainError)) throw e;
+        if (e.code === "bad_anchor_response") return { kind: "bad", url, err: e };
+        if (e.rpc) {
+          // the contract rejected the call: it is not a ReportAnchor. Anything else (e.g. "header not found") is the
+          // node refusing the pinned block: that source is out, and we say what it said.
+          if (REVERT_MESSAGE.test(e.rpc.message)) return { kind: "bad", url, err: new ChainError("bad_anchor_response", `node rejected the ${spec.abiName} call: ${e.rpc.message}`, e.rpc) };
+          return { kind: "fail", url, err: new ChainError("rpc_unavailable", `${url} cannot answer at block ${atBlock} (${tag}): rpc error ${e.rpc.code}: ${e.rpc.message}`, e.rpc) };
+        }
+        return { kind: "fail", url, err: e };
+      }
+    };
+
+    const outcomes = await Promise.all(head.urls.map(readFrom));
+    const oks = outcomes.filter((o): o is Extract<Outcome, { kind: "ok" }> => o.kind === "ok");
+    const bads = outcomes.filter((o): o is Extract<Outcome, { kind: "bad" }> => o.kind === "bad");
+    const fails = outcomes.filter((o): o is Extract<Outcome, { kind: "fail" }> => o.kind === "fail");
+
+    if (oks.length === 0 && bads.length > 0) throw bads[0]!.err; // a reachable node says: not a ReportAnchor
+    if (oks.length > 0 && bads.length > 0) {
+      throw new ChainError("rpc_unavailable", `sources disagree on whether ${spec.contract} answers the ${spec.abiName} ABI at block ${atBlock} (${bads[0]!.url}: ${bads[0]!.err.detail})`);
+    }
+    if (oks.length === 0) throw new ChainError("rpc_unavailable", fails.map((f) => f.err.detail).join("; ") || "no RPC answered");
+
+    const differing = ["hasCode", ...spec.calls.map((c) => c.field)].filter((f) => new Set(oks.map((o) => JSON.stringify(o.read[f]))).size > 1);
+    if (differing.length > 0) {
+      const shown = oks.map((o) => `${o.url}: ${differing.map((f) => `${f}=${JSON.stringify(o.read[f])}`).join(" ")}`).join("; ");
+      throw new ChainError("rpc_unavailable", `sources disagree on ${differing.join(", ")} at block ${atBlock} (${shown})`);
+    }
+    return { read: oks[0]!.read, sources: oks.length, atBlock };
+  }
+
   return {
     async chainId() {
       await requireChain();
@@ -199,67 +271,35 @@ export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainRea
       });
     },
 
-    /**
-     * Reads the ReportAnchor at ONE pinned, already-confirmed block on EVERY healthy RPC and requires them to agree:
-     *   atBlock = conservativeHead - (minConfirmations - 1)      (the min head across RPCs, see getHead)
-     * Pinning (instead of "latest") means a node that is a block behind cannot cause a false disagreement, and no single
-     * RPC can decide on its own whether the report hash is anchored. Consequence: an anchor becomes visible to this
-     * reader only once it has `minConfirmations` confirmations. If only one RPC is reachable its answer is returned
-     * with `sources: 1`. A node that refuses the pinned block is reported (its exact message) and counted out, never
-     * silently answered from "latest".
-     */
+    /** anchorOf/latestSeq on the ReportAnchor, under the shared pinned-block, every-RPC trust model (see readPinned). */
     async readAnchor(verifier: Address, ledgerId: Hex32, seq: number): Promise<AnchorRead> {
       if (!ADDRESS.test(verifier)) throw new RangeError("verifier must be a 20-byte hex address");
       if (!HASH32.test(ledgerId)) throw new RangeError("ledgerId must be 32 bytes");
       const anchorData = encodeAnchorOf(ledgerId, seq); // validates seq
       const latestData = encodeLatestSeq(ledgerId);
-      const candidates = await requireChain();
-      const head = await getHead(candidates, true);
-      const atBlock = Math.max(head.value - (minConfirmations - 1), 0);
-      const tag = "0x" + atBlock.toString(16);
+      const { read, sources, atBlock } = await readPinned({
+        contract: verifier,
+        abiName: "ReportAnchor",
+        absent: { hash: null, latestSeq: 0 },
+        calls: [
+          { field: "hash", data: anchorData, decode: decodeAnchorOf },
+          { field: "latestSeq", data: latestData, decode: decodeLatestSeq },
+        ],
+      });
+      return { hasCode: read.hasCode, hash: read.hash as Hex32 | null, latestSeq: read.latestSeq as number, sources, atBlock };
+    },
 
-      type Outcome =
-        | { kind: "ok"; url: string; read: Omit<AnchorRead, "sources" | "atBlock"> }
-        | { kind: "bad"; url: string; err: ChainError }
-        | { kind: "fail"; url: string; err: ChainError };
-      const readFrom = async (url: string): Promise<Outcome> => {
-        try {
-          const code = await transport.call(url, "eth_getCode", [verifier, tag]);
-          if (typeof code !== "string" || !/^0x([0-9a-fA-F]{2})*$/.test(code)) throw new ChainError("rpc_unavailable", "malformed eth_getCode response");
-          if (code === "0x") return { kind: "ok", url, read: { hasCode: false, hash: null, latestSeq: 0 } };
-          const hash = decodeAnchorOf(await transport.call(url, "eth_call", [{ to: verifier, data: anchorData }, tag]));
-          const latestSeq = decodeLatestSeq(await transport.call(url, "eth_call", [{ to: verifier, data: latestData }, tag]));
-          return { kind: "ok", url, read: { hasCode: true, hash, latestSeq } };
-        } catch (e) {
-          if (!(e instanceof ChainError)) throw e;
-          if (e.code === "bad_anchor_response") return { kind: "bad", url, err: e };
-          if (e.rpc) {
-            // the contract rejected the call: it is not a ReportAnchor. Anything else (e.g. "header not found") is the
-            // node refusing the pinned block: that source is out, and we say what it said.
-            if (REVERT_MESSAGE.test(e.rpc.message)) return { kind: "bad", url, err: new ChainError("bad_anchor_response", `node rejected the ReportAnchor call: ${e.rpc.message}`, e.rpc) };
-            return { kind: "fail", url, err: new ChainError("rpc_unavailable", `${url} cannot answer at block ${atBlock} (${tag}): rpc error ${e.rpc.code}: ${e.rpc.message}`, e.rpc) };
-          }
-          return { kind: "fail", url, err: e };
-        }
-      };
-
-      const outcomes = await Promise.all(head.urls.map(readFrom));
-      const oks = outcomes.filter((o): o is Extract<Outcome, { kind: "ok" }> => o.kind === "ok");
-      const bads = outcomes.filter((o): o is Extract<Outcome, { kind: "bad" }> => o.kind === "bad");
-      const fails = outcomes.filter((o): o is Extract<Outcome, { kind: "fail" }> => o.kind === "fail");
-
-      if (oks.length === 0 && bads.length > 0) throw bads[0]!.err; // a reachable node says: not a ReportAnchor
-      if (oks.length > 0 && bads.length > 0) {
-        throw new ChainError("rpc_unavailable", `sources disagree on whether ${verifier} answers the ReportAnchor ABI at block ${atBlock} (${bads[0]!.url}: ${bads[0]!.err.detail})`);
-      }
-      if (oks.length === 0) throw new ChainError("rpc_unavailable", fails.map((f) => f.err.detail).join("; ") || "no RPC answered");
-
-      const differing = (["hasCode", "hash", "latestSeq"] as const).filter((f) => new Set(oks.map((o) => JSON.stringify(o.read[f]))).size > 1);
-      if (differing.length > 0) {
-        const shown = oks.map((o) => `${o.url}: ${differing.map((f) => `${f}=${JSON.stringify(o.read[f])}`).join(" ")}`).join("; ");
-        throw new ChainError("rpc_unavailable", `sources disagree on ${differing.join(", ")} at block ${atBlock} (${shown})`);
-      }
-      return { ...oks[0]!.read, sources: oks.length, atBlock };
+    /** ledgerOfPayer on the ReportAnchor, under the same trust model as readAnchor (see readPinned). */
+    async readPayerLedger(verifier: Address, payer: Address): Promise<PayerLedgerRead> {
+      if (!ADDRESS.test(verifier)) throw new RangeError("verifier must be a 20-byte hex address");
+      if (!ADDRESS.test(payer)) throw new RangeError("payer must be a 20-byte hex address");
+      const { read, sources, atBlock } = await readPinned({
+        contract: verifier,
+        abiName: "ReportAnchor",
+        absent: { ledgerId: null },
+        calls: [{ field: "ledgerId", data: encodeLedgerOfPayer(payer), decode: decodeLedgerOfPayer }],
+      });
+      return { hasCode: read.hasCode, ledgerId: read.ledgerId as Hex32 | null, sources, atBlock };
     },
   };
 }

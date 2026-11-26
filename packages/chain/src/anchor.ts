@@ -1,7 +1,7 @@
-import { decodeFunctionResult, encodeFunctionData } from "viem";
+import { decodeAbiParameters, encodeFunctionData } from "viem";
 import { ChainError } from "./errors.js";
 
-/** Minimal ReportAnchor ABI (docs/SPEC.md §7): the two views the verifier needs. */
+/** Minimal ReportAnchor ABI (docs/SPEC.md §7): the views the verifier needs. */
 export const ANCHOR_ABI = [
   {
     type: "function",
@@ -17,6 +17,13 @@ export const ANCHOR_ABI = [
     inputs: [{ name: "ledgerId", type: "bytes32" }],
     outputs: [{ name: "", type: "uint64" }],
   },
+  {
+    type: "function",
+    name: "ledgerOfPayer",
+    stateMutability: "view",
+    inputs: [{ name: "payer", type: "address" }],
+    outputs: [{ name: "", type: "bytes32" }],
+  },
 ] as const;
 
 export const ZERO_HASH = ("0x" + "00".repeat(32)) as `0x${string}`;
@@ -31,13 +38,28 @@ export function encodeLatestSeq(ledgerId: `0x${string}`): `0x${string}` {
   return encodeFunctionData({ abi: ANCHOR_ABI, functionName: "latestSeq", args: [ledgerId] });
 }
 
+export function encodeLedgerOfPayer(payer: `0x${string}`): `0x${string}` {
+  return encodeFunctionData({ abi: ANCHOR_ABI, functionName: "ledgerOfPayer", args: [payer.toLowerCase() as `0x${string}`] });
+}
+
+function decodeBytes32(fn: "anchorOf" | "ledgerOfPayer", data: unknown): `0x${string}` | null {
+  if (typeof data !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(data)) {
+    throw new ChainError("bad_anchor_response", `${fn} returned ${typeof data === "string" ? `${(data.length - 2) / 2} bytes` : typeof data}, expected a bytes32`);
+  }
+  // both views return a single bytes32
+  const [word] = decodeAbiParameters([{ type: "bytes32" }], data as `0x${string}`);
+  const hash = word.toLowerCase() as `0x${string}`;
+  return hash === ZERO_HASH ? null : hash;
+}
+
 /** bytes32 result of anchorOf: all-zero means "nothing anchored" -> null. */
 export function decodeAnchorOf(data: unknown): `0x${string}` | null {
-  if (typeof data !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(data)) {
-    throw new ChainError("bad_anchor_response", `anchorOf returned ${typeof data === "string" ? `${(data.length - 2) / 2} bytes` : typeof data}, expected a bytes32`);
-  }
-  const hash = decodeFunctionResult({ abi: ANCHOR_ABI, functionName: "anchorOf", data: data as `0x${string}` }).toLowerCase() as `0x${string}`;
-  return hash === ZERO_HASH ? null : hash;
+  return decodeBytes32("anchorOf", data);
+}
+
+/** bytes32 result of ledgerOfPayer: all-zero means "this wallet is not bound to any ledger" -> null. */
+export function decodeLedgerOfPayer(data: unknown): `0x${string}` | null {
+  return decodeBytes32("ledgerOfPayer", data);
 }
 
 /** uint64 result of latestSeq. */

@@ -1,7 +1,7 @@
 import { CHAIN_ID, MIN_CONFIRMATIONS, type Address, type Hex32, type TransferEvent } from "@remitweft/core";
 import { evaluateTransfer, normalizeReceipt, normalizeTx } from "./decode.js";
 import { ChainError } from "./errors.js";
-import type { AnchorRead, CallKind, ChainReader, NormReceipt, NormTx, ReadTransferResult, RpcReceipt, RpcTx } from "./types.js";
+import type { AnchorRead, CallKind, ChainReader, NormReceipt, NormTx, PayerLedgerRead, ReadTransferResult, RpcReceipt, RpcTx } from "./types.js";
 
 export const FIXTURE_SCHEMA = "remitweft.chain-fixture/v1" as const;
 
@@ -25,6 +25,13 @@ export interface FixtureAnchor {
   latestSeq: number;
 }
 
+/** A payer wallet that bound itself to a ledger on the ReportAnchor (`ledgerOfPayer`). Absent = nobody is bound. */
+export interface FixturePayerBinding {
+  verifier: Address;
+  payer: Address;
+  ledgerId: Hex32;
+}
+
 export interface ChainFixture {
   schema: typeof FIXTURE_SCHEMA;
   chainId: number;
@@ -35,6 +42,7 @@ export interface ChainFixture {
   headBlock: number;
   transactions: FixtureTx[];
   anchors?: FixtureAnchor[];
+  payerBindings?: FixturePayerBinding[];
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -47,6 +55,30 @@ export function parseChainFixture(json: unknown): ChainFixture {
   if (!Array.isArray(json.transactions)) throw new Error("fixture.transactions must be an array");
   for (const t of json.transactions) {
     if (!isObj(t) || typeof t.txHash !== "string" || !isObj(t.receipt) || !isObj(t.tx)) throw new Error("fixture transaction needs txHash, receipt and tx");
+  }
+  const hex = (v: unknown, bytes: number) => typeof v === "string" && new RegExp(`^0x[0-9a-fA-F]{${bytes * 2}}$`).test(v);
+  const ZERO = "0x" + "00".repeat(32);
+  if (json.anchors !== undefined) {
+    if (!Array.isArray(json.anchors)) throw new Error("fixture.anchors must be an array");
+    for (const a of json.anchors) {
+      if (!isObj(a) || !hex(a.verifier, 20) || !hex(a.ledgerId, 32) || !isObj(a.hashes) || !Number.isSafeInteger(a.latestSeq) || (a.latestSeq as number) < 0) {
+        throw new Error("fixture anchor needs verifier (20 bytes), ledgerId (32 bytes), hashes and latestSeq");
+      }
+      for (const h of Object.values(a.hashes)) if (!hex(h, 32)) throw new Error("fixture anchor hashes must be 32-byte hex");
+    }
+  }
+  if (json.payerBindings !== undefined) {
+    if (!Array.isArray(json.payerBindings)) throw new Error("fixture.payerBindings must be an array");
+    const seen = new Set<string>();
+    for (const b of json.payerBindings) {
+      if (!isObj(b) || !hex(b.verifier, 20) || !hex(b.payer, 20) || !hex(b.ledgerId, 32)) {
+        throw new Error("fixture payer binding needs verifier (20 bytes), payer (20 bytes) and ledgerId (32 bytes)");
+      }
+      if ((b.ledgerId as string).toLowerCase() === ZERO) throw new Error("fixture payer binding: ledgerId must not be zero (bindPayer rejects it)");
+      const k = `${(b.verifier as string).toLowerCase()}:${(b.payer as string).toLowerCase()}`;
+      if (seen.has(k)) throw new Error("fixture payer binding: a payer binds exactly once per verifier (binding is permanent)");
+      seen.add(k);
+    }
   }
   return json as unknown as ChainFixture;
 }
@@ -65,6 +97,10 @@ export function fixtureReader(fixture: ChainFixture, opts: FixtureReaderOptions 
   const requireChain = () => {
     if (fixture.chainId !== CHAIN_ID) throw new ChainError("wrong_chain", `fixture is for chain id ${fixture.chainId}, expected ${CHAIN_ID}`);
   };
+
+  const verifierExists = (verifier: Address) =>
+    (fixture.anchors ?? []).some((x) => x.verifier.toLowerCase() === verifier.toLowerCase()) ||
+    (fixture.payerBindings ?? []).some((x) => x.verifier.toLowerCase() === verifier.toLowerCase());
 
   return {
     async chainId() {
@@ -103,9 +139,14 @@ export function fixtureReader(fixture: ChainFixture, opts: FixtureReaderOptions 
         const h = a.hashes[String(seq)];
         return { hasCode: true, hash: h ? (h.toLowerCase() as Hex32) : null, latestSeq: a.latestSeq, sources: 1, atBlock };
       }
-      // an anchor entry for a different ledger on the same verifier means the contract exists, the ledger is just empty
-      const exists = fixture.anchors?.some((x) => x.verifier.toLowerCase() === verifier.toLowerCase());
-      return { hasCode: exists ?? false, hash: null, latestSeq: 0, sources: 1, atBlock };
+      // an anchor or binding entry for the same verifier means the contract exists, the ledger is just empty
+      return { hasCode: verifierExists(verifier), hash: null, latestSeq: 0, sources: 1, atBlock };
+    },
+    async readPayerLedger(verifier: Address, payer: Address): Promise<PayerLedgerRead> {
+      requireChain();
+      const atBlock = Math.max(fixture.headBlock - (minConfirmations - 1), 0);
+      const b = fixture.payerBindings?.find((x) => x.verifier.toLowerCase() === verifier.toLowerCase() && x.payer.toLowerCase() === payer.toLowerCase());
+      return { hasCode: verifierExists(verifier), ledgerId: b ? (b.ledgerId.toLowerCase() as Hex32) : null, sources: 1, atBlock };
     },
   };
 }

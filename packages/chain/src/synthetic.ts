@@ -1,6 +1,6 @@
 import { CHAIN_ID, QUSDC, TRANSFER_TOPIC0, buildTransferCalldata, type Address, type Hex, type Hex16, type Hex32 } from "@remitweft/core";
 import { keccak256, toHex } from "viem";
-import { FIXTURE_SCHEMA, type ChainFixture, type FixtureAnchor, type FixtureTx } from "./fixture.js";
+import { FIXTURE_SCHEMA, type ChainFixture, type FixtureAnchor, type FixturePayerBinding, type FixtureTx } from "./fixture.js";
 import type { RpcLog } from "./types.js";
 
 /**
@@ -68,7 +68,7 @@ export function syntheticTx(s: SyntheticTransfer): FixtureTx {
   };
 }
 
-export function syntheticFixture(a: { headBlock: number; transactions: FixtureTx[]; anchors?: FixtureAnchor[]; chainId?: number; recordedAt?: string }): ChainFixture {
+export function syntheticFixture(a: { headBlock: number; transactions: FixtureTx[]; anchors?: FixtureAnchor[]; payerBindings?: FixturePayerBinding[]; chainId?: number; recordedAt?: string }): ChainFixture {
   return {
     schema: FIXTURE_SCHEMA,
     chainId: a.chainId ?? CHAIN_ID,
@@ -78,5 +78,6 @@ export function syntheticFixture(a: { headBlock: number; transactions: FixtureTx
     headBlock: a.headBlock,
     transactions: a.transactions,
     ...(a.anchors ? { anchors: a.anchors } : {}),
+    ...(a.payerBindings ? { payerBindings: a.payerBindings } : {}),
   };
 }

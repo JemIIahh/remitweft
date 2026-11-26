@@ -48,6 +48,12 @@ describe.skipIf(!process.env.RUN_NET)("live QIE mainnet", () => {
     await expect(reader.readAnchor(QUSDC, ledger, 1)).rejects.toMatchObject({ code: "bad_anchor_response" });
   }, 60_000);
 
+  it("readPayerLedger: an address with no code -> hasCode false; QUSDC (code, wrong ABI) -> bad_anchor_response", async () => {
+    const payer = ("0x" + "11".repeat(20)) as Address;
+    expect(await reader.readPayerLedger("0x000000000000000000000000000000000000dead" as Address, payer)).toMatchObject({ hasCode: false, ledgerId: null, sources: 2 });
+    await expect(reader.readPayerLedger(QUSDC, payer)).rejects.toMatchObject({ code: "bad_anchor_response" });
+  }, 60_000);
+
   it("both RPCs serve historical state at a pinned block (head - 1): eth_getCode and eth_call QUSDC.decimals()", async () => {
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const rpc = async (url: string, method: string, params: unknown[]) => {

@@ -102,7 +102,10 @@ export function evaluateTransfer(a: EvaluateArgs): ReadTransferResult {
     return fail("not_enough_confirmations", `${Math.max(confirmations, 0)} confirmation(s), need ${a.minConfirmations} (block ${receipt.blockNumber}, head ${a.head})`);
   }
 
-  if (!Number.isInteger(a.logIndex) || a.logIndex < 0) return fail("log_not_found", `invalid logIndex ${a.logIndex}`);
+  // never coerce: only a genuine non-negative integer NUMBER can select a log ("0", "00", 0n, -0 are all refused)
+  if (typeof a.logIndex !== "number" || !Number.isInteger(a.logIndex) || a.logIndex < 0 || Object.is(a.logIndex, -0)) {
+    return fail("log_not_found", `invalid logIndex ${String(a.logIndex)} (${typeof a.logIndex}): must be a non-negative integer number`);
+  }
   const log = receipt.logs.find((l) => l.logIndex === a.logIndex);
   if (!log) return fail("log_not_found", `no log with index ${a.logIndex} in ${a.txHash} (${receipt.logs.length} log(s))`);
 

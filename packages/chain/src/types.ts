@@ -24,6 +24,17 @@ export interface AnchorRead {
   atBlock: number;
 }
 
+export interface PayerLedgerRead {
+  /** false when there is no contract code at the verifier address */
+  hasCode: boolean;
+  /** ledgerOfPayer(payer): the ledger this wallet bound itself to; null when unbound (all-zero bytes32) or no code */
+  ledgerId: Hex32 | null;
+  /** how many RPCs returned this identical answer (1 = no cross-check was possible) */
+  sources: number;
+  /** the pinned block the contract was read at (same rule as AnchorRead.atBlock) */
+  atBlock: number;
+}
+
 export interface ChainReader {
   /** The chain id the RPC(s) report. Throws ChainError `wrong_chain` unless it is 1990, `rpc_unavailable` when nobody answers. */
   chainId(): Promise<number>;
@@ -36,6 +47,12 @@ export interface ChainReader {
    * code present? anchorOf(ledgerId, seq), latestSeq(ledgerId). Disagreement throws ChainError `rpc_unavailable`.
    */
   readAnchor(verifier: Address, ledgerId: Hex32, seq: number): Promise<AnchorRead>;
+  /**
+   * Which ledger has `payer` bound itself to on the ReportAnchor (`ledgerOfPayer`)? Exactly the readAnchor trust model:
+   * every healthy RPC, one pinned confirmed block, identical answers required (else ChainError `rpc_unavailable`
+   * "sources disagree"). A malformed or reverting answer throws `bad_anchor_response`.
+   */
+  readPayerLedger(verifier: Address, payer: Address): Promise<PayerLedgerRead>;
 }
 
 /** A receipt log as served by eth_getTransactionReceipt, hex strings lowercased, logIndex numeric. */
