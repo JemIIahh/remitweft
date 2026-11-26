@@ -33,7 +33,7 @@ describe("the registry named in a report is never believed (R1)", () => {
         return payerRead({ ledgerId: report.ledger.id });
       },
     });
-    const r = await verifyReport(report, { reader, trustedAnchor: TEST_VERIFIER, trustedAnchorBasis: "pinned" });
+    const r = await verifyReport(report, { reader, trustedAnchor: TEST_VERIFIER, trustSource: "configured" });
     expect(r.verdict).toBe("invalid");
     expect(problems(r)).toEqual({ ledger: ["wrong_verifier"] });
     expect(readAnchorCalls).toEqual([]);
@@ -49,7 +49,7 @@ describe("the registry named in a report is never believed (R1)", () => {
   it("the human output names both addresses, says nothing was read from the untrusted one, and ends in INVALID", async () => {
     const r = await verifyReport(loadReport("wrong-verifier"), { reader: fakeReader(loadChain("wrong-verifier")), trustedAnchor: TEST_VERIFIER });
     const out = renderHuman(r);
-    expect(out).toContain(`Registry     ${TEST_VERIFIER}  (supplied by the person running this verifier, not pinned)`);
+    expect(out).toContain(`Registry     ${TEST_VERIFIER}  supplied by the person running this verifier (not pinned)`);
     expect(out).toMatch(/Nothing was read from 0x0+bb/);
     expect(out.trimEnd().split("\n").pop()).toBe("INVALID — 1 check(s) failed: ledger");
   });
@@ -124,7 +124,7 @@ describe("the registry named in a report is never believed (R1)", () => {
     const r = await verifyReport(loadReport("s3-signed"), { reader: fakeReader(loadChain("s3-signed")) });
     expect(r.checks.map((c) => c.id)).toEqual(["schema", "ledger", "payers", "events", "references", "signatures", "accounting", "anchor", "result"]);
     expect(r.checks.find((c) => c.id === "payers")?.label).toBe("CHAIN");
-    expect(r.trust).toEqual({ anchor: TEST_VERIFIER, basis: "fixture-declared" });
+    expect(r.trust).toEqual({ anchor: TEST_VERIFIER, source: null, basis: "fixture-declared" });
   });
 
   const codes = (r: { checks: { id: string; codes: string[] }[] }) => r.checks.find((c) => c.id === "ledger")?.codes ?? [];

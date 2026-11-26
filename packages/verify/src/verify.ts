@@ -11,7 +11,7 @@
  *    from the report's own `verifier` address (SPEC section 1).
  */
 import {
-  checkReportRules, fromReport, ledgerIdOf, reportHash as computeReportHash, summarize,
+  REPORT_ANCHOR, checkReportRules, fromReport, ledgerIdOf, reportHash as computeReportHash, summarize,
   type Address, type EvidenceLabel, type Hex32, type LedgerView, type Report, type ReportFailure, type ReportMode, type TransferEvent,
 } from "@remitweft/core";
 import { ChainError, type AnchorRead, type ChainReader, type PayerLedgerRead, type ReadTransferResult } from "@remitweft/chain";
@@ -50,14 +50,30 @@ export interface CheckFailure {
   path?: string;
 }
 
+/** Where the trusted registry address came from (what the caller claims, checked against the build's pinned address). */
+export type TrustSource = "pinned" | "configured" | "user-supplied";
+
+/** One plain phrase per source; the check, the Registry line and the web app all word it from these. */
+export const TRUST_SOURCE_PLAIN: Record<TrustSource, string> = {
+  pinned: "pinned in this build",
+  configured: "configured by whoever deployed this copy of the verifier (not pinned in the code)",
+  "user-supplied": "supplied by the person running this verifier (not pinned)",
+};
+
 /** Which registry contract the run believed, and why. */
 export interface TrustInfo {
   /** the ReportAnchor address trusted for this run (lowercase); null when none was given */
   anchor: Address | null;
   /**
-   * "pinned": compiled into the verifier build. "supplied": named by the person running the verifier (not pinned).
-   * "fixture-declared": the recorded chain file says which (simulated) registry it trusts; the report never does.
-   * "none": no address was given.
+   * The resolved source of `anchor` when a caller named it ("pinned" only ever for the address pinned in this build);
+   * null when the chain file named it (basis "fixture-declared") or when no address was trusted.
+   */
+  source: TrustSource | null;
+  /**
+   * The older, coarser form of the same fact, unchanged. "pinned": compiled into the verifier build. "supplied": named by
+   * someone and not pinned (whether configured by whoever deployed this copy, or by the person running the verifier: `source`
+   * tells those two apart). "fixture-declared": the recorded chain file says which (simulated) registry it trusts; the report
+   * never does. "none": no address was trusted.
    */
   basis: "pinned" | "supplied" | "fixture-declared" | "none";
 }
@@ -88,7 +104,15 @@ export interface VerifyOptions {
    * The report's own `verifier` is never a source of trust.
    */
   trustedAnchor?: Address | null;
-  /** how `trustedAnchor` was obtained, for the printed result. Default "supplied". The CLI passes "pinned" for the built-in address. */
+  /**
+   * Where `trustedAnchor` came from, for the printed result: "pinned" (the address pinned in this build, `REPORT_ANCHOR`),
+   * "configured" (set by whoever deployed this copy of the verifier) or "user-supplied" (named by the person running it).
+   * Default: "pinned" when `trustedAnchor` is `REPORT_ANCHOR`, otherwise "user-supplied". A claim of "pinned" for any other
+   * address (or with no address) is refused with a `TrustSourceError` before anything is read: no caller can label an
+   * arbitrary address as pinned.
+   */
+  trustSource?: TrustSource;
+  /** @deprecated use `trustSource` ("supplied" means "user-supplied"). Subject to the same check as `trustSource`. */
   trustedAnchorBasis?: "pinned" | "supplied";
 }
 
@@ -246,7 +270,8 @@ function classifyThrown(e: unknown): { code: string; detail: string } {
 
 /**
  * Verify an already-parsed report (any JSON value). Every problem with the REPORT becomes part of the result; the only
- * thing it throws is `ReaderNotLiveError`, for a `mode: "mainnet"` report given a reader whose `kind` is not "live".
+ * things it throws are `ReaderNotLiveError` (a `mode: "mainnet"` report given a reader whose `kind` is not "live") and
+ * `TrustSourceError` (a claim that the trusted address is pinned when it is not).
  *
  * The CALLER IS RESPONSIBLE FOR STRICT PARSING: an object that came from JSON.parse has already lost duplicate keys (the
  * last one silently won), so this function cannot see them. Anyone holding the file's text must call `verifyReportText`.
@@ -259,7 +284,7 @@ export function verifyReport(input: unknown, opts: VerifyOptions): Promise<Verif
  * Verify report TEXT, parsed by this package's own strict JSON reader (src/json.ts) instead of JSON.parse: a duplicate
  * key anywhere, a `__proto__` or `constructor` key, and a non-finite or inexact number each fail the format check
  * (`malformed_report`, naming the path). Throws `ReportJsonError` when the text is not JSON at all, and
- * `ReaderNotLiveError` for a mainnet report with a non-live reader.
+ * `ReaderNotLiveError` for a mainnet report with a non-live reader, and `TrustSourceError` for a false "pinned" claim.
  */
 export async function verifyReportText(text: string, opts: VerifyOptions): Promise<VerifyResult> {
   const { value, issues } = parseStrictJson(text);
@@ -282,6 +307,20 @@ export class ReaderNotLiveError extends Error {
   }
 }
 
+/**
+ * Thrown (never a verdict) when the caller's claim about where the trusted address came from cannot be true: `"pinned"`
+ * for an address that is not the one pinned in this build (or while none is pinned), an unknown source, or two
+ * options that contradict each other. The word "pinned" must mean pinned, whoever is asking.
+ */
+export class TrustSourceError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TrustSourceError";
+  }
+}
+
+const TRUST_SOURCES: readonly string[] = ["pinned", "configured", "user-supplied"];
+
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 type Trust =
@@ -294,12 +333,38 @@ function fixtureTrustedAnchor(reader: ChainReader): Address | null {
   return typeof v === "string" && ADDRESS.test(v) ? (lc(v) as Address) : null;
 }
 
-function trustInfoOf(mode: ReportMode | null, opts: VerifyOptions): TrustInfo {
+/** the claim about where `trustedAnchor` came from, checked against what is really pinned in this build (throws TrustSourceError) */
+function resolveTrustSource(opts: VerifyOptions): TrustSource | null {
+  const given = typeof opts.trustedAnchor === "string" && ADDRESS.test(opts.trustedAnchor) ? lc(opts.trustedAnchor) : null;
+  let claimed: unknown = opts.trustSource;
+  if (claimed !== undefined && (typeof claimed !== "string" || !TRUST_SOURCES.includes(claimed))) {
+    throw new TrustSourceError(`trustSource must be "pinned", "configured" or "user-supplied", not ${JSON.stringify(claimed) ?? String(claimed)}`);
+  }
+  const legacy = opts.trustedAnchorBasis;
+  if (legacy !== undefined) {
+    if (legacy !== "pinned" && legacy !== "supplied") throw new TrustSourceError(`trustedAnchorBasis must be "pinned" or "supplied", not ${JSON.stringify(legacy) ?? String(legacy)}`);
+    const mapped: TrustSource = legacy === "pinned" ? "pinned" : "user-supplied";
+    if (claimed !== undefined && claimed !== mapped) throw new TrustSourceError(`trustSource ${JSON.stringify(claimed)} contradicts trustedAnchorBasis ${JSON.stringify(legacy)}`);
+    claimed = mapped;
+  }
+  const pinned = REPORT_ANCHOR === null ? null : lc(REPORT_ANCHOR);
+  if (claimed === "pinned" && (given === null || pinned === null || given !== pinned)) {
+    throw new TrustSourceError(
+      `the trusted address is claimed to be pinned in this build, but ${given === null ? "no usable address was given" : `${given} is not the pinned ReportAnchor`} (${pinned === null ? "this build pins none yet" : `this build pins ${pinned}`})`,
+    );
+  }
+  if (given === null) return null;
+  return (claimed as TrustSource | undefined) ?? (given === pinned ? "pinned" : "user-supplied");
+}
+
+const BASIS_OF: Record<TrustSource, TrustInfo["basis"]> = { pinned: "pinned", configured: "supplied", "user-supplied": "supplied" };
+
+function trustInfoOf(mode: ReportMode | null, opts: VerifyOptions, source: TrustSource | null): TrustInfo {
   const given = typeof opts.trustedAnchor === "string" && ADDRESS.test(opts.trustedAnchor) ? (lc(opts.trustedAnchor) as Address) : null;
-  if (given !== null) return { anchor: given, basis: opts.trustedAnchorBasis === "pinned" ? "pinned" : "supplied" };
+  if (given !== null) return { anchor: given, source, basis: BASIS_OF[source ?? "user-supplied"] };
   const recorded = mode === "local-fixture" ? fixtureTrustedAnchor(opts.reader) : null;
-  if (recorded !== null) return { anchor: recorded, basis: "fixture-declared" };
-  return { anchor: null, basis: "none" };
+  if (recorded !== null) return { anchor: recorded, source: null, basis: "fixture-declared" };
+  return { anchor: null, source: null, basis: "none" };
 }
 
 /**
@@ -309,15 +374,15 @@ function trustInfoOf(mode: ReportMode | null, opts: VerifyOptions): TrustInfo {
  *    must really be a recorded file (the mode is read from the report, so it cannot decide how much to trust).
  * No trusted address at all means "could not find out", not "fine".
  */
-function resolveTrust(rep: Report, opts: VerifyOptions): Trust {
-  const info = trustInfoOf(rep.mode, opts);
+function resolveTrust(rep: Report, opts: VerifyOptions, source: TrustSource | null): Trust {
+  const info = trustInfoOf(rep.mode, opts, source);
   if (rep.mode === "local-fixture" && opts.reader.kind !== "fixture") {
     return { ok: false, code: "reader_not_fixture", message: "a local-fixture report can only be checked against its recorded chain file, and this chain reader is not one (it would read a real chain)", info };
   }
   const passed = opts.trustedAnchor;
   if (passed !== undefined && passed !== null && !(typeof passed === "string" && ADDRESS.test(passed))) {
     // an address was passed in but is unusable: never fall back to another source silently
-    return { ok: false, code: "no_trusted_anchor", message: "the trusted ReportAnchor address that was passed in is not a 20-byte hex address, so it cannot be used", info: { anchor: null, basis: "none" } };
+    return { ok: false, code: "no_trusted_anchor", message: "the trusted ReportAnchor address that was passed in is not a 20-byte hex address, so it cannot be used", info: { anchor: null, source: null, basis: "none" } };
   }
   if (info.anchor === null) {
     return {
@@ -338,6 +403,7 @@ function resolveTrust(rep: Report, opts: VerifyOptions): Trust {
 
 async function run(input: unknown, opts: VerifyOptions, preIssues: { path: string; message: string }[]): Promise<VerifyResult> {
   const reader = opts.reader;
+  const source = resolveTrustSource(opts); // a false claim of "pinned" is a caller error: refused before anything else happens
   if (typeof input === "object" && input !== null && (input as { mode?: unknown }).mode === "mainnet" && reader.kind !== "live") {
     throw new ReaderNotLiveError(reader.kind);
   }
@@ -380,7 +446,7 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
       build("schema", "fail", `The file is not a well-formed remitweft.report/v1 (${plural(failures.length, "problem")}); first: ${failures[0]?.message ?? "unknown"}.`, failures),
       ...CHECK_IDS.slice(1).map((id) => skip(id, why)),
     ];
-    return finish(checks, null, modeOf(input), trustInfoOf(modeOf(input), opts), reads, null);
+    return finish(checks, null, modeOf(input), trustInfoOf(modeOf(input), opts, source), reads, null);
   }
   const rep: Report = report;
   const reportHash = hash as Hex32;
@@ -401,7 +467,7 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
   // engine as `expectedVerifier`: two independent comparisons, which must agree (checked below). The engine's own format
   // check (`malformed_report`) is stricter than C1 (canonical form, sorted lists, shared import validators); what it finds
   // is a format problem, so it fails the FORMAT check and nothing else is judged.
-  const trust = resolveTrust(rep, opts);
+  const trust = resolveTrust(rep, opts, source);
   let rules: { ok: boolean; failures: ReportFailure[] } | null = null;
   let rulesError: string | null = null;
   try {
@@ -440,10 +506,10 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
         failures.push({ code: "verifier_error", message: `the verifier's own registry check (${trust.ok ? "trusted" : "wrong registry"}) and the rule engine's (${engineSaysWrong ? "wrong registry" : "trusted"}) disagree about ${rep.verifier}`, field: "verifier" });
       }
     }
-    const basis = trust.info.basis === "pinned" ? "the ReportAnchor pinned in this verifier" : trust.info.basis === "supplied" ? "the ReportAnchor address supplied by the person running this verifier (not pinned)" : "the registry the recorded chain file says it trusts (simulated, not a pinned registry)";
+    const basis = trust.info.source !== null ? `the ReportAnchor ${TRUST_SOURCE_PLAIN[trust.info.source]}` : "the registry the recorded chain file says it trusts (simulated, not a pinned registry)";
     return failures.length > 0
-      ? fromFailures("ledger", failures, { trustedAnchor: trust.info.anchor, trustBasis: trust.info.basis })
-      : build("ledger", "pass", `ledger.id is keccak256(owner, salt) (${short(rep.ledger.id)}), and the report's registry ${rep.verifier} is ${basis}.`, [], { trustedAnchor: trust.info.anchor, trustBasis: trust.info.basis });
+      ? fromFailures("ledger", failures, { trustedAnchor: trust.info.anchor, trustBasis: trust.info.basis, trustSource: trust.info.source })
+      : build("ledger", "pass", `ledger.id is keccak256(owner, salt) (${short(rep.ledger.id)}), and the report's registry ${rep.verifier} is ${basis}.`, [], { trustedAnchor: trust.info.anchor, trustBasis: trust.info.basis, trustSource: trust.info.source });
   });
 
   // ---- payers: every wallet the ledger lists must have bound ITSELF to this ledger on the trusted registry --------

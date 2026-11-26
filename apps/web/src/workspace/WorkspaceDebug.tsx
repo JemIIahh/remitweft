@@ -20,12 +20,18 @@ export function WorkspaceDebug() {
   const pay = async (withReference: boolean) => {
     const q = actions.quotePay(key, { withReference });
     if (!q.ok) return say("quotePay")(q);
-    if (sure(q.quote.lines)) say("pay")(withReference ? await actions.payWithReference(key, { confirmed: true }) : await actions.payPlain(key, q.quote.amount, { confirmed: true }));
+    // the quote the person was shown goes back with the confirmation: the workspace refuses it if the wallet or anything else moved
+    if (sure(q.quote.lines)) say("pay")(withReference ? await actions.payWithReference(key, { confirmed: true, quote: q.quote }) : await actions.payPlain(key, q.quote.amount, { confirmed: true, quote: q.quote }));
   };
   const bind = async () => {
     const q = actions.quoteBindPayer();
     if (!q.ok) return say("quoteBindPayer")(q);
-    if (sure(q.quote.lines)) say("bindPayer")(await actions.bindPayer({ confirmed: true }));
+    if (sure(q.quote.lines)) say("bindPayer")(await actions.bindPayer({ confirmed: true, quote: q.quote }));
+  };
+  const anchorIt = async () => {
+    const q = actions.quoteAnchor();
+    if (!q.ok) return say("quoteAnchor")(q);
+    if (sure(q.quote.lines)) say("anchor")(await actions.anchor({ confirmed: true, quote: q.quote }));
   };
 
   return (
@@ -55,7 +61,7 @@ export function WorkspaceDebug() {
       </p>
       <p>
         <button onClick={async () => say("refreshPayerBindings")(await actions.refreshPayerBindings())}>Read bindings</button> <button onClick={bind}>Bind payer</button>{" "}
-        <button onClick={async () => say("buildReport")(await actions.buildReport())}>Build report</button> <button onClick={async () => say("anchor")(await actions.anchor())}>Anchor</button>{" "}
+        <button onClick={async () => say("buildReport")(await actions.buildReport())}>Build report</button> <button onClick={anchorIt}>Anchor</button>{" "}
         <button onClick={async () => say("verify")(await actions.verify())}>Verify</button> <button onClick={() => say("downloadReport")(actions.downloadReport())}>Download</button>{" "}
         <button onClick={() => actions.dismissOperation()}>Dismiss</button>
       </p>

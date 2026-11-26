@@ -48,10 +48,34 @@ export class FakeQie {
   /** a wallet with no way to answer (e.g. locked): every request throws */
   broken = false;
 
+  /** the account the wallet has selected when the person switched away from the signing account (see `switchAccount`) */
+  private selected: Address | null = null;
+  private readonly handlers = new Map<string, Set<() => void>>();
+
   constructor(readonly wallet: Account = accounts.treasury) {}
 
+  /** the wallet's selected account */
   get address(): Address {
-    return lc(this.wallet.address) as Address;
+    return this.selected ?? (lc(this.wallet.address) as Address);
+  }
+
+  /**
+   * The person picks another account in the wallet. Listeners hear "accountsChanged" like they would from a real wallet, unless
+   * `emit: false` (a wallet or page that never tells us, so only a fresh read can notice).
+   */
+  switchAccount(to: Address, o: { emit?: boolean } = {}) {
+    this.selected = lc(to) as Address;
+    if (o.emit !== false) this.fire("accountsChanged");
+  }
+
+  /** the person picks another network in the wallet */
+  switchChain(chainIdHex: string, o: { emit?: boolean } = {}) {
+    this.chainIdHex = chainIdHex;
+    if (o.emit !== false) this.fire("chainChanged");
+  }
+
+  private fire(event: string) {
+    for (const h of [...(this.handlers.get(event) ?? [])]) h();
   }
 
   /** a payer wallet that has already bound itself to `ledgerId` on `verifier` */
@@ -162,6 +186,12 @@ export class FakeQie {
   }
 
   readonly provider: Eip1193Provider = {
+    on: (event, handler) => {
+      const set = this.handlers.get(event) ?? new Set();
+      set.add(handler);
+      this.handlers.set(event, set);
+    },
+    removeListener: (event, handler) => void this.handlers.get(event)?.delete(handler),
     request: async ({ method, params }) => {
       this.requests.push(method);
       if (this.broken) throw new Error("wallet is locked");
@@ -186,7 +216,12 @@ export class FakeQie {
             this.decline = null;
             throw Object.assign(new Error("User rejected the request."), { code: 4001 });
           }
-          const tx = p[0] as { from: string; to: string; data: string; value?: string };
+          const tx = p[0] as { from: string; to: string; data: string; value?: string; chainId?: string };
+          // what a real EIP-1193 wallet does: refuse a request that names another chain or an account it has not selected
+          if (tx.chainId !== undefined && tx.chainId.toLowerCase() !== this.chainIdHex.toLowerCase()) {
+            throw Object.assign(new Error("The transaction's chainId does not match the wallet's network."), { code: -32603 });
+          }
+          if (lc(tx.from) !== this.address) throw Object.assign(new Error("The requested account has not been authorized by the user."), { code: 4100 });
           const hash = ("0x" + (this.sent.length + 1).toString(16).padStart(64, "f")) as Hex32;
           this.sent.push({ from: lc(tx.from) as Address, to: lc(tx.to) as Address, data: tx.data, value: tx.value, hash });
           this.mine(hash, lc(tx.from) as Address, lc(tx.to) as Address, tx.data);

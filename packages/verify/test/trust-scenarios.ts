@@ -20,6 +20,16 @@ const withExtraPayer = (report: Report): Report => ({
   ...report,
   ledger: { ...report.ledger, payers: [...report.ledger.payers, "0x00000000000000000000000000000000000000cc" as Address].sort() },
 });
+const ledgerPlain = (r: VerifyResult): string => r.checks.find((c) => c.id === "ledger")?.plain ?? "";
+/** the name of what `f` throws ("" when it does not throw) */
+const thrownName = async (f: () => Promise<unknown>): Promise<string> => {
+  try {
+    await f();
+    return "";
+  } catch (e) {
+    return e instanceof Error ? e.name : String(e);
+  }
+};
 const registryReads = (calls: string[]): string[] => calls.filter((c) => c.startsWith("anchor:") || c.startsWith("payer:") || c === "latestSeq");
 
 /** a scripted LIVE reader that answers for the (made-up-verifier) mainnet smoke report: transfer real, payer bound, report anchored */
@@ -87,10 +97,10 @@ export async function trustProblems(verifyReport: VerifyFn): Promise<string[]> {
   {
     const reader = fakeReader(loadChain("s3-signed"));
     const upper = ("0x" + TEST_VERIFIER.slice(2).toUpperCase()) as Address;
-    const r = await verifyReport(loadReport("s3-signed"), { reader, trustedAnchor: upper, trustedAnchorBasis: "pinned" });
+    const r = await verifyReport(loadReport("s3-signed"), { reader, trustedAnchor: upper, trustSource: "configured" });
     expect(r.verdict === "valid", `pin in another letter case: verdict ${r.verdict}`);
     expect(reader.registries.length > 0 && reader.registries.every((a) => a === TEST_VERIFIER), "pin: every registry read must go to the trusted address");
-    expect(r.trust.basis === "pinned" && r.trust.anchor === TEST_VERIFIER, "pin: the result must say which address was trusted and that it was pinned");
+    expect(r.trust.basis === "supplied" && r.trust.source === "configured" && r.trust.anchor === TEST_VERIFIER, "pin: the result must say which address was trusted and where it came from");
   }
 
   // ---- mainnet-mode reports ---------------------------------------------------------------------------------------------
@@ -190,6 +200,44 @@ export async function trustProblems(verifyReport: VerifyFn): Promise<string[]> {
     expect(reader.calls.length === 0, `unsorted payers: the reader was called (${reader.calls.join(", ")})`);
   }
 
+  // ---- where the trusted address came from: the word "pinned" must mean pinned ------------------------------------------------
+  {
+    const report = mainnetSmokeReport();
+    const run = (o: Partial<VerifyOptions>) => verifyReport(report, { reader: mainnetReader(report), trustedAnchor: report.verifier, ...o });
+    // nothing is pinned in this build (REPORT_ANCHOR is null): an arbitrary address is user-supplied by default
+    const d = await run({});
+    expect(d.verdict === "valid" && d.trust.source === "user-supplied" && d.trust.basis === "supplied", `default source of an arbitrary address: ${d.trust.source}/${d.trust.basis}`);
+    expect(ledgerPlain(d).includes("supplied by the person running this verifier (not pinned)"), `user-supplied wording: ${ledgerPlain(d)}`);
+    const c = await run({ trustSource: "configured" });
+    expect(c.verdict === "valid" && c.trust.source === "configured" && c.trust.basis === "supplied", `configured: ${c.trust.source}/${c.trust.basis}`);
+    expect(ledgerPlain(c).includes("configured by whoever deployed this copy of the verifier (not pinned in the code)"), `configured wording: ${ledgerPlain(c)}`);
+    const u = await run({ trustSource: "user-supplied" });
+    expect(u.trust.source === "user-supplied", "an explicit user-supplied claim is kept");
+    // a false claim of "pinned" is refused before anything is read, whatever the route
+    const claims: [string, Partial<VerifyOptions>][] = [
+      ['trustSource "pinned" for an address that is not pinned', { trustSource: "pinned" }],
+      ['trustedAnchorBasis "pinned" for an address that is not pinned', { trustedAnchorBasis: "pinned" }],
+      ['trustSource "pinned" with no address at all', { trustSource: "pinned", trustedAnchor: null }],
+      ['trustSource "pinned" with a malformed address', { trustSource: "pinned", trustedAnchor: "0x1234" as Address }],
+      ["an unknown source", { trustSource: "gateway" as never }],
+      ["a trustSource that contradicts trustedAnchorBasis", { trustSource: "configured", trustedAnchorBasis: "pinned" }],
+    ];
+    for (const [what, o] of claims) {
+      const reader = mainnetReader(report);
+      const name = await thrownName(() => verifyReport(report, { reader, trustedAnchor: report.verifier, ...o }));
+      expect(name === "TrustSourceError", `${what}: expected a TrustSourceError, got ${name === "" ? "a result" : name}`);
+      expect(reader.calls.length === 0, `${what}: the reader was called (${reader.calls.join(", ")})`);
+    }
+    // the same for a local-fixture report, and for text
+    const fx = fakeReader(loadChain("s3-signed"));
+    expect((await thrownName(() => verifyReport(loadReport("s3-signed"), { reader: fx, trustedAnchor: TEST_VERIFIER, trustSource: "pinned" }))) === "TrustSourceError", "local-fixture report with a false pinned claim: expected a TrustSourceError");
+    expect(fx.calls.length === 0, "local-fixture report with a false pinned claim: the reader was called");
+    expect((await thrownName(() => verifyReport({}, { reader: fx, trustSource: "pinned" }))) === "TrustSourceError", "a false pinned claim is refused even for a report that is not well-formed");
+    // the legacy alias still means what it said
+    const legacy = await run({ trustedAnchorBasis: "supplied" });
+    expect(legacy.trust.source === "user-supplied", "trustedAnchorBasis supplied is user-supplied");
+  }
+
   // ---- R2 / R3: payer binding -----------------------------------------------------------------------------------------------
   {
     const report = loadReport("payer-not-bound");
@@ -250,5 +298,43 @@ export async function trustProblems(verifyReport: VerifyFn): Promise<string[]> {
     const nz = await verifyReport(none, { reader: z });
     expect(status(nz, "payers") === "pass" && z.calls.filter((c) => c.startsWith("payer:")).length === 0, "no payers listed: pass without a read");
   }
+  return problems;
+}
+
+/**
+ * The scenarios that need an address pinned in the build: the module under test must have been built with
+ * REPORT_ANCHOR === `pinned`, and `pinned` must be the verifier of mainnetSmokeReport() (the testkit's TEST_VERIFIER).
+ */
+export async function pinnedProblems(verifyReport: VerifyFn, pinned: Address): Promise<string[]> {
+  const problems: string[] = [];
+  const expect = (cond: boolean, what: string) => {
+    if (!cond) problems.push(what);
+  };
+  const report = mainnetSmokeReport();
+  const run = (o: Partial<VerifyOptions>) => verifyReport(report, { reader: mainnetReader(report), ...o });
+
+  // the pinned address is "pinned" by default, in any letter case
+  for (const form of [pinned, ("0x" + pinned.slice(2).toUpperCase()) as Address]) {
+    const r = await run({ trustedAnchor: form });
+    expect(r.verdict === "valid" && r.trust.source === "pinned" && r.trust.basis === "pinned" && r.trust.anchor === pinned, `pinned address ${form}: verdict ${r.verdict}, ${r.trust.source}/${r.trust.basis}`);
+    expect(ledgerPlain(r).includes("pinned in this build"), `pinned wording: ${ledgerPlain(r)}`);
+  }
+  // an explicit, true claim is accepted, through either option
+  const t = await run({ trustedAnchor: pinned, trustSource: "pinned" });
+  expect(t.trust.source === "pinned", "an explicit pinned claim for the pinned address must be accepted");
+  const l = await run({ trustedAnchor: pinned, trustedAnchorBasis: "pinned" });
+  expect(l.trust.source === "pinned", "trustedAnchorBasis pinned for the pinned address must be accepted");
+  // the pinned address may also be configured or supplied (and then says so): the claim only has to be possible
+  const cfg = await run({ trustedAnchor: pinned, trustSource: "configured" });
+  expect(cfg.trust.source === "configured", "a configured claim for the pinned address keeps its word");
+  const usr = await run({ trustedAnchor: pinned, trustSource: "user-supplied" });
+  expect(usr.trust.source === "user-supplied" && ledgerPlain(usr).includes("supplied by the person running this verifier (not pinned)"), "a user-supplied claim for the pinned address keeps its word");
+  // any other address is not pinned, however it is labelled
+  const other = mainnetReader(report);
+  const name = await thrownName(() => verifyReport(report, { reader: other, trustedAnchor: OTHER_VERIFIER, trustSource: "pinned" }));
+  expect(name === "TrustSourceError", `another address claimed as pinned: expected a TrustSourceError, got ${name === "" ? "a result" : name}`);
+  expect(other.calls.length === 0, "another address claimed as pinned: the reader was called");
+  const dflt = await verifyReport(report, { reader: mainnetReader(report), trustedAnchor: OTHER_VERIFIER });
+  expect(dflt.trust.source === "user-supplied", `another address, no claim: source ${dflt.trust.source}, expected user-supplied`);
   return problems;
 }

@@ -5,11 +5,11 @@
  * approves it there; nothing here has a key.
  */
 import { encodeFunctionData, type Address, type Hex } from "viem";
-import { MIN_CONFIRMATIONS, QUSDC, TRANSFER_TOPIC0, type Hex32 } from "@remitweft/core";
+import { CHAIN_ID, MIN_CONFIRMATIONS, QUSDC, TRANSFER_TOPIC0, type Hex32 } from "@remitweft/core";
 import type { NormReceipt } from "@remitweft/chain";
 import type { ChainPort } from "../engine/chain";
 import { chainPlain } from "../engine/messages";
-import { WalletError, type Eip1193Provider } from "./signer";
+import { QIE_CHAIN_HEX, WalletError, readWalletNow, type Eip1193Provider } from "./signer";
 
 /** `ReportAnchor.anchor(bytes32 ledgerSalt, bytes32 reportHash, uint64 expectedSeq)` (docs/SPEC.md §7) */
 export const ANCHOR_WRITE_ABI = [
@@ -50,11 +50,24 @@ const isUserRejection = (e: unknown) => {
   return x?.code === 4001 || x?.code === -32003 || /user (rejected|denied)|rejected the request|denied transaction/i.test(x?.message ?? "");
 };
 
-/** `eth_sendTransaction` with value 0. Resolves to the transaction hash. */
+/**
+ * `eth_sendTransaction` with value 0. Resolves to the transaction hash.
+ *
+ * The wallet is asked, just before the request, which account and network it is on RIGHT NOW: a person can switch either between
+ * a confirm sheet and this call, and nothing may be sent from a different account or chain than the one that was shown. The
+ * request itself pins `chainId` 1990, so an EIP-1193 wallet that moved in the meantime refuses it instead of sending elsewhere.
+ */
 export async function sendTransaction(provider: Eip1193Provider, tx: { from: Address; to: Address; data: Hex }): Promise<Hex32> {
+  const live = await readWalletNow(provider);
+  if (live.chainId !== CHAIN_ID) {
+    throw new WalletError("wrong-network", `Your wallet is ${live.chainId === null ? "not answering" : `on chain ${live.chainId}`}, not QIE mainnet (chain ${CHAIN_ID}). Nothing was sent.`);
+  }
+  if (live.account !== tx.from.toLowerCase()) {
+    throw new WalletError("account-changed", "Your wallet is on a different account than the one this transaction was prepared for. Nothing was sent.");
+  }
   let hash: unknown;
   try {
-    hash = await provider.request({ method: "eth_sendTransaction", params: [{ from: tx.from, to: tx.to, data: tx.data, value: "0x0" }] });
+    hash = await provider.request({ method: "eth_sendTransaction", params: [{ from: tx.from, to: tx.to, data: tx.data, value: "0x0", chainId: QIE_CHAIN_HEX }] });
   } catch (e) {
     if (isUserRejection(e)) throw new WalletError("rejected", "You declined the transaction in your wallet. Nothing was sent.");
     const msg = (e as { message?: string } | null)?.message ?? "";

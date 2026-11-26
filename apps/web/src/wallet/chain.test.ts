@@ -3,7 +3,7 @@ import { QUSDC, type Address, type Hex32 } from "@remitweft/core";
 import { usdc } from "@remitweft/core/testkit";
 import { FakeQie } from "../workspace/fake-qie";
 import { ANCHOR_WRITE_ABI, anchorCalldata, qusdcTransferLogs, sendTransaction, waitForConfirmed } from "./chain";
-import { WalletError } from "./signer";
+import { WalletError, type Eip1193Provider } from "./signer";
 
 const H = ("0x" + "c1".repeat(32)) as Hex32;
 const noSleep = async () => {};
@@ -18,25 +18,52 @@ describe("anchorCalldata", () => {
 });
 
 describe("sendTransaction", () => {
-  const tx = (q: FakeQie) => ({ from: q.address, to: QUSDC as Address, data: "0x" as `0x${string}` });
-  it("returns the wallet's hash, lowercased", async () => {
+  /** a connected wallet on QIE mainnet whose eth_sendTransaction answers with `send` */
+  const wallet = (send: (params: Array<Record<string, unknown>>) => unknown) => {
     const q = new FakeQie();
-    const p = { request: async () => "0x" + "AB".repeat(32) };
-    expect(await sendTransaction(p, tx(q))).toBe("0x" + "ab".repeat(32));
+    q.connected = true;
+    const requests: Array<{ method: string; params?: unknown }> = [];
+    const provider: Eip1193Provider = {
+      request: async (a) => {
+        requests.push(a);
+        return a.method === "eth_sendTransaction" ? send(a.params as Array<Record<string, unknown>>) : q.provider.request(a);
+      },
+    };
+    return { q, provider, requests, tx: { from: q.address, to: QUSDC as Address, data: "0x" as `0x${string}` } };
+  };
+  it("returns the wallet's hash, lowercased", async () => {
+    const w = wallet(() => "0x" + "AB".repeat(32));
+    expect(await sendTransaction(w.provider, w.tx)).toBe("0x" + "ab".repeat(32));
+  });
+  it("pins chainId 1990 on the request itself", async () => {
+    const w = wallet(() => "0x" + "ab".repeat(32));
+    await sendTransaction(w.provider, w.tx);
+    const sent = w.requests.find((r) => r.method === "eth_sendTransaction")!;
+    expect((sent.params as Array<Record<string, unknown>>)[0]).toMatchObject({ from: w.tx.from, to: QUSDC, value: "0x0", chainId: "0x7c6" });
   });
   it("maps a declined prompt to 'rejected' with nothing-was-sent wording", async () => {
-    const p = { request: async () => { throw Object.assign(new Error("User denied transaction signature"), { code: 4001 }); } };
-    await expect(sendTransaction(p, tx(new FakeQie()))).rejects.toMatchObject({ code: "rejected", plain: "You declined the transaction in your wallet. Nothing was sent." });
+    const w = wallet(() => { throw Object.assign(new Error("User denied transaction signature"), { code: 4001 }); });
+    await expect(sendTransaction(w.provider, w.tx)).rejects.toMatchObject({ code: "rejected", plain: "You declined the transaction in your wallet. Nothing was sent." });
   });
   it("explains an unfunded wallet", async () => {
-    const p = { request: async () => { throw new Error("insufficient funds for gas * price + value"); } };
-    await expect(sendTransaction(p, tx(new FakeQie()))).rejects.toThrow(/can't cover this transaction/);
+    const w = wallet(() => { throw new Error("insufficient funds for gas * price + value"); });
+    await expect(sendTransaction(w.provider, w.tx)).rejects.toThrow(/can't cover this transaction/);
   });
   it("never lets a non-hash answer through", async () => {
     for (const answer of [null, 42, "0x12", { hash: "0x" }]) {
-      const p = { request: async () => answer };
-      await expect(sendTransaction(p, tx(new FakeQie()))).rejects.toBeInstanceOf(WalletError);
+      const w = wallet(() => answer);
+      await expect(sendTransaction(w.provider, w.tx)).rejects.toBeInstanceOf(WalletError);
     }
+  });
+  it("refuses to send from an account the wallet has not selected, and sends nothing", async () => {
+    const w = wallet(() => "0x" + "ab".repeat(32));
+    w.q.switchAccount(("0x" + "55".repeat(20)) as Address, { emit: false });
+    await expect(sendTransaction(w.provider, w.tx)).rejects.toMatchObject({ code: "account-changed" });
+    expect(w.requests.some((r) => r.method === "eth_sendTransaction")).toBe(false);
+  });
+  it("a wallet that doesn't answer is never read as a match", async () => {
+    const provider: Eip1193Provider = { request: async () => { throw new Error("locked"); } };
+    await expect(sendTransaction(provider, { from: ("0x" + "11".repeat(20)) as Address, to: QUSDC as Address, data: "0x" })).rejects.toBeInstanceOf(WalletError);
   });
 });
 

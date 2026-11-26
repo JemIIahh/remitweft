@@ -113,11 +113,11 @@ describe("golden: invalid fixtures name the exact failing checks and codes", () 
     expect(r.verdict).toBe("invalid");
     expect(statuses(r)).toBe("schema:pass ledger:fail payers:skip events:pass references:pass signatures:pass accounting:pass anchor:skip result:skip");
     expect(problems(r)).toEqual({ ledger: ["wrong_verifier"] });
-    expect(r.trust).toEqual({ anchor: TEST_VERIFIER, basis: "fixture-declared" });
+    expect(r.trust).toEqual({ anchor: TEST_VERIFIER, source: null, basis: "fixture-declared" });
     // the same, with the address supplied by the person running the verifier
     const s = await verifyFixture("wrong-verifier", report, { trustedAnchor: TEST_VERIFIER });
     expect(problems(s)).toEqual({ ledger: ["wrong_verifier"] });
-    expect(s.trust).toEqual({ anchor: TEST_VERIFIER, basis: "supplied" });
+    expect(s.trust).toEqual({ anchor: TEST_VERIFIER, source: "user-supplied", basis: "supplied" });
     // only the trust root can tell: told to trust that registry, the report is valid
     expect((await verifyFixture("wrong-verifier", report, { trustedAnchor: OTHER_VERIFIER })).verdict).toBe("valid");
   });

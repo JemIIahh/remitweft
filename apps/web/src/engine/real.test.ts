@@ -177,9 +177,29 @@ describe("import", () => {
     });
     const r = await s.importXml(conflicting);
     expect(r.ok).toBe(false);
-    expect((r as { error: string }).error).toContain("INV-A is already on this ledger with different content");
+    expect((r as { error: string }).error).toContain("INV-A was not imported: it is already on this ledger with different content");
     expect(s.view().invoices).toHaveLength(2);
     expect(inv(s, "INV-A").amount).toBe("50000000");
+  });
+
+  it("in a mixed import the conflicting invoice's sentence says IT was not imported, never 'nothing was imported' beside '1 added'", async () => {
+    const s = await open("S1");
+    const mixed = buildPain001({
+      msgId: "RW-2026-11-001", debtorName: DEBTOR_NAME, debtorWallet: PAYER, createdAt: "2026-11-26T09:00:00Z",
+      groups: [{ pmtInfId: "PMT-1-KESTREL", rows: [{ ...SEEDS.A, amount: usdc(45) }, { ...SEEDS.C, amount: usdc(10) }] }],
+    });
+    const r = await s.importXml(mixed);
+    expect(r).toMatchObject({ ok: true, summary: { added: 1, conflicts: ["INV-A"] } });
+    const plain = (r as { summary: { conflictDetails: Array<{ code: string; plain: string }> } }).summary.conflictDetails[0]!.plain;
+    expect(plain).toBe("INV-A was not imported: it is already on this ledger with different content. Change its id to import a corrected invoice.");
+    expect(plain).not.toMatch(/nothing was imported/i);
+    // when NOTHING could be added the whole error still names every invoice that wasn't
+    const none = await s.importXml(buildPain001({
+      msgId: "RW-2026-11-001", debtorName: DEBTOR_NAME, debtorWallet: PAYER, createdAt: "2026-11-26T09:00:00Z",
+      groups: [{ pmtInfId: "PMT-1-KESTREL", rows: [{ ...SEEDS.B, amount: usdc(45) }] }],
+    }));
+    expect(none.ok).toBe(false);
+    expect((none as { error: string }).error).toContain("INV-B was not imported: it is already on this ledger with different content");
   });
 
   it("explains a malformed file instead of throwing", async () => {

@@ -32,6 +32,19 @@ describe("verdictLine and the banner", () => {
     expect(bad).not.toContain("LOCAL FIXTURE");
   });
 
+  it("the Registry line and the banner say where the trusted address came from, in the same words as the check", async () => {
+    const run = (o: object) => verifyReport(loadReport("s3-signed"), { reader: fakeReader(loadChain("s3-signed")), trustedAnchor: TEST_VERIFIER, ...o });
+    const supplied = renderHuman(await run({}));
+    expect(supplied).toContain(`Registry     ${TEST_VERIFIER}  supplied by the person running this verifier (not pinned)`);
+    expect(supplied).toContain(`The registry trusted here is a SIMULATED contract, ${TEST_VERIFIER} (supplied by the person running this verifier).`);
+    const configured = renderHuman(await run({ trustSource: "configured" }));
+    expect(configured).toContain(`Registry     ${TEST_VERIFIER}  configured by whoever deployed this copy of the verifier (not pinned in the code)`);
+    expect(configured).toContain("(configured by whoever deployed this copy of the verifier).");
+    expect(configured).toContain("is the ReportAnchor configured by whoever deployed this copy of the verifier (not pinned in the code)"); // the ledger check's sentence
+    const own = renderHuman(await verifyReport(loadReport("s3-signed"), { reader: fakeReader(loadChain("s3-signed")) }));
+    expect(own).toContain(`Registry     ${TEST_VERIFIER}  named by the chain file as the registry it trusts`);
+  });
+
   it("an invalid result shows no invoice table, and a valid one shows both CHAIN and SIGNER tags", async () => {
     expect(renderHuman(await verifyFixture("s6-tampered-amount"))).not.toContain("Invoices");
     const s4 = renderHuman(await verifyFixture("s4-partial-referenced"));

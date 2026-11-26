@@ -8,10 +8,15 @@
  *   2. maps its result onto what the UI renders (`toVerifyReport`: plain sentences, a summary, statuses by label).
  */
 import {
+  CHECK_IDS,
+  ReportJsonError,
+  TrustSourceError,
+  peekReportMode,
   verifyReport as verifyPackage,
   verifyReportText as verifyPackageText,
   type Check,
   type CheckStatus,
+  type TrustSource,
   type VerifyResult,
 } from "remitweft-verify";
 import type { EvidenceLabel, LedgerView } from "@remitweft/core";
@@ -20,9 +25,18 @@ import type { TamperKind, VerifyCheck, VerifyReport } from "./api";
 import { explainFailures } from "./explain";
 import { resolveTrustedAnchor, type TrustedAnchorInfo } from "./anchor";
 
-export type { Check, CheckStatus, VerifyResult };
-/** what `toVerifyReport` takes (the verifier's own result type) */
-export type VerifierResult = VerifyResult;
+export type { Check, CheckStatus, TrustSource, VerifyResult };
+
+/**
+ * Where the trusted registry address came from. The verifier's `trust.source` is the one fact: "pinned" (compiled into this
+ * app: the verifier refuses the word for any other address), "configured" (this site's configuration, `VITE_ANCHOR_ADDRESS`) or
+ * "user-supplied" (typed in by the person, which nothing but their word vouches for); null for a simulated registry a recorded
+ * chain file names, or when nothing is trusted. `basis` is the older, coarser name for the same fact and is derived from it here:
+ * the verifier's "supplied" (configured or typed in) is split into "supplied" (configured) and "user-supplied".
+ */
+export type TrustBasis = VerifyResult["trust"]["basis"] | "user-supplied";
+/** the verifier's own result, with the trust basis derived from its `source` (a VerifyResult is one) */
+export type VerifierResult = Omit<VerifyResult, "trust"> & { trust: { anchor: VerifyResult["trust"]["anchor"]; source: TrustSource | null; basis: TrustBasis } };
 
 export interface VerifyContext {
   reader: ChainReader;
@@ -46,30 +60,85 @@ const modeOfInput = (v: unknown): ReportMode | null => {
 const optionsOf = (ctx: VerifyContext, mode: ReportMode | null) => {
   if (mode === "local-fixture") {
     const t = ctx.trustedAnchor;
-    return t?.address ? { reader: ctx.reader, trustedAnchor: t.address, trustedAnchorBasis: t.trust === "pinned" ? ("pinned" as const) : ("supplied" as const) } : { reader: ctx.reader };
+    return t?.address ? { reader: ctx.reader, trustedAnchor: t.address, ...sourceOption(t) } : { reader: ctx.reader };
   }
   const t = ctx.trustedAnchor ?? resolveTrustedAnchor();
-  return { reader: ctx.reader, trustedAnchor: t.address, trustedAnchorBasis: t.trust === "pinned" ? ("pinned" as const) : ("supplied" as const) };
+  return { reader: ctx.reader, trustedAnchor: t.address, ...sourceOption(t) };
 };
 
-/** Verifies a report object. Never throws on garbage: malformed input comes back as an invalid result. */
-export function verifyReport(input: unknown, ctx: VerifyContext): Promise<VerifyResult> {
-  return verifyPackage(input, optionsOf(ctx, modeOfInput(input)));
+/**
+ * What this app CLAIMS about where the address came from, passed on as the verifier's `trustSource`. "pinned" is only what
+ * `resolveTrustedAnchor` says of the address compiled into `@remitweft/core` (`REPORT_ANCHOR`); the verifier checks that claim
+ * and throws `TrustSourceError` for a false one, so no path in this app can call another address pinned.
+ */
+function sourceOption(t: TrustedAnchorInfo): { trustSource?: TrustSource } {
+  if (t.address === null) return {};
+  return t.trust === "pinned" || t.trust === "configured" || t.trust === "user-supplied" ? { trustSource: t.trust } : {};
 }
 
-/** Verifies report TEXT (strict JSON: duplicate keys are a schema failure). Text that is not JSON at all comes back as an invalid result too. */
-export async function verifyReportText(text: string, ctx: VerifyContext): Promise<VerifyResult> {
-  // only the mode is read here (to decide whose trust applies); the verifier parses the text strictly itself
+const BASIS_OF_SOURCE: Record<TrustSource, TrustBasis> = { pinned: "pinned", configured: "supplied", "user-supplied": "user-supplied" };
+
+/** the package's `basis` calls both configured and typed-in addresses "supplied"; its `source` tells them apart, and this says which */
+function relabelTrust(r: VerifyResult): VerifierResult {
+  const source = r.trust.source ?? null;
+  return { ...r, trust: { anchor: r.trust.anchor, source, basis: source === null ? r.trust.basis : BASIS_OF_SOURCE[source] } };
+}
+
+/**
+ * A false claim about where the trusted address came from (`TrustSourceError`) means a bug in whoever called, never something
+ * about the report. It is not a verdict on the report either: every check says it could not be completed, so the result is
+ * "undetermined", and nothing was read from any registry. It is never a pass.
+ */
+async function refusedTrust(ctx: VerifyContext, e: TrustSourceError): Promise<VerifierResult> {
+  const template = await verifyPackage(undefined, { reader: ctx.reader });
+  const sentence = `Could not be checked: this app named the registry it trusts in a way that is not true (${e.message}). Nothing was read from a registry, and that is not a pass.`;
+  const checks: Check[] = CHECK_IDS.map((id, i) => {
+    const title = template.checks.find((c) => c.id === id)?.title ?? id;
+    return i === 0
+      ? { id, title, status: "unknown", plain: sentence, codes: ["trust_source_refused"], details: { failures: [{ code: "trust_source_refused", message: e.message }] } }
+      : { id, title, status: "skip", plain: "Not checked: the registry that may be trusted is not settled.", codes: [] };
+  });
+  return relabelTrust({ ...template, verdict: "undetermined", reportHash: null, mode: null, checks, view: null, sources: null, trust: { anchor: null, source: null, basis: "none" } });
+}
+
+/** runs the verifier, turning only a refused trust claim into an undetermined result (everything else, notably `ReaderNotLiveError`, propagates) */
+async function run<T extends VerifyResult>(ctx: VerifyContext, go: () => Promise<T>): Promise<VerifierResult> {
+  try {
+    return relabelTrust(await go());
+  } catch (e) {
+    if (e instanceof TrustSourceError) return refusedTrust(ctx, e);
+    throw e;
+  }
+}
+
+/**
+ * Verifies a report object. Never throws on garbage: malformed input comes back as an invalid result. The one thing that does throw
+ * is the verifier's `ReaderNotLiveError` (a mainnet report handed a chain reader that is not live): that is a caller's mistake, not
+ * a verdict, and it is never turned into a message about the report.
+ */
+export async function verifyReport(input: unknown, ctx: VerifyContext): Promise<VerifierResult> {
+  return run(ctx, () => verifyPackage(input, optionsOf(ctx, modeOfInput(input))));
+}
+
+/**
+ * Verifies report TEXT with the verifier's own strict reader (duplicate keys are a schema failure; a single leading byte-order mark
+ * is accepted, exactly as the command line accepts it). The mode that decides whose trust applies is read by that same reader, so
+ * this adapter and the verifier can never disagree about what the file says. Text that is not JSON at all comes back as an invalid
+ * result; `ReaderNotLiveError` is not swallowed (see `verifyReport`).
+ */
+export async function verifyReportText(text: string, ctx: VerifyContext): Promise<VerifierResult> {
   let mode: ReportMode | null = null;
   try {
-    mode = modeOfInput(JSON.parse(text));
-  } catch {
-    /* not JSON: the verifier says so below */
+    mode = modeOfInput({ mode: peekReportMode(text) });
+  } catch (e) {
+    if (!(e instanceof ReportJsonError)) throw e;
+    // not JSON at all: the verifier says so below
   }
   try {
-    return await verifyPackageText(text, optionsOf(ctx, mode));
-  } catch {
-    const r = await verifyPackage(undefined, optionsOf(ctx, null));
+    return await run(ctx, () => verifyPackageText(text, optionsOf(ctx, mode)));
+  } catch (e) {
+    if (!(e instanceof ReportJsonError)) throw e;
+    const r = await run(ctx, () => verifyPackage(undefined, optionsOf(ctx, null)));
     return { ...r, checks: r.checks.map((c) => (c.id === "schema" ? { ...c, plain: "That isn't a JSON file, so it can't be a RemitWeft report." } : c)) };
   }
 }
@@ -83,13 +152,15 @@ function labelOfInvoice(i: LedgerView["invoices"][number]): EvidenceLabel {
 }
 
 /** one sentence under the verdict: which registry was believed and why (constants plus a validated address) */
-export function trustPlain(t: VerifyResult["trust"]): string {
+export function trustPlain(t: VerifierResult["trust"]): string {
   if (t.anchor === null) return "No registry is trusted for this run, so nothing was read from one.";
   switch (t.basis) {
     case "pinned":
       return `The registry trusted here is ${t.anchor}, pinned in this app's code.`;
     case "supplied":
       return `The registry trusted here is ${t.anchor}, set in this site's configuration. It is not pinned in the code.`;
+    case "user-supplied":
+      return `The registry trusted here is ${t.anchor}: the registry address was supplied by you, not pinned or configured. Nothing but your word says it is the real ReportAnchor.`;
     case "fixture-declared":
       return `The registry trusted here is ${t.anchor}, a SIMULATED contract named by the recorded chain file. It is not a real registry.`;
     default:
@@ -154,6 +225,6 @@ export function toVerifyReport(
     sources: r.sources,
     ...(extra.rpc ? { rpc: extra.rpc } : {}),
     ...(extra.tampered ? { tampered: extra.tampered } : {}),
-    trust: { anchor: r.trust.anchor, basis: r.trust.basis, plain: trustPlain(r.trust) },
+    trust: { anchor: r.trust.anchor, source: r.trust.source, basis: r.trust.basis, plain: trustPlain(r.trust) },
   };
 }

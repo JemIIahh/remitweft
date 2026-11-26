@@ -16,6 +16,7 @@ import {
   addSignedAllocation,
   allocationDigest,
   allocationMessage,
+  eventKey,
   hashReport,
   importBatch,
   keccakUtf8,
@@ -85,6 +86,16 @@ export interface LedgerSession extends Session {
   meta(): ReportMeta;
   setMeta(m: Partial<ReportMeta>): void;
   recordEvents(events: TransferEvent[]): { ok: true; added: number } | { ok: false; plain: string };
+  /**
+   * Puts back signed allocations a saved draft carried, once the transfers they name are on the ledger. Each one goes through the
+   * same checks as a fresh signature (signer, ledger, contract, caps); ones that fail are returned, not recorded.
+   */
+  restoreSigned(allocations: SignedAllocation[]): Promise<{ added: number; refused: Array<{ allocation: SignedAllocation; plain: string }> }>;
+  /**
+   * The report as it would be SAVED: the ledger plus facts that are held back from it (saved transfers QIE has not confirmed, and
+   * the signed allocations that name them). For the browser's draft only; never anchored or verified.
+   */
+  draftWith(held: { events: TransferEvent[]; signed: SignedAllocation[] }): Report;
   setVerifier(v: Address): { ok: true } | { ok: false; plain: string };
   /** which ReportAnchor mainnet reports are verified against (see `LedgerSessionOpts.trustedAnchor`) */
   setTrustedAnchor(t: TrustedAnchorInfo): void;
@@ -304,6 +315,34 @@ export function createLedgerSession(opts: LedgerSessionOpts): LedgerSession {
         if (e instanceof LedgerInputError) return { ok: false, plain: inputPlain(e) };
         return { ok: false, plain: "That transfer couldn't be recorded." };
       }
+    },
+    async restoreSigned(allocations) {
+      let added = 0;
+      const refused: Array<{ allocation: SignedAllocation; plain: string }> = [];
+      if (readOnly) return { added, refused: allocations.map((allocation) => ({ allocation, plain: "This is a published report. Nothing can be added to it." })) };
+      for (const a of allocations) {
+        const r = await addSignedAllocation(state, a);
+        if (!r.ok) {
+          refused.push({ allocation: a, plain: rejectPlain(r.code, rejectCtx(state, a.invoiceKey, `${CHAIN_ID}:${QUSDC}:${lc(a.txHash)}:${a.logIndex}`, a.amount, a.signer)) });
+          continue;
+        }
+        if (!r.duplicate) {
+          added += 1;
+          commit(r.state);
+        }
+      }
+      return { added, refused };
+    },
+    draftWith(held) {
+      if (opts.fixedReport) return opts.fixedReport;
+      const events = new Map(state.events);
+      for (const e of held.events) {
+        const k = eventKey(e.chainId, e.token, lc(e.txHash) as Hex32, e.logIndex);
+        if (!events.has(k)) events.set(k, e);
+      }
+      const seen = new Set(state.signed.map((x) => lc(x.digest)));
+      const signed = [...state.signed, ...held.signed.filter((x) => !seen.has(lc(x.digest)))];
+      return toReport({ ...state, events, signed }, meta);
     },
     setVerifier(v) {
       if (readOnly) return { ok: false, plain: "This is a published report. It can't be changed." };

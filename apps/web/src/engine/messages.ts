@@ -30,7 +30,7 @@ const sum = (a: string, b: string) => BigInt(a) + BigInt(b);
 
 export const REJECT_PLAIN: Record<RejectCode, (c: RejectCtx) => string> = {
   instruction_conflict: (c) =>
-    `${c.invoice?.name ?? "An invoice in this file"} is already on this ledger with different content. Nothing was imported. Change the ids to import a corrected invoice.`,
+    `${c.invoice?.name ?? "An invoice in this file"} was not imported: it is already on this ledger with different content. Change its id to import a corrected invoice.`,
   unknown_invoice: () => "That invoice isn't on this ledger. Import it first.",
   unknown_event: () => "That transfer isn't on this ledger yet. Add the transaction first.",
   counterparty_mismatch: (c) => {
@@ -145,7 +145,7 @@ export function ruleFailurePlain(code: string): string {
 /** an invoice in an import that could not be added to the ledger, and why */
 export function importConflictPlain(code: "instruction_conflict" | "duplicate_uetr", name: string): string {
   return code === "duplicate_uetr"
-    ? `${name} uses the payment reference (UETR) of another invoice already on this ledger, so it wasn't imported. A reference identifies exactly one invoice; otherwise one payment could settle the wrong one.`
+    ? `${name} was not imported: it uses the payment reference (UETR) of another invoice already on this ledger. A reference identifies exactly one invoice; otherwise one payment could settle the wrong one.`
     : rejectPlain("instruction_conflict", { invoice: { name, amount: "0", allocated: "0" } });
 }
 

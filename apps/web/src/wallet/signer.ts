@@ -56,7 +56,7 @@ export function providerNameOf(provider: Eip1193Provider | null): string | null 
   return "Browser wallet";
 }
 
-export type WalletErrorCode = "no-wallet" | "wrong-network" | "rejected" | "unknown";
+export type WalletErrorCode = "no-wallet" | "wrong-network" | "account-changed" | "rejected" | "unknown";
 
 export class WalletError extends Error {
   constructor(
@@ -120,6 +120,24 @@ export async function probeWallet(provider: Eip1193Provider | null = getInjected
   } catch {
     return { state: "disconnected" };
   }
+}
+
+/**
+ * What the wallet says RIGHT NOW: its selected account and its network, asked fresh (`eth_accounts` never opens a prompt). A
+ * wallet that doesn't answer, or answers with something that isn't an account / a chain id, reads as `null`, never as a match.
+ */
+export async function readWalletNow(provider: Eip1193Provider): Promise<{ account: Address | null; chainId: number | null }> {
+  let chain: unknown;
+  let accounts: unknown;
+  try {
+    [chain, accounts] = await Promise.all([provider.request({ method: "eth_chainId" }), provider.request({ method: "eth_accounts" })]);
+  } catch {
+    return { account: null, chainId: null };
+  }
+  const chainId = typeof chain === "string" && /^0x[0-9a-fA-F]{1,16}$/.test(chain) ? Number(BigInt(chain)) : null;
+  const first = Array.isArray(accounts) ? accounts[0] : undefined;
+  const account = typeof first === "string" && /^0x[0-9a-fA-F]{40}$/.test(first) ? (first.toLowerCase() as Address) : null;
+  return { account, chainId };
 }
 
 /** Switches the wallet to QIE mainnet, adding the network first if the wallet doesn't know it. */

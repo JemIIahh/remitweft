@@ -159,7 +159,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
 
     let reader: ChainReader;
     let trustedAnchor: Address | undefined;
-    let trustedAnchorBasis: "pinned" | "supplied" | undefined;
+    let trustSource: "pinned" | "user-supplied" | undefined;
     if (mode === "mainnet") {
       if (args.fixture !== undefined) {
         throw new UsageError("refusing --fixture: a mainnet report is only ever checked against live QIE RPC, never against a recorded file");
@@ -168,12 +168,12 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       const anchor = args.anchor ?? REPORT_ANCHOR;
       if (anchor === null) throw new BareUsageError(NO_PINNED_ANCHOR);
       trustedAnchor = anchor.toLowerCase() as Address;
-      trustedAnchorBasis = args.anchor !== undefined ? "supplied" : "pinned";
+      trustSource = args.anchor !== undefined ? "user-supplied" : "pinned"; // --anchor is the person running this verifier naming it, even if it equals the pinned one
       reader = (io.makeLiveReader ?? ((urls) => createChainReader(urls.length > 0 ? { rpcUrls: urls } : {})))(args.rpc);
     } else if (mode === "local-fixture") {
       if (args.anchor !== undefined) {
         trustedAnchor = args.anchor as Address;
-        trustedAnchorBasis = "supplied";
+        trustSource = "user-supplied";
       }
       if (args.rpc.length > 0) throw new UsageError("--rpc applies to mainnet reports only; a local-fixture report is read against --fixture");
       if (args.fixture === undefined) throw new UsageError('this report is mode "local-fixture", so it needs --fixture <chain.json> (its chain facts come from that file)');
@@ -193,7 +193,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       reader = unusedReader; // not well-formed: the schema check fails and nothing else reads the chain
     }
 
-    const result = await verifyReportText(text, { reader, ...(trustedAnchor !== undefined ? { trustedAnchor, ...(trustedAnchorBasis ? { trustedAnchorBasis } : {}) } : {}) });
+    const result = await verifyReportText(text, { reader, ...(trustedAnchor !== undefined ? { trustedAnchor, ...(trustSource ? { trustSource } : {}) } : {}) });
     const color = !args.noColor && io.stdoutIsTTY && !io.env.NO_COLOR && io.env.TERM !== "dumb";
     await io.stdout(args.json ? safeJson(result, 2) + "\n" : renderHuman(result, color ? ANSI_PALETTE : PLAIN_PALETTE));
     return result.verdict === "valid" ? EXIT.valid : result.verdict === "invalid" ? EXIT.invalid : EXIT.undetermined;

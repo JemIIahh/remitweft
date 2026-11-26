@@ -45,6 +45,7 @@ describe("a published report becomes a read-only session that verifies live", ()
     const inv = w.session!.view().invoices[0]!;
     q.bind(VERIFIER, q.address, w.session!.info().ledgerId);
     await w.pay({ invoiceKey: inv.invoiceKey, amount: usdc(10), withReference: true });
+    expect((await w.build()).ok).toBe(true);
     expect((await w.anchor()).ok).toBe(true);
     const published = JSON.parse(JSON.stringify(w.session!.report()));
 

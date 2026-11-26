@@ -119,8 +119,13 @@ for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130)
 function shimSource(rpc, account) {
   return `(() => {
   const RPC = ${JSON.stringify(rpc)};
-  const ACCOUNT = ${JSON.stringify(account)};
+  const NODE_CHAIN = "0x7c6";
   let id = 0;
+  // what the "wallet" currently has selected: the runner can move it (a person picking another account or network)
+  let account = ${JSON.stringify(account)};
+  let chainHex = null; // null = the node's own chain
+  const handlers = {};
+  const fire = (event) => (handlers[event] || []).slice().forEach((h) => h());
   window.__walletLog = [];
   const call = async (method, params) => {
     const res = await fetch(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) });
@@ -128,17 +133,34 @@ function shimSource(rpc, account) {
     if (j.error) { const e = new Error(j.error.message); e.code = j.error.code; throw e; }
     return j.result;
   };
+  // the page-side handle of the runner: pick another account or network, with or without telling the page (a real wallet announces it
+  // with accountsChanged / chainChanged; the page must also cope with a change it never heard about)
+  window.__e2eWallet = {
+    switchAccount(a, emit) { account = a; if (emit !== false) fire("accountsChanged"); },
+    switchChain(hex, emit) { chainHex = hex; if (emit !== false) fire("chainChanged"); },
+  };
   window.ethereum = {
     isE2EShim: true,
     async request({ method, params = [] }) {
-      window.__walletLog.push({ method });
+      window.__walletLog.push(method === "eth_sendTransaction" ? { method, params: params[0] } : { method });
       switch (method) {
         case "eth_requestAccounts":
         case "eth_accounts":
-          return [ACCOUNT];
+          return [account];
+        case "eth_chainId":
+          return chainHex ?? call(method, params);
         case "wallet_switchEthereumChain":
+          chainHex = null;
+          return null;
         case "wallet_addEthereumChain":
           return null;
+        case "eth_sendTransaction": {
+          // what a real EIP-1193 wallet does: refuse a request for another chain or for an account it has not selected
+          const { chainId, ...tx } = params[0];
+          if (chainId !== undefined && chainId.toLowerCase() !== (chainHex ?? NODE_CHAIN)) { const e = new Error("the transaction's chainId does not match the wallet's network"); e.code = -32603; throw e; }
+          if (tx.from.toLowerCase() !== account.toLowerCase()) { const e = new Error("the requested account has not been authorized by the user"); e.code = 4100; throw e; }
+          return call(method, [tx]);
+        }
         case "eth_signTypedData_v4": {
           const [from, data] = params;
           return call(method, [from, typeof data === "string" ? JSON.parse(data) : data]);
@@ -147,8 +169,8 @@ function shimSource(rpc, account) {
           return call(method, params);
       }
     },
-    on() {},
-    removeListener() {},
+    on(event, handler) { (handlers[event] ||= []).push(handler); },
+    removeListener(event, handler) { handlers[event] = (handlers[event] || []).filter((h) => h !== handler); },
   };
 })();`;
 }
@@ -173,7 +195,7 @@ async function main() {
   const anvil = spawn("anvil", ["--chain-id", "1990", "--hardfork", "paris", "--port", String(anvilPort), "--host", "127.0.0.1", "--silent"], { stdio: ["ignore", "ignore", "ignore"] });
   started.push({ name: "anvil", child: anvil, mustContain: ["anvil", `--port ${anvilPort}`] });
   await until(async () => (await rpcCall(RPC, "eth_chainId")) === "0x7c6", "anvil", 20_000);
-  const [TREASURY, SUPPLIER] = (await rpcCall(RPC, "eth_accounts")).map(lc);
+  const [TREASURY, SUPPLIER, OTHER, THIRD] = (await rpcCall(RPC, "eth_accounts")).map(lc);
   ok(`anvil answers chain 1990; treasury ${TREASURY}, supplier ${SUPPLIER} (public dev accounts)`);
 
   // 2. MockQUSDC at the pinned address, ReportAnchor
@@ -264,8 +286,10 @@ async function main() {
     step("bind the payer (one permanent transaction)");
     const bq = await act("quoteBindPayer");
     check(bq.ok && bq.quote.permanent === true && /PERMANENT/.test(bq.quote.lines.join(" ")) && /only this ledger/.test(bq.quote.lines.join(" ")), "the confirm text says PERMANENT and that the wallet serves only this ledger", bq.quote?.lines);
-    const bound = await act("bindPayer", { confirmed: true });
-    check(bound.ok === true, "bindPayer({ confirmed: true }) ok", bound);
+    const unquoted = await act("bindPayer", { confirmed: true });
+    check(unquoted.ok === false && unquoted.code === "quote_required" && (await count("eth_sendTransaction")) === 0, "bindPayer() without the quote it was shown is refused (quote_required), nothing sent", unquoted);
+    const bound = await act("bindPayer", { confirmed: true, quote: bq.quote });
+    check(bound.ok === true, "bindPayer({ confirmed: true, quote }) ok", bound);
     s = await state();
     eq(s.payerBindings, { [TREASURY]: "bound-here" }, "the payer is bound-here");
     eq(sh("cast", ["call", ANCHOR, "ledgerOfPayer(address)(bytes32)", TREASURY, "--rpc-url", RPC]), s.ledger.ledgerId, "the chain agrees: ledgerOfPayer(treasury) is this ledger");
@@ -275,7 +299,7 @@ async function main() {
     step("pay INV-E2E-1 with the invoice reference");
     const pq = await act("quotePay", invoice(s, "INV-E2E-1").invoiceKey, { withReference: true });
     check(pq.ok && pq.quote.realFunds === true && /real QUSDC/.test(pq.quote.lines[0]) && pq.quote.amount === "2500000", "the quote says real QUSDC and 2.50", pq.quote?.lines);
-    const paid1 = await act("payWithReference", invoice(s, "INV-E2E-1").invoiceKey, { confirmed: true });
+    const paid1 = await act("payWithReference", invoice(s, "INV-E2E-1").invoiceKey, { confirmed: true, amount: pq.quote.amount, quote: pq.quote });
     check(paid1.ok === true && paid1.settledByReference === true, "payWithReference() ok, settled by reference", paid1);
     s = await state();
     const inv1 = invoice(s, "INV-E2E-1");
@@ -287,7 +311,9 @@ async function main() {
 
     // ---- pay plain
     step("pay INV-E2E-2 plainly (no reference): it is only a hint until signed");
-    const paid2 = await act("payPlain", invoice(s, "INV-E2E-2").invoiceKey, "5000000", { confirmed: true });
+    const pq2 = await act("quotePay", invoice(s, "INV-E2E-2").invoiceKey, { withReference: false, amount: "5000000" });
+    check(pq2.ok && pq2.quote.withReference === false && pq2.quote.reference === null && /no invoice reference/.test(pq2.quote.lines.join(" ")), "the plain quote says it carries no reference", pq2.quote?.lines);
+    const paid2 = await act("payPlain", invoice(s, "INV-E2E-2").invoiceKey, "5000000", { confirmed: true, quote: pq2.quote });
     check(paid2.ok === true, "payPlain() ok", paid2);
     s = await state();
     check(invoice(s, "INV-E2E-2").status !== "settled", "INV-E2E-2 is NOT settled by a plain transfer", invoice(s, "INV-E2E-2"));
@@ -353,10 +379,23 @@ async function main() {
 
     // ---- build, anchor, verify
     step("build the report, anchor it, and verify it live");
+    // anchoring needs a report that was built and shown: with none, nothing is built behind the person's back and nothing is sent
+    s = await state();
+    const sendsBefore = await count("eth_sendTransaction");
+    check(s.reportDraft === null && s.gates.anchor.ok === false && s.gates.anchor.code === "not_built", "no report is built: the anchor gate is closed (not_built)", s.gates.anchor);
+    const noDraft = await act("anchor", { confirmed: true });
+    check(noDraft.ok === false && noDraft.code === "not_built", "anchor({ confirmed: true }) with no built report is refused (not_built)", noDraft);
+    const noDraftQuote = await act("quoteAnchor");
+    check(noDraftQuote.ok === false && noDraftQuote.code === "not_built", "quoteAnchor() with no built report is refused (not_built)", noDraftQuote);
+    eq([(await count("eth_sendTransaction")) === sendsBefore, (await state()).reportDraft === null], [true, true], "nothing was sent and no report was built on the side");
     const built = await act("buildReport");
     check(built.ok === true && built.draft.seq === 1 && built.draft.prevReportHash === null && built.draft.invoices === 4 && built.draft.transfers === 3, "buildReport() ok: seq 1, 4 invoices, 3 transfers", built);
-    const anchored = await act("anchor");
-    check(anchored.ok === true, "anchor() ok", anchored);
+    const aq = await act("quoteAnchor");
+    check(aq.ok && aq.quote.reportHash === built.draft.hash && aq.quote.seq === 1 && aq.quote.contract === ANCHOR && aq.quote.account === TREASURY && aq.quote.chainId === 1990 && aq.quote.lines.join(" ").includes(built.draft.hash.slice(0, 10)), "the anchor quote names the built report's hash, its position, the registry, the account and the chain", aq.quote);
+    const anchorNoQuote = await act("anchor", { confirmed: true });
+    check(anchorNoQuote.ok === false && anchorNoQuote.code === "quote_required", "anchor({ confirmed: true }) without the quote is refused (quote_required)", anchorNoQuote);
+    const anchored = await act("anchor", { confirmed: true, quote: aq.quote });
+    check(anchored.ok === true, "anchor({ confirmed: true, quote }) ok", anchored);
     s = await state();
     check(s.anchoring.status === "anchored" && s.anchoring.records.length === 1, "the workspace says anchored", s.anchoring);
     eq(sh("cast", ["call", ANCHOR, "anchorOf(bytes32,uint64)(bytes32)", s.ledger.ledgerId, "1", "--rpc-url", RPC]), built.draft.hash, "the chain stores the report hash at seq 1");
@@ -375,6 +414,8 @@ async function main() {
       check(want.every((p) => got.includes(p)) && got.at(-1) === "done", `${kind}: ${got.join(" > ")}`, got);
     }
     eq(await count("eth_sendTransaction"), 4, "the wallet was asked to send exactly 4 transactions (bind, pay, pay, anchor)");
+    const sentRequests = (await walletLog()).filter((x) => x.method === "eth_sendTransaction").map((x) => x.params);
+    check(sentRequests.every((p) => p.chainId === "0x7c6" && lc(p.from) === TREASURY && p.value === "0x0"), "every transaction request pinned chainId 0x7c6, from the quoted account", sentRequests);
     eq(await count("eth_signTypedData_v4"), 2, "and for exactly 2 typed-data signatures (INV-E2E-2, and the one later displaced)");
 
     // ---- the separate verifier program
@@ -422,6 +463,88 @@ async function main() {
       const want = j.verdict === "valid" ? 0 : j.verdict === "invalid" ? 1 : 2;
       check(code === want && /LOCAL FIXTURE/.test(out), `${id}: the CLI agrees with the session (${j.verdict}, exit ${want})`, { verdict: j.verdict, code, tail: out.split("\n").slice(-2) });
     }
+
+    // ---- a page reload: the saved draft is re-read from the chain, not trusted
+    step("reload the page: the saved draft comes back, and each saved transfer is re-read from the chain by its hash before it counts");
+    const stateBefore = await state();
+    const reportBefore = JSON.parse(await page.evaluate(() => window.__e2e.reportText()));
+    const statusesOf = (st) => st.view.invoices.map((i) => [i.endToEndId, i.status, (i.allocations ?? []).map((a) => a.label).sort().join("+")]).sort((a, b) => a[0].localeCompare(b[0]));
+    await page.reload();
+    await page.waitForFunction(() => Boolean(window.__e2e));
+    const restored = await until(async () => {
+      const st = await state();
+      return st.draft.restored && st.view && st.view.events.length === stateBefore.view.events.length && st.unverifiedTransfers.length === 0 ? st : null;
+    }, "the saved transfers to be re-read from the chain", 30_000);
+    check(restored.draft.problem === null && restored.draft.notes.length === 0, "the draft was restored with nothing to report", restored.draft);
+    eq(restored.view.events.length, 3, "all 3 saved transfers were read back from the chain and are on the ledger again");
+    eq(statusesOf(restored), statusesOf(stateBefore), "the invoices show the same statuses and labels (CHAIN / SIGNER / IMPORTED) as before the reload");
+    check(restored.anchoring.status === "anchored" && restored.anchoring.records.length === 1 && Number.isSafeInteger(restored.anchoring.records[0].blockNumber), "the anchor record came back whole", restored.anchoring);
+    eq(JSON.parse(await page.evaluate(() => window.__e2e.reportText())), reportBefore, "the restored ledger's report is exactly the one that was anchored (same position, nonce, hash)");
+
+    // ---- the wallet moves between the confirm sheet and the click
+    step("the wallet moves between the confirm sheet and the click: the action is refused (quote_stale) and nothing is sent");
+    await act("reset");
+    const pick = (a, emit) => page.evaluate(([x, e]) => window.__e2eWallet.switchAccount(x, e), [a, emit]);
+    const pickChain = (h, emit) => page.evaluate(([x, e]) => window.__e2eWallet.switchChain(x, e), [h, emit]);
+    const followAccount = (a) => until(async () => (await state()).wallet.account === a, `the page to follow the wallet to ${a}`, 10_000);
+    const sends = () => count("eth_sendTransaction");
+    await pick(OTHER, true);
+    await followAccount(OTHER);
+    check((await act("createLedger", { payers: [OTHER, THIRD], signers: [OTHER] })).ok === true, "a second ledger with two paying wallets (the connected one and another)");
+    check((await act("useSample", { supplierName: "Kestrel Textiles Ltd", supplierWallet: SUPPLIER, lines: [{ id: "INV-W-1", amount: "1.00" }, { id: "INV-W-2", amount: "2.00" }] })).ok === true, "two invoices imported");
+    check((await act("refreshPayerBindings")).ok === true, "bindings read");
+    const supplierBefore = sh("cast", ["call", QUSDC, "balanceOf(address)(uint256)", SUPPLIER, "--rpc-url", RPC]);
+
+    // bind: the sheet names OTHER; the wallet is switched to THIRD without the page being told
+    const wq = await act("quoteBindPayer");
+    check(wq.ok && wq.quote.account === OTHER, "the bind sheet names the connected wallet (OTHER)", wq.quote);
+    await pick(THIRD, false);
+    let n = await sends();
+    check((await state()).wallet.account === OTHER, "the page still believes the wallet is OTHER (it was never told)");
+    const staleBind = await act("bindPayer", { confirmed: true, quote: wq.quote });
+    check(staleBind.ok === false && staleBind.code === "quote_stale" && /Nothing was sent/.test(staleBind.plain), "bindPayer() with that quote is refused: quote_stale", staleBind);
+    eq(await sends(), n, "the wallet was not asked to send anything");
+    eq(sh("cast", ["call", ANCHOR, "ledgerOfPayer(address)(bytes32)", THIRD, "--rpc-url", RPC]), "0x" + "00".repeat(32), "on chain THIRD is not bound to anything");
+    // the refusal re-read the wallet, so the page can quote again for the account the wallet really has (otherwise the person is stuck)
+    check((await state()).wallet.account === THIRD, "the refusal re-read the wallet: the page now shows THIRD, the account it really has");
+    const wq2 = await act("quoteBindPayer");
+    check(wq2.ok && wq2.quote.account === THIRD && wq2.quote.id !== wq.quote.id, "the next bind sheet is quoted for THIRD", wq2.quote);
+
+    // pay: the page IS told (accountsChanged) between the sheet and the click
+    await pick(OTHER, true);
+    await followAccount(OTHER);
+    const k1 = invoice(await state(), "INV-W-1").invoiceKey;
+    const pa = await act("quotePay", k1, { withReference: true });
+    check(pa.ok && pa.quote.from === OTHER && pa.quote.chainId === 1990, "the pay sheet says 'from OTHER' on chain 1990", pa.quote);
+    await pick(THIRD, true);
+    await followAccount(THIRD);
+    n = await sends();
+    const stalePay = await act("payWithReference", k1, { confirmed: true, amount: pa.quote.amount, quote: pa.quote });
+    check(stalePay.ok === false && stalePay.code === "quote_stale" && /account or network changed/.test(stalePay.plain), "payWithReference() is refused: quote_stale (the wallet announced the change)", stalePay);
+    eq(await sends(), n, "the wallet was not asked to send anything");
+
+    // pay: the same, when the page is NOT told
+    await pick(OTHER, true);
+    await followAccount(OTHER);
+    const pb = await act("quotePay", k1, { withReference: true });
+    await pick(THIRD, false);
+    n = await sends();
+    const stalePay2 = await act("payWithReference", k1, { confirmed: true, amount: pb.quote.amount, quote: pb.quote });
+    check(stalePay2.ok === false && stalePay2.code === "quote_stale", "payWithReference() is refused: quote_stale (nobody told the page)", stalePay2);
+    eq(await sends(), n, "the wallet was not asked to send anything");
+
+    // pay: the network changes instead of the account
+    await pick(OTHER, true);
+    await followAccount(OTHER);
+    const pc = await act("quotePay", k1, { withReference: true });
+    await pickChain("0x1", false);
+    n = await sends();
+    const stalePay3 = await act("payWithReference", k1, { confirmed: true, amount: pc.quote.amount, quote: pc.quote });
+    check(stalePay3.ok === false && stalePay3.code === "quote_stale", "payWithReference() is refused: quote_stale (the wallet moved to another network)", stalePay3);
+    eq(await sends(), n, "the wallet was not asked to send anything");
+    check((await state()).wallet.chainOk === false && (await state()).wallet.chainId === 1, "the refusal re-read the wallet: the page now says it is on another network (chain 1)", (await state()).wallet);
+    await pickChain("0x7c6", false);
+    eq(sh("cast", ["call", QUSDC, "balanceOf(address)(uint256)", SUPPLIER, "--rpc-url", RPC]), supplierBefore, "the supplier's QUSDC balance never changed");
 
     // ---- no uncaught errors in the page
     step("the page raised no uncaught errors");

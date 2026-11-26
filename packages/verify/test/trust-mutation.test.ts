@@ -10,8 +10,9 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, type Plugin } from "esbuild";
 import { describe, expect, it } from "vitest";
+import type { Address } from "@remitweft/core";
 import type { VerifyOptions, VerifyResult } from "../src/index.js";
-import { trustProblems } from "./trust-scenarios.js";
+import { pinnedProblems, trustProblems } from "./trust-scenarios.js";
 
 const PKG = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const OUT = mkdtempSync(join(tmpdir(), "rwv-trust-mutants-"));
@@ -23,10 +24,20 @@ interface Mutation {
 }
 
 let n = 0;
-async function load(m: Mutation | null): Promise<(input: unknown, opts: VerifyOptions) => Promise<VerifyResult>> {
+/** the address the build pins in the "pinned" bundles (the testkit registry, which is also the verifier of the mainnet scenario report) */
+const PINNED = "0x00000000000000000000000000000000000000aa" as Address;
+
+async function load(m: Mutation | null, pinned: Address | null = null): Promise<(input: unknown, opts: VerifyOptions) => Promise<VerifyResult>> {
   const plugin: Plugin = {
     name: "mutate",
     setup(b) {
+      // a bundle that was built with an address pinned (the real constant is null until the contract is deployed)
+      b.onLoad({ filter: /[\\/]core[\\/]src[\\/]constants\.ts$/ }, (args) => {
+        const text = readFileSync(args.path, "utf8");
+        const line = "export const REPORT_ANCHOR: `0x${string}` | null = null;";
+        if (pinned !== null && !text.includes(line)) throw new Error("the REPORT_ANCHOR line in core's constants.ts changed: update the trust mutation harness");
+        return { contents: pinned === null ? text : text.replace(line, `export const REPORT_ANCHOR: \`0x\${string}\` | null = ${JSON.stringify(pinned)};`), loader: "ts" };
+      });
       b.onLoad({ filter: /[\\/]src[\\/]verify\.ts$/ }, (args) => {
         let text = readFileSync(args.path, "utf8");
         if (m) {
@@ -59,9 +70,9 @@ const MUTATIONS: Mutation[] = [
   { name: "mainnet: the report's registry is not compared with the trusted one", from: "if (lc(rep.verifier) !== info.anchor) {", to: "if (false) {" },
   { name: "wrong_verifier is only checked for a mainnet report", from: "if (lc(rep.verifier) !== info.anchor) {", to: 'if (rep.mode === "mainnet" && lc(rep.verifier) !== info.anchor) {' },
   { name: "the pin comparison is case sensitive", from: "(lc(opts.trustedAnchor) as Address)", to: "(opts.trustedAnchor as Address)" },
-  { name: "the registry the report names is trusted when nothing else is", from: "const info = trustInfoOf(rep.mode, opts);", to: 'const info0 = trustInfoOf(rep.mode, opts); const info: TrustInfo = info0.anchor === null ? { anchor: lc(rep.verifier) as Address, basis: "fixture-declared" } : info0;' },
+  { name: "the registry the report names is trusted when nothing else is", from: "const info = trustInfoOf(rep.mode, opts, source);", to: 'const info0 = trustInfoOf(rep.mode, opts, source); const info: TrustInfo = info0.anchor === null ? { anchor: lc(rep.verifier) as Address, source: null, basis: "fixture-declared" } : info0;' },
   { name: "an explicit trusted anchor is ignored in favour of the chain file", from: "if (given !== null) return {", to: "if (false) return {" },
-  { name: "the chain file's trusted registry is ignored", from: 'if (recorded !== null) return { anchor: recorded, basis: "fixture-declared" };', to: "" },
+  { name: "the chain file's trusted registry is ignored", from: 'if (recorded !== null) return { anchor: recorded, source: null, basis: "fixture-declared" };', to: "" },
   { name: "a live reader's trusted registry is believed for a mainnet report", from: 'const recorded = mode === "local-fixture" ? fixtureTrustedAnchor(opts.reader) : null;', to: "const recorded = ((opts.reader as { trustedAnchor?: Address | null }).trustedAnchor ?? null) as Address | null;" },
   { name: "an unusable trusted anchor is silently replaced by the chain file's", from: 'if (passed !== undefined && passed !== null && !(typeof passed === "string" && ADDRESS.test(passed))) {', to: "if (false) {" },
   { name: "a missing trusted anchor is a definite failure instead of unknown", from: '"verifier_error", "no_trusted_anchor", "reader_not_fixture"]', to: '"verifier_error", "reader_not_fixture"]' },
@@ -79,6 +90,14 @@ const MUTATIONS: Mutation[] = [
   { name: "the rule engine is not handed the trusted registry", from: "trust.info.anchor !== null ? { expectedVerifier: trust.info.anchor } : {}", to: "{}" },
   { name: "reference_displaced is counted as an accounting failure", from: 'f.code === "references_mismatch" || f.code === "reference_displaced"', to: 'f.code === "references_mismatch"' },
   { name: "the engine's format findings do not fail the format check", from: "if (engineMalformed.length > 0) {", to: "if (false) {" },
+  // where the trusted address came from
+  { name: "a false claim of \"pinned\" is accepted", from: 'if (claimed === "pinned" && (given === null || pinned === null || given !== pinned)) {', to: "if (false) {" },
+  { name: "\"pinned\" is accepted for any address once something is pinned", from: "(given === null || pinned === null || given !== pinned)", to: "(given === null || pinned === null)" },
+  { name: "an address that is not pinned defaults to \"pinned\"", from: '(given === pinned ? "pinned" : "user-supplied")', to: '"pinned"' },
+  { name: "the pinned address does not default to \"pinned\"", from: '(given === pinned ? "pinned" : "user-supplied")', to: '"user-supplied"' },
+  { name: "the legacy basis alias skips the pinned check", from: "    claimed = mapped;", to: '    claimed = mapped === "pinned" ? undefined : mapped;' },
+  { name: "an unknown trust source is accepted", from: '(typeof claimed !== "string" || !TRUST_SOURCES.includes(claimed))', to: "false" },
+  { name: "the claimed source is replaced by user-supplied", from: "(claimed as TrustSource | undefined) ??", to: "" },
   // the payer binding
   { name: "a wallet bound to another ledger counts as bound", from: "lc(read.ledgerId) === lc(rep.ledger.id)", to: "true" },
   { name: "an unbound wallet counts as bound", from: "if (read.ledgerId !== null && lc(read.ledgerId) === lc(rep.ledger.id)) {", to: "if (read.ledgerId === null || lc(read.ledgerId) === lc(rep.ledger.id)) {" },
@@ -89,12 +108,14 @@ const MUTATIONS: Mutation[] = [
 ];
 
 describe("registry pin and payer binding mutation check", () => {
-  it("the unmutated bundle passes every scenario (so a failure below is the mutation's doing)", async () => {
-    expect(await trustProblems(await load(null))).toEqual([]);
+  const allProblems = async (m: Mutation | null) => [...(await trustProblems(await load(m))), ...(await pinnedProblems(await load(m, PINNED), PINNED))];
+
+  it("the unmutated bundles (nothing pinned, and TEST_VERIFIER pinned) pass every scenario (so a failure below is the mutation's doing)", async () => {
+    expect(await allProblems(null)).toEqual([]);
   }, 60_000);
 
   it.each(MUTATIONS.map((m) => [m.name, m] as const))("is killed: %s", async (_name, m) => {
-    const problems = await trustProblems(await load(m));
+    const problems = await allProblems(m);
     expect(problems.length, `mutation "${m.name}" survived: no scenario noticed`).toBeGreaterThan(0);
   }, 60_000);
 });

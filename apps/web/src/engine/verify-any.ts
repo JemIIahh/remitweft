@@ -9,6 +9,7 @@
  *   anything else         -> a neutral empty chain: the report fails its format check and everything else is skipped
  */
 import { ChainError, fixtureReader, parseChainFixture, syntheticFixture, type ChainReader } from "@remitweft/chain";
+import { ReportJsonError, parseStrictJson } from "remitweft-verify";
 import type { VerifyReport } from "./api";
 import { sharedLiveChain, type LiveChain } from "./rpc";
 import { toVerifyReport, verifyReport, verifyReportText } from "./verifier";
@@ -88,11 +89,15 @@ export async function verifyAnyReport(input: unknown, o: VerifyAnyOptions = {}, 
 }
 
 export async function verifyAnyReportText(text: string, o: VerifyAnyOptions = {}, deps: VerifyAnyDeps = {}): Promise<VerifyReport> {
+  // ONE reading of the text: the verifier's own strict reader (it accepts a leading byte-order mark, JSON.parse does not). The
+  // mode that picks the chain reader and the trust, and the value the explanations read, come from it, so this adapter and the
+  // verifier can never disagree about what the file says.
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
-  } catch {
-    parsed = undefined;
+    parsed = parseStrictJson(text).value;
+  } catch (e) {
+    if (!(e instanceof ReportJsonError)) throw e;
+    parsed = undefined; // not JSON at all: the verifier says so below
   }
   const c = await chooseReader(modeOf(parsed), o, deps);
   const result = await verifyReportText(text, { reader: c.reader, ...(deps.trustedAnchor ? { trustedAnchor: deps.trustedAnchor } : {}) });

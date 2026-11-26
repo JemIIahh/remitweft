@@ -76,7 +76,7 @@ describe("CLI: exit codes and human output", () => {
     expect(lines.slice(0, 4).join("\n")).toContain(BANNER);
     expect(lines[2]).toBe(`The registry trusted here is a SIMULATED contract, ${TEST_VERIFIER} (named by the chain file).`);
     expect(lines.filter((l) => l.startsWith("PASS  "))).toHaveLength(9);
-    expect(r.stdout).toContain(`Registry     ${TEST_VERIFIER}  (named by the chain file as the registry it trusts: simulated, not a pinned registry)`);
+    expect(r.stdout).toContain(`Registry     ${TEST_VERIFIER}  named by the chain file as the registry it trusts: simulated, not a pinned registry`);
     expect(r.stdout).toMatch(/INV-A\s+Acme Supplies Ltd\s+50\.00\s+50\.00\s+settled\s+IMPORTED \+ SIGNER/);
     expect(r.stdout).toMatch(/INV-B\s+Acme Supplies Ltd\s+50\.00\s+0\.00\s+outstanding\s+IMPORTED$/m);
     for (const b of [...LIMITS.proves, ...LIMITS.cannotProve]) expect(r.stdout).toContain(b);
@@ -118,7 +118,7 @@ describe("CLI: exit codes and human output", () => {
     const r = await run([p, "--rpc", "http://127.0.0.1:9", "--anchor", TEST_VERIFIER], { timeout: 90_000 });
     expect(r.code).toBe(2);
     expect(r.stdout).not.toContain("LOCAL FIXTURE");
-    expect(r.stdout).toContain(`Registry     ${TEST_VERIFIER}  (supplied by the person running this verifier, not pinned)`);
+    expect(r.stdout).toContain(`Registry     ${TEST_VERIFIER}  supplied by the person running this verifier (not pinned)`);
     expect(r.stdout).toMatch(/^\?\?\?\? {2}Paying wallets bound on chain/m);
     expect(r.stdout).toMatch(/^\?\?\?\? {2}Transfers re-read from QIE/m);
     expect(r.stdout).toMatch(/^\?\?\?\? {2}On-chain anchor/m);
@@ -145,7 +145,7 @@ describe("CLI: --json", () => {
     expect(r.code).toBe(0);
     const j = JSON.parse(r.stdout);
     expect(Object.keys(j).sort()).toEqual(["checks", "limits", "mode", "reportHash", "sources", "trust", "verdict", "view"]);
-    expect(j.trust).toEqual({ anchor: TEST_VERIFIER, basis: "fixture-declared" });
+    expect(j.trust).toEqual({ anchor: TEST_VERIFIER, source: null, basis: "fixture-declared" });
     expect(j.verdict).toBe("valid");
     expect(j.mode).toBe("local-fixture");
     expect(j.reportHash).toMatch(/^0x[0-9a-f]{64}$/);
@@ -358,7 +358,7 @@ describe("CLI: the registry a mainnet report is checked against (R1)", () => {
     const a = io({ makeLiveReader: () => reader });
     expect(await runCli([mainnetPath(), "--anchor", TEST_VERIFIER.toUpperCase().replace("0X", "0x")], a.io)).toBe(EXIT.valid);
     const out = a.out.join("");
-    expect(out).toContain(`Registry     ${TEST_VERIFIER}  (supplied by the person running this verifier, not pinned)`);
+    expect(out).toContain(`Registry     ${TEST_VERIFIER}  supplied by the person running this verifier (not pinned)`);
     expect(lastLine(out)).toBe("VALID");
     expect(reader.registries.length).toBeGreaterThan(0);
     expect(reader.registries.every((r) => r === TEST_VERIFIER)).toBe(true);
@@ -378,7 +378,7 @@ describe("CLI: the registry a mainnet report is checked against (R1)", () => {
   it("--json says which registry was trusted and on what basis", async () => {
     const a = io({ makeLiveReader: () => mainnetReader(mainnetSmokeReport()) });
     await runCli([mainnetPath(), "--anchor", TEST_VERIFIER, "--json"], a.io);
-    expect(JSON.parse(a.out.join("")).trust).toEqual({ anchor: TEST_VERIFIER, basis: "supplied" });
+    expect(JSON.parse(a.out.join("")).trust).toEqual({ anchor: TEST_VERIFIER, source: "user-supplied", basis: "supplied" });
   });
 
   it("--anchor must be a 20-byte address", async () => {
@@ -401,7 +401,7 @@ describe("CLI: the registry a mainnet report is checked against (R1)", () => {
     const pinned = await run([report("wrong-verifier"), "--fixture", chain("wrong-verifier"), "--anchor", TEST_VERIFIER]);
     expect(pinned.code).toBe(1);
     expect(pinned.stdout).toMatch(/wrong_verifier {2}the report names 0x0+bb as its ReportAnchor, but the registry this verifier trusts is 0x0+aa/);
-    expect(pinned.stdout).toContain(`Registry     ${TEST_VERIFIER}  (supplied by the person running this verifier, not pinned)`);
+    expect(pinned.stdout).toContain(`Registry     ${TEST_VERIFIER}  supplied by the person running this verifier (not pinned)`);
     expect(lastLine(pinned.stdout)).toBe("INVALID — 1 check(s) failed: ledger");
     const told = await run([report("wrong-verifier"), "--fixture", chain("wrong-verifier"), "--anchor", OTHER_VERIFIER]);
     expect(told.code).toBe(0); // the person says: that registry is the one I trust

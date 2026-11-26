@@ -113,8 +113,14 @@ export interface VerifyReport {
   /**
    * Which ReportAnchor registry this run believed, and why (never the address the report names on its own say-so).
    * `plain` is a sentence to print under the verdict. Absent only for results that predate it.
+   * basis: "pinned" = compiled into this app; "supplied" = set in this site's configuration (`VITE_ANCHOR_ADDRESS`);
+   * "user-supplied" = TYPED IN BY THE PERSON (only possible while nothing is pinned or configured), vouched for by nobody else;
+   * "fixture-declared" = the simulated registry a recorded chain file names; "none" = no registry was trusted.
+   * source: the same fact as the verifier states it, and what `basis` is derived from: "pinned" | "configured" | "user-supplied",
+   * or null when a recorded chain file named the registry or none was trusted. Draw the trust chip from `source` when present, so
+   * the chip and the check sentence cannot disagree. ("pinned" is only ever the address compiled into this app.)
    */
-  trust?: { anchor: Address | null; basis: "pinned" | "supplied" | "fixture-declared" | "none"; plain: string };
+  trust?: { anchor: Address | null; source?: "pinned" | "configured" | "user-supplied" | null; basis: "pinned" | "supplied" | "user-supplied" | "fixture-declared" | "none"; plain: string };
 }
 
 export type TamperKind = "amount" | "txHash" | "signer" | "extra-allocation" | "invoice-amount";

@@ -71,6 +71,30 @@ describe("the two attacks the registry and the payer binding stop", () => {
   });
 });
 
+describe("the two rules fixtures the verify page lists", () => {
+  it("displaced-signature and duplicate-uetr are listed, labelled invalid, and fail exactly the checks the fixtures' README names", async () => {
+    const list = await engine.fixtures();
+    for (const id of ["displaced-signature", "duplicate-uetr"]) {
+      const f = list.find((x) => x.id === id);
+      expect(f, id).toBeDefined();
+      expect(f!.expect).toBe("invalid");
+      expect(f!.title.length).toBeGreaterThan(3);
+      expect(f!.shows.length).toBeGreaterThan(20);
+    }
+    const failing = async (id: string) => {
+      const f = list.find((x) => x.id === id)!;
+      const r = await engine.verifyReportText(f.reportText, { chainFixtureText: f.chainFixtureText });
+      return { verdict: r.verdict, failed: r.checks.filter((c) => c.status === "fail").map((c) => [c.id, ...(c.codes ?? [])]) };
+    };
+    const displaced = await failing("displaced-signature");
+    expect(displaced.verdict).toBe("invalid");
+    expect(displaced.failed.flat()).toEqual(expect.arrayContaining(["references", "reference_displaced"]));
+    const dup = await failing("duplicate-uetr");
+    expect(dup.verdict).toBe("invalid");
+    expect(dup.failed.flat()).toEqual(expect.arrayContaining(["accounting", "duplicate_uetr"]));
+  });
+});
+
 describe("whose registry a local-fixture report trusts", () => {
   const s3 = async () => (await loadBundledFixtures()).find((f) => f.id === "s3-signed")!;
 
@@ -201,7 +225,7 @@ describe("the trusted ReportAnchor", () => {
   });
 
   it("a mainnet report naming a different contract than the trusted one is not accepted", async () => {
-    const r = await verifyAnyReport(mainnetReport(), {}, { chain: chain(), trustedAnchor: { address: A, trust: "pinned" } });
+    const r = await verifyAnyReport(mainnetReport(), {}, { chain: chain(), trustedAnchor: { address: A, trust: "configured" } });
     expect(r.verdict).toBe("invalid");
     expect(r.checks.find((c) => c.id === "ledger")!.status).toBe("fail");
     expect(r.checks.find((c) => c.id === "ledger")!.code).toBe("wrong_verifier");

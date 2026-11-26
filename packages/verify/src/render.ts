@@ -7,7 +7,7 @@
  */
 import type { InvoiceView } from "@remitweft/core";
 import { FIELD_MAX, MESSAGE_MAX, SafeText, joinSafe, own, sanitize, style, ui } from "./sanitize.js";
-import { CHECK_IDS, CODE_PLAIN, type Check, type CheckFailure, type VerifyResult } from "./verify.js";
+import { CHECK_IDS, CODE_PLAIN, TRUST_SOURCE_PLAIN, type Check, type CheckFailure, type TrustSource, type VerifyResult } from "./verify.js";
 
 export { sanitize, firstForbiddenChar, hasForbiddenChar, isForbiddenCodePoint, SafeText } from "./sanitize.js";
 
@@ -100,12 +100,18 @@ function invoiceTable(rows: InvoiceView[], pal: Palette): SafeText[] {
   return out;
 }
 
+/** the source of a trusted address, whichever field of an (older or hand-built) result carries it; only the known words count */
+const sourceOf = (t: VerifyResult["trust"]): TrustSource | null => {
+  const raw: unknown = t.source ?? (t.basis === "pinned" ? "pinned" : t.basis === "supplied" ? "user-supplied" : null);
+  return typeof raw === "string" && Object.hasOwn(TRUST_SOURCE_PLAIN, raw) ? (raw as TrustSource) : null;
+};
+
 /** why a registry address was trusted (constants only) */
-const basisText = (t: VerifyResult["trust"]): string =>
-  t.basis === "pinned" ? "pinned in this verifier build"
-  : t.basis === "supplied" ? "supplied by the person running this verifier, not pinned"
-  : t.basis === "fixture-declared" ? "named by the chain file as the registry it trusts: simulated, not a pinned registry"
-  : "basis unknown";
+const basisText = (t: VerifyResult["trust"]): string => {
+  const src = sourceOf(t);
+  if (src !== null) return TRUST_SOURCE_PLAIN[src];
+  return t.basis === "fixture-declared" ? "named by the chain file as the registry it trusts: simulated, not a pinned registry" : "basis unknown";
+};
 
 /** the registry contract this run trusted, and why (constants for the reason; the address is sanitized) */
 function registryText(t: VerifyResult["trust"], mode: VerifyResult["mode"]): SafeText {
@@ -114,13 +120,21 @@ function registryText(t: VerifyResult["trust"], mode: VerifyResult["mode"]): Saf
       ? own("(none: this chain file names no trusted registry; pass --anchor <address> to name one)")
       : own("(none given: a mainnet report cannot be checked without a trusted ReportAnchor address)");
   }
-  return ui`${sanitize(t.anchor)}  (${own(basisText(t))})`;
+  return ui`${sanitize(t.anchor)}  ${own(basisText(t))}`;
 }
+
+/** short form of where a simulated registry came from, for the banner (constants only) */
+const BANNER_HOW: Record<TrustSource, string> = {
+  pinned: "pinned in this build",
+  configured: "configured by whoever deployed this copy of the verifier",
+  "user-supplied": "supplied by the person running this verifier",
+};
 
 /** the second banner line: which SIMULATED registry this run trusts (the address is a validated 20-byte hex string, still sanitized) */
 function fixtureRegistryLine(t: VerifyResult["trust"]): SafeText {
   if (t.anchor === null) return own("No registry is trusted for this run: the chain file names none, so nothing can be read from one.");
-  const how = t.basis === "supplied" ? "passed with --anchor" : t.basis === "pinned" ? "pinned in this verifier build" : "named by the chain file";
+  const src = sourceOf(t);
+  const how = src !== null ? BANNER_HOW[src] : "named by the chain file";
   return ui`The registry trusted here is a SIMULATED contract, ${sanitize(t.anchor)} (${own(how)}).`;
 }
 

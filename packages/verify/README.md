@@ -22,7 +22,7 @@ The `verifier` address inside a report is attacker-controlled input: anyone can 
 - the `ReportAnchor` address pinned in this build (`REPORT_ANCHOR`, docs/SPEC.md section 1), or the one you name with `--anchor <address>`;
 - if the report's `verifier` is any other address, the `ledger` check fails with `wrong_verifier` and **nothing is read from either address**: no anchor, no payer binding;
 - while no address is pinned, a mainnet report without `--anchor` exits 2 with exactly: `This build pins no ReportAnchor address yet. Pass --anchor <address> to name the registry you trust.`;
-- when you pass `--anchor`, the output says so: *supplied by the person running this verifier, not pinned*;
+- the output always says where the trusted address came from, in one of three words: *pinned in this build*, *configured by whoever deployed this copy of the verifier (not pinned in the code)*, or *supplied by the person running this verifier (not pinned)*. `--anchor` is always the last one. "Pinned" is only ever used for the address compiled into the build: a library caller that claims `trustSource: "pinned"` for any other address gets a `TrustSourceError` (never a verdict);
 - a `mode: "local-fixture"` report is checked only against a recorded chain file (`--fixture`; a live reader is refused with UNDETERMINED and nothing is read, because the mode is read from the report and must not decide how much to trust). The registry it believes is the one the chain file names as trusted (`trustedAnchor` in the file, a SIMULATED contract, said so in the banner), or the one you name with `--anchor`. A chain file that names none, with no `--anchor`, is UNDETERMINED ("this chain file names no trusted registry"). The address in the report is never a source of trust, in any mode;
 - a mainnet report is never checked against a recorded file: the CLI refuses `--fixture` for it, and the library throws `ReaderNotLiveError` (never a verdict) if a mainnet report is given a reader whose `kind` is not `"live"`. A live reader's own `trustedAnchor` is ignored: a live chain never says whom to trust.
 
@@ -49,11 +49,11 @@ A report is attacker-controlled input. Every piece of report or RPC text in huma
 `src/verify.ts` is isomorphic (no Node APIs; the web app imports it):
 
 ```ts
-verifyReportText(text, { reader, trustedAnchor })   // parses the text strictly itself: use this when you hold the file's text
+verifyReportText(text, { reader, trustedAnchor, trustSource })   // parses the text strictly itself: use this when you hold the file's text
 verifyReport(object, { reader, trustedAnchor })     // the CALLER is responsible for strict parsing: a duplicate key is already gone from a JSON.parse result
 ```
 
-`trustedAnchor` is required for a `mode: "mainnet"` report (without it the result is UNDETERMINED and no registry is read). For a `mode: "local-fixture"` report it overrides `reader.trustedAnchor`, the registry the recorded chain file trusts; the reader must be a recorded one (`reader.kind === "fixture"`) or the result is UNDETERMINED with no read. `reader` is a `ChainReader` from `@remitweft/chain`; a mainnet report needs a live one (`reader.kind === "live"`), otherwise both functions throw `ReaderNotLiveError` before reading anything. A transfer that is not yet confirmed deeply enough (`not_enough_confirmations`) is a failure that says to try again in a minute.
+`trustSource` (`"pinned" | "configured" | "user-supplied"`) says where `trustedAnchor` came from; the default is `"pinned"` for the build's pinned address and `"user-supplied"` for anything else, and the result carries it as `trust.source`. `trustedAnchor` is required for a `mode: "mainnet"` report (without it the result is UNDETERMINED and no registry is read). For a `mode: "local-fixture"` report it overrides `reader.trustedAnchor`, the registry the recorded chain file trusts; the reader must be a recorded one (`reader.kind === "fixture"`) or the result is UNDETERMINED with no read. `reader` is a `ChainReader` from `@remitweft/chain`; a mainnet report needs a live one (`reader.kind === "live"`), otherwise both functions throw `ReaderNotLiveError` before reading anything. A transfer that is not yet confirmed deeply enough (`not_enough_confirmations`) is a failure that says to try again in a minute.
 
 ## What this proves, and what it cannot
 

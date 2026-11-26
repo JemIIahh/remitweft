@@ -18,12 +18,14 @@ import {
   buildTransferCalldata,
   checkReportRules,
   createLedger,
+  eventKey,
   hashReport,
   ledgerIdOf,
   parseReport,
   type Address,
   type Hex32,
   type Report,
+  type SignedAllocation,
   type TransferEvent,
 } from "@remitweft/core";
 import { ChainError, type NormReceipt } from "@remitweft/chain";
@@ -36,8 +38,8 @@ import { NO_VERIFIER, createLedgerSession, type LedgerSession, type ReportMeta }
 import type { VerifyReport } from "../engine/api";
 import { formatQusdc, shortHex } from "../lib/format";
 import { anchorCalldata, bindPayerCalldata, qusdcTransferLogs, sendTransaction, waitForConfirmed, type WaitOptions } from "../wallet/chain";
-import { WalletError, ensureQieChain, plainWalletError, probeWallet, type Eip1193Provider } from "../wallet/signer";
-import type { AnchorTrust, PayerBinding } from "./api";
+import { WalletError, ensureQieChain, plainWalletError, probeWallet, readWalletNow, type Eip1193Provider } from "../wallet/signer";
+import type { AnchorTrust, PayerBinding, UnverifiedTransfer } from "./api";
 
 export type Result<T extends object = object> =
   | ({ ok: true } & T)
@@ -103,6 +105,15 @@ export interface Snapshot {
   restoreProblemCode: string | null;
   /** where this ledger's ReportAnchor address came from */
   anchorTrust: AnchorTrust;
+  /**
+   * false while the ledger's ReportAnchor address is one a saved draft carried, nothing is pinned or configured, and the person has
+   * not confirmed it yet: no transaction targets it and no report is verified against it until they do
+   */
+  anchorConfirmed: boolean;
+  /** transfers a saved draft carried that QIE has not confirmed (yet, or at all): they are NOT on the ledger and count for nothing */
+  unverified: UnverifiedTransfer[];
+  /** things the restore did that the person should know (a transfer discarded, an anchor record dropped) */
+  restoreNotes: string[];
   payerBindings: Record<string, PayerBinding>;
   bindingsRead: { at: string; atBlock: number | null } | null;
   /** bumps whenever the ledger itself changes (not for wallet, binding or anchor updates): a verification is only good for one revision */
@@ -159,8 +170,63 @@ const chainErr = (e: unknown): { code: string; plain: string; retryable: boolean
   return { plain: "QIE couldn't be read just now. Try again in a moment.", code: "rpc_unavailable", retryable: true };
 };
 
-const trustedFor = (verifier: Address | null, trust: AnchorTrust): TrustedAnchorInfo =>
-  verifier === null || trust === "none" ? { address: null, trust: "none" } : { address: verifier, trust: trust === "pinned" ? "pinned" : trust === "configured" ? "configured" : "user-supplied" };
+/** an address nobody has confirmed in this session is not trusted for anything */
+const SAVED_PLAIN = {
+  checking: "Saved in this browser. It is being read from QIE and counts only once QIE shows the same transfer.",
+  unreachable: "Saved in this browser. QIE couldn't be read, so it doesn't count yet. It is tried again when you build a report.",
+  not_found: "Saved in this browser, but QIE doesn't know this transaction, so it counts for nothing.",
+  differs: "QIE shows a different transfer at that position than the one saved in this browser, so the saved one was discarded.",
+} as const;
+
+/** the saved transfer and the one QIE returned are the same facts */
+const sameTransfer = (a: TransferEvent, b: TransferEvent) =>
+  a.chainId === b.chainId && lc(a.token) === lc(b.token) && lc(a.txHash) === lc(b.txHash) && a.logIndex === b.logIndex && a.blockNumber === b.blockNumber &&
+  lc(a.blockHash) === lc(b.blockHash) && lc(a.from) === lc(b.from) && lc(a.to) === lc(b.to) && a.value === b.value && (a.refSuffix ? lc(a.refSuffix) : null) === (b.refSuffix ? lc(b.refSuffix) : null);
+
+const trustedFor = (verifier: Address | null, trust: AnchorTrust, confirmed = true): TrustedAnchorInfo =>
+  verifier === null || trust === "none" || !confirmed ? { address: null, trust: "none" } : { address: verifier, trust: trust === "pinned" ? "pinned" : trust === "configured" ? "configured" : "user-supplied" };
+
+const anchorUnconfirmedPlain = (verifier: Address) =>
+  `This ledger was saved in this browser with the ReportAnchor at ${verifier}, and nothing pinned or configured vouches for that address. Confirm it (enter the address again) before anything is sent to it, signed for it or checked against it.`;
+
+/** the wallet this action was shown for: the account and the chain, checked again right before the wallet is asked */
+export interface SendExpect {
+  account: Address;
+  chainId: number;
+}
+
+/** what an anchor was shown for, on top of the wallet */
+export interface AnchorExpect extends SendExpect {
+  reportHash: Hex32;
+  seq: number;
+  salt: Hex32;
+  verifier: Address;
+}
+
+/** the facts an anchor sends, for the confirm sheet and for the comparison before sending */
+export interface AnchorFacts {
+  account: Address;
+  ledgerId: Hex32;
+  salt: Hex32;
+  verifier: Address;
+  chainId: number;
+  reportHash: Hex32;
+  seq: number;
+  prevReportHash: Hex32 | null;
+  calldata: `0x${string}`;
+}
+
+const stale = (plain: string) => no("quote_stale", `${plain} Nothing was sent. Review the confirmation again.`);
+
+/** is the wallet, asked just now, still the one the sheet was shown for? null = yes */
+function walletDrift(live: { account: Address | null; chainId: number | null }, expect: SendExpect): Extract<Result, { ok: false }> | null {
+  if (live.account === null || live.chainId === null) return no("wallet_error", "Your wallet didn't say which account and network it is on, so nothing was sent. Check that it is unlocked and try again.", { retryable: true });
+  if (lc(live.account) !== lc(expect.account)) {
+    return stale(`Your wallet is now on ${shortHex(live.account, 8, 6)}, but the confirmation was shown for ${shortHex(expect.account, 8, 6)}.`);
+  }
+  if (live.chainId !== expect.chainId) return stale(`Your wallet is now on chain ${live.chainId}, but the confirmation was shown for QIE mainnet (chain ${expect.chainId}).`);
+  return null;
+}
 
 export class LedgerWorkspace {
   private listeners = new Set<() => void>();
@@ -173,6 +239,14 @@ export class LedgerWorkspace {
   private restoreProblemCode: string | null = null;
   private wallet: WalletInfo = { status: "none", account: null, chainId: null, message: null };
   private anchorTrust: AnchorTrust = "none";
+  private anchorConfirmed = true;
+  /** saved transfers not (yet) confirmed by QIE, and the signed allocations that name them; kept out of the ledger until they are */
+  private held = new Map<string, { event: TransferEvent; status: UnverifiedTransfer["status"]; plain: string }>();
+  private heldSigned: SignedAllocation[] = [];
+  /** saved transfers QIE contradicted: discarded from the draft, listed for this session only */
+  private discarded: UnverifiedTransfer[] = [];
+  private restoreNotes: string[] = [];
+  private rechecking: Promise<{ confirmed: number; unreachable: number }> | null = null;
   private bindings: Record<string, PayerBinding> = {};
   private bindingsRead: Snapshot["bindingsRead"] = null;
   private version = 0;
@@ -207,6 +281,9 @@ export class LedgerWorkspace {
       restoreProblem: this.restoreProblem,
       restoreProblemCode: this.restoreProblemCode,
       anchorTrust: this.anchorTrust,
+      anchorConfirmed: this.anchorConfirmed,
+      unverified: this.unverifiedList(),
+      restoreNotes: [...this.restoreNotes],
       payerBindings: { ...this.bindings },
       bindingsRead: this.bindingsRead,
       revision: this.revision,
@@ -236,9 +313,25 @@ export class LedgerWorkspace {
 
   // ---- wallet -------------------------------------------------------------------------------------------------
 
-  async refreshWallet(): Promise<WalletInfo> {
+  /**
+   * Reads the wallet's account and network into `wallet`. Two events close together (accountsChanged, then chainChanged) start two
+   * reads, and either could finish last; only the NEWEST read may write the state, so an older answer can never put an account the
+   * wallet has already left back on screen. A read that is overtaken returns the newest one's result.
+   */
+  refreshWallet(): Promise<WalletInfo> {
+    const seq = ++this.walletSeq;
+    const run = this.readWallet(seq);
+    this.walletLatest = run;
+    return run;
+  }
+
+  private walletSeq = 0;
+  private walletLatest: Promise<WalletInfo> | null = null;
+
+  private async readWallet(seq: number): Promise<WalletInfo> {
     const p = this.deps.provider();
     const w = await probeWallet(p);
+    if (seq !== this.walletSeq && this.walletLatest) return this.walletLatest;
     this.wallet =
       w.state === "ready"
         ? { status: "connected", account: w.address, chainId: CHAIN_ID, message: null }
@@ -283,15 +376,16 @@ export class LedgerWorkspace {
     return { seq: (last?.seq ?? 0) + 1, prevReportHash: last?.reportHash ?? null, nonce: hexOf(this.rnd(32)) as Hex32, createdAt: this.now().toISOString() };
   }
 
-  private attach(initial: LedgerState, meta: ReportMeta, trust: AnchorTrust) {
+  private attach(initial: LedgerState, meta: ReportMeta, trust: AnchorTrust, confirmed = true) {
     const verifier = lc(initial.cfg.verifier) === NO_VERIFIER ? null : initial.cfg.verifier;
     this.anchorTrust = verifier ? trust : "none";
+    this.anchorConfirmed = verifier ? confirmed : true;
     this.sessionRef = createLedgerSession({
       initial,
       meta,
       chain: { kind: "port", port: () => this.deps.chain.port(), rpc: () => this.deps.chain.rpc() },
       onChange: () => this.onLedgerChange(),
-      trustedAnchor: trustedFor(verifier, this.anchorTrust),
+      trustedAnchor: trustedFor(verifier, this.anchorTrust, this.anchorConfirmed),
     });
     this.revision += 1;
     this.resetBindings();
@@ -353,6 +447,7 @@ export class LedgerWorkspace {
       this.restored = false;
       this.restoreProblem = null;
       this.restoreProblemCode = null;
+      this.clearSaved();
       this.attach(state, this.freshMeta(), trust);
     } catch (e) {
       return no("ledger_invalid", e instanceof LedgerInputError ? "The ledger settings aren't valid. Check the addresses." : "The ledger couldn't be created.");
@@ -371,6 +466,8 @@ export class LedgerWorkspace {
     this.restoreProblem = null;
     this.restoreProblemCode = null;
     this.anchorTrust = "none";
+    this.anchorConfirmed = true;
+    this.clearSaved();
     this.bindings = {};
     this.bindingsRead = null;
     this.revision += 1;
@@ -382,7 +479,10 @@ export class LedgerWorkspace {
     this.emit();
   }
 
-  /** Sets the ReportAnchor address on a ledger that has none. Only while nothing is pinned or configured, and before anything is signed. */
+  /**
+   * Sets the ReportAnchor address on a ledger that has none. Only while nothing is pinned or configured, and before anything is
+   * signed. It is also how the person CONFIRMS the address a saved draft carried: the same address, typed again.
+   */
   setVerifier(text: string): Result {
     const s = this.sessionRef;
     if (!s) return NO_LEDGER();
@@ -390,10 +490,20 @@ export class LedgerWorkspace {
     const v = parseVerifierInput(text);
     if (!v.ok) return v;
     if (!v.address) return no("bad_anchor_address", "Paste the ReportAnchor address.");
+    const current = s.info().verifier;
+    if (lc(current) !== NO_VERIFIER && lc(current) === v.address) {
+      if (this.anchorConfirmed) return { ok: true };
+      this.anchorConfirmed = true;
+      s.setTrustedAnchor(trustedFor(v.address, "user-supplied", true));
+      this.resetBindings();
+      this.emit();
+      return { ok: true };
+    }
     const r = s.setVerifier(v.address);
     if (!r.ok) return no("anchor_locked", r.plain);
     this.anchorTrust = "user-supplied";
-    s.setTrustedAnchor(trustedFor(v.address, "user-supplied"));
+    this.anchorConfirmed = true;
+    s.setTrustedAnchor(trustedFor(v.address, "user-supplied", true));
     this.resetBindings();
     this.emit();
     return { ok: true };
@@ -401,11 +511,35 @@ export class LedgerWorkspace {
 
   // ---- persistence --------------------------------------------------------------------------------------------
 
+  /** forgets everything about a saved draft's unconfirmed transfers (a new ledger, a reset) */
+  private clearSaved() {
+    this.held = new Map();
+    this.heldSigned = [];
+    this.discarded = [];
+    this.restoreNotes = [];
+  }
+
+  private unverifiedList(): UnverifiedTransfer[] {
+    const row = (e: TransferEvent, status: UnverifiedTransfer["status"], plain: string): UnverifiedTransfer => ({
+      eventKey: eventKey(e.chainId, e.token, lc(e.txHash) as Hex32, e.logIndex),
+      txHash: lc(e.txHash) as Hex32,
+      logIndex: e.logIndex,
+      amount: e.value,
+      from: e.from,
+      to: e.to,
+      status,
+      plain,
+    });
+    return [...[...this.held.values()].map((h) => row(h.event, h.status, h.plain)), ...this.discarded];
+  }
+
   private persist() {
     const s = this.sessionRef;
     if (!s || !this.deps.storage) return;
     try {
-      const report = s.report();
+      // The saved draft keeps what is not counted yet (saved transfers QIE hasn't confirmed, and the signatures naming them), so a
+      // flaky connection at page load doesn't lose them; it never saves what QIE contradicted.
+      const report = this.held.size > 0 || this.heldSigned.length > 0 ? s.draftWith({ events: [...this.held.values()].map((h) => h.event), signed: this.heldSigned }) : s.report();
       // Save only what this build can read back: canonical, strictly valid data. If the ledger ever produced a report the loader
       // would refuse, keep the last good draft rather than overwrite it with something that can't be restored.
       const text = JSON.stringify(report);
@@ -425,8 +559,37 @@ export class LedgerWorkspace {
     this.restoreProblemCode = code;
   }
 
-  /** Puts a saved draft back. Call once when the page opens. Never throws: a draft that can't be used becomes `restoreProblem`. */
-  async restore(): Promise<void> {
+  /**
+   * Every field of a saved anchor record, or null. A record that isn't exactly what this build writes is not used: it could name a
+   * position or a transaction this browser never sent, and a missing field would break whatever prints it.
+   */
+  private static anchorRecord(x: unknown): AnchorRecord | null {
+    if (typeof x !== "object" || x === null || Array.isArray(x)) return null;
+    const a = x as Record<string, unknown>;
+    const hash = (v: unknown): v is Hex32 => typeof v === "string" && HASH32.test(v);
+    if (typeof a.seq !== "number" || !Number.isSafeInteger(a.seq) || a.seq < 1) return null;
+    if (!hash(a.reportHash) || !hash(a.txHash)) return null;
+    if (typeof a.blockNumber !== "number" || !Number.isSafeInteger(a.blockNumber) || a.blockNumber < 0) return null;
+    if (typeof a.at !== "string" || a.at.length > 40 || !Number.isFinite(Date.parse(a.at))) return null;
+    return { seq: a.seq, reportHash: lc(a.reportHash) as Hex32, txHash: lc(a.txHash) as Hex32, blockNumber: a.blockNumber, at: a.at };
+  }
+
+  /**
+   * Puts a saved draft back. Never throws: a draft that can't be used becomes `restoreProblem`.
+   *
+   * It runs ONCE per workspace, however often it is called: the page may mount, unmount and mount again while the saved transfers
+   * are still being re-read from QIE (React StrictMode does exactly that, and so does leaving the ledger page and coming back).
+   * A second restore would replace the ledger the first is still filling and lose what QIE had confirmed; later calls get the
+   * first one's promise instead.
+   */
+  restore(): Promise<void> {
+    this.restoring ??= this.restoreNow();
+    return this.restoring;
+  }
+
+  private restoring: Promise<void> | null = null;
+
+  private async restoreNow(): Promise<void> {
     let raw: string | null = null;
     try {
       raw = this.deps.storage?.getItem(DRAFT_KEY) ?? null;
@@ -435,6 +598,8 @@ export class LedgerWorkspace {
     }
     if (!raw) return;
     const reset = "Reset it to start a new ledger.";
+    let recheck = false;
+    let savedMeta: ReportMeta | null = null;
     try {
       let saved: { v?: number; report?: unknown; anchors?: unknown };
       try {
@@ -471,23 +636,137 @@ export class LedgerWorkspace {
       const t = this.trusted();
       const verifier = lc(report.verifier) === NO_VERIFIER ? null : (lc(report.verifier) as Address);
       let trust: AnchorTrust = "none";
+      let confirmed = true;
       if (verifier) {
         if (t.address && lc(t.address) !== verifier) {
           this.cannotRestore("other_anchor", `A ledger was saved in this browser for a different ReportAnchor than this build trusts, so it wasn't opened. ${reset}`);
           return this.emit();
         }
-        trust = t.address ? (t.trust === "pinned" ? "pinned" : "configured") : "user-supplied";
+        if (t.address) trust = t.trust === "pinned" ? "pinned" : "configured";
+        else {
+          // Nothing pinned or configured vouches for this address, and the browser's storage can be written by anything running on
+          // this origin: it comes back flagged, and must be confirmed by the person before a transaction targets it.
+          trust = "user-supplied";
+          confirmed = false;
+        }
       }
-      const anchors = Array.isArray(saved.anchors) ? (saved.anchors as AnchorRecord[]).filter((a) => a && Number.isInteger(a.seq) && HASH32.test(a.reportHash) && HASH32.test(a.txHash)) : [];
-      this.anchors = anchors;
+      const kept: AnchorRecord[] = [];
+      let dropped = 0;
+      for (const x of Array.isArray(saved.anchors) ? saved.anchors : []) {
+        const rec = LedgerWorkspace.anchorRecord(x);
+        if (rec && (kept.length === 0 || rec.seq > kept[kept.length - 1]!.seq)) kept.push(rec);
+        else dropped += 1;
+      }
+      this.anchors = kept;
+      this.restoreNotes = [];
+      if (dropped > 0) this.restoreNotes.push(`${dropped} saved anchor record${dropped === 1 ? " was" : "s were"} damaged and ${dropped === 1 ? "was" : "were"} left out. The chain still has what was anchored.`);
+      if (!confirmed) this.restoreNotes.push(anchorUnconfirmedPlain(verifier!));
+
+      // The transfers and signatures in the draft are NOT trusted: anything that can write this origin's storage can write a
+      // self-consistent fake. The ledger opens with the invoices only; each saved transfer is re-read from QIE by its hash and
+      // joins the ledger (with the signatures that name it) only when QIE shows the very same transfer.
+      this.held = new Map(
+        [...loaded.state.events.values()].map((e) => [eventKey(e.chainId, e.token, lc(e.txHash) as Hex32, e.logIndex), { event: e, status: "checking" as const, plain: SAVED_PLAIN.checking }]),
+      );
+      this.heldSigned = [...loaded.state.signed];
+      this.discarded = [];
+      savedMeta = { seq: report.seq, prevReportHash: report.prevReportHash, nonce: report.nonce, createdAt: report.createdAt };
       this.restored = true;
       this.restoreProblem = null;
       this.restoreProblemCode = null;
-      this.attach(loaded.state, { seq: report.seq, prevReportHash: report.prevReportHash, nonce: report.nonce, createdAt: report.createdAt }, trust);
+      this.attach({ ...loaded.state, events: new Map(), signed: [] }, savedMeta, trust, confirmed);
+      recheck = this.held.size > 0;
     } catch {
       this.cannotRestore("unreadable", `A draft was saved in this browser but it couldn't be opened. ${reset}`);
     }
     this.emit();
+    if (recheck) {
+      const meta = savedMeta;
+      await this.recheckSaved(meta);
+    }
+  }
+
+  /**
+   * Re-reads, by transaction hash, every saved transfer that QIE hasn't confirmed yet. One that QIE shows exactly as saved joins the
+   * ledger (and the signatures naming it are checked and put back); one QIE contradicts is discarded; one it can't answer for stays
+   * unconfirmed and counts for nothing. Safe to call again and again.
+   */
+  recheckSaved(restoreMeta?: ReportMeta | null): Promise<{ confirmed: number; unreachable: number }> {
+    this.rechecking ??= this.recheckNow(restoreMeta ?? null).finally(() => {
+      this.rechecking = null;
+    });
+    return this.rechecking;
+  }
+
+  private async recheckNow(restoreMeta: ReportMeta | null): Promise<{ confirmed: number; unreachable: number }> {
+    const s = this.sessionRef;
+    if (!s || this.held.size === 0) return { confirmed: 0, unreachable: 0 };
+    let port: ChainPort | null = null;
+    try {
+      port = await this.deps.chain.port();
+    } catch {
+      port = null;
+    }
+    const confirmed: TransferEvent[] = [];
+    const unreachable = (plain: string) => ({ status: "unreachable" as const, plain });
+    if (!port) {
+      for (const [k, h] of this.held) this.held.set(k, { ...h, ...unreachable(SAVED_PLAIN.unreachable) });
+    } else {
+      const entries = [...this.held.entries()];
+      const p = port;
+      const settle = async ([k, h]: (typeof entries)[number]) => {
+        let r;
+        try {
+          r = await p.readTransferEvent(h.event.txHash, h.event.logIndex);
+        } catch {
+          this.held.set(k, { ...h, ...unreachable(SAVED_PLAIN.unreachable) });
+          return;
+        }
+        if (r.ok) {
+          if (sameTransfer(r.event, h.event)) confirmed.push(r.event);
+          else this.discard(k, h.event, "differs", SAVED_PLAIN.differs);
+          return;
+        }
+        if (r.code === "rpc_unavailable" || r.code === "not_enough_confirmations") this.held.set(k, { ...h, ...unreachable(SAVED_PLAIN.unreachable) });
+        else if (r.code === "tx_not_found") this.held.set(k, { ...h, status: "not_found", plain: SAVED_PLAIN.not_found });
+        else this.discard(k, h.event, "rejected", `${chainPlain(r.code)} The saved transfer was discarded.`);
+      };
+      // a few at a time: each read asks several RPCs
+      for (let i = 0; i < entries.length; i += 4) await Promise.all(entries.slice(i, i + 4).map(settle));
+    }
+    // the ledger was reset or replaced while QIE was being asked: what was learned belongs to a ledger that is gone
+    if (this.sessionRef !== s) return { confirmed: 0, unreachable: 0 };
+    if (confirmed.length > 0) {
+      const rec = s.recordEvents(confirmed);
+      if (rec.ok) for (const e of confirmed) this.held.delete(eventKey(e.chainId, e.token, lc(e.txHash) as Hex32, e.logIndex));
+    }
+    // signatures: those naming a confirmed transfer go back through the full checks; those naming a discarded one go with it
+    const onLedger = new Set([...s.state().events.keys()]);
+    const stillHeld = new Set(this.held.keys());
+    const ready = this.heldSigned.filter((a) => onLedger.has(eventKey(CHAIN_ID, QUSDC, lc(a.txHash) as Hex32, a.logIndex)));
+    const waiting = this.heldSigned.filter((a) => stillHeld.has(eventKey(CHAIN_ID, QUSDC, lc(a.txHash) as Hex32, a.logIndex)));
+    const gone = this.heldSigned.length - ready.length - waiting.length;
+    this.heldSigned = waiting;
+    if (ready.length > 0) {
+      const r = await s.restoreSigned(ready);
+      if (this.sessionRef !== s) return { confirmed: confirmed.length, unreachable: 0 };
+      for (const x of r.refused) this.restoreNotes.push(`A saved signature wasn't put back: ${x.plain}`);
+    }
+    if (gone > 0) this.restoreNotes.push(`${gone} saved signature${gone === 1 ? "" : "s"} named a transfer QIE contradicted and ${gone === 1 ? "was" : "were"} discarded with it.`);
+    const bad = this.discarded.length;
+    if (bad > 0 && !this.restoreNotes.some((n) => n.startsWith("QIE contradicted"))) {
+      this.restoreNotes.push(`QIE contradicted ${bad} transfer${bad === 1 ? "" : "s"} saved in this browser, so ${bad === 1 ? "it was" : "they were"} discarded. They are listed under the unverified transfers.`);
+    }
+    // a faithful restore (everything confirmed, nothing discarded) is the very report that was saved: same position, nonce and time
+    if (restoreMeta && this.held.size === 0 && this.discarded.length === 0 && this.heldSigned.length === 0) s.setMeta(restoreMeta);
+    this.persist();
+    this.emit();
+    return { confirmed: confirmed.length, unreachable: [...this.held.values()].filter((h) => h.status === "unreachable").length };
+  }
+
+  private discard(key: string, event: TransferEvent, status: "differs" | "rejected", plain: string) {
+    this.held.delete(key);
+    this.discarded.push({ eventKey: key, txHash: lc(event.txHash) as Hex32, logIndex: event.logIndex, amount: event.value, from: event.from, to: event.to, status, plain });
   }
 
   // ---- chain helpers ------------------------------------------------------------------------------------------
@@ -518,21 +797,29 @@ export class LedgerWorkspace {
   /**
    * Asks the wallet to send, then waits for 2 confirmations. Wallet failures carry no txHash (nothing was sent); a failure after
    * the transaction went out carries it, so the person can add it by hash later.
+   *
+   * The wallet is asked, RIGHT BEFORE the request, which account and network it is on, and the request goes out only if that is
+   * what the confirmation was shown for (`expect`): a person can switch either between the sheet and the click. A mismatch is
+   * `quote_stale` and nothing is sent. It never switches the network by itself: the sheet was shown for QIE mainnet.
    */
   private async sendAndConfirm(
     tx: { from: Address; to: Address; data: `0x${string}` },
+    expect: SendExpect,
     onStage?: (s: TxStage) => void,
   ): Promise<Result<{ txHash: Hex32; receipt: NormReceipt; port: ChainPort }> & { waited?: "reverted" | "pending" }> {
     const provider = this.deps.provider();
     if (!provider) return no("no_wallet", "No wallet found in this browser.");
+    if (lc(tx.from) !== lc(expect.account)) return stale(`This was prepared for ${shortHex(expect.account, 8, 6)}, not ${shortHex(tx.from, 8, 6)}.`);
+    const drift = walletDrift(await readWalletNow(provider), expect);
+    if (drift) return this.afterDrift(drift);
     let txHash: Hex32;
     try {
       onStage?.({ stage: "wallet" });
-      await ensureQieChain(provider);
       txHash = await sendTransaction(provider, tx);
     } catch (e) {
+      if (e instanceof WalletError && (e.code === "account-changed" || e.code === "wrong-network")) return this.afterDrift(stale(e.plain.replace(/ Nothing was sent\.$/, "")));
       const code = e instanceof WalletError ? e.code : "unknown";
-      return no(code === "rejected" ? "wallet_rejected" : code === "wrong-network" ? "wrong_network" : code === "no-wallet" ? "no_wallet" : "wallet_error", plainWalletError(e));
+      return no(code === "rejected" ? "wallet_rejected" : code === "no-wallet" ? "no_wallet" : "wallet_error", plainWalletError(e));
     }
     onStage?.({ stage: "broadcast", txHash });
     let port: ChainPort;
@@ -548,6 +835,22 @@ export class LedgerWorkspace {
         : { ...no(waited.code, `${waited.plain} It was sent as ${shortHex(txHash, 10, 8)}.`, { retryable: true, txHash }), waited: "pending" };
     }
     return { ok: true, txHash, receipt: waited.receipt, port };
+  }
+
+  /**
+   * A send found the wallet somewhere other than where the sheet was shown, and nobody had announced it (no accountsChanged /
+   * chainChanged reached us). Read the wallet again BEFORE the refusal goes back, so `state.wallet` shows the account and network
+   * the wallet really has and the next sheet is quoted for them: otherwise the page would quote the old account again and the
+   * person could never get past `quote_stale`. A plain read (`eth_accounts` / `eth_chainId`): no prompt, no network switch.
+   */
+  private async afterDrift(refusal: Extract<Result, { ok: false }>): Promise<Extract<Result, { ok: false }>> {
+    await this.refreshWallet();
+    return refusal;
+  }
+
+  /** what a call that was not given a confirmation expects: the wallet as the workspace last saw it */
+  private snapshotExpect(): SendExpect | null {
+    return this.wallet.account ? { account: this.wallet.account, chainId: CHAIN_ID } : null;
   }
 
   // ---- paying -------------------------------------------------------------------------------------------------
@@ -580,10 +883,14 @@ export class LedgerWorkspace {
   async pay(
     args: { invoiceKey: string; amount: bigint; withReference: boolean },
     onStage?: (s: TxStage) => void,
+    expect?: SendExpect,
   ): Promise<Result<{ txHash: Hex32; settledByReference: boolean }>> {
     const q = this.quotePayment(args.invoiceKey, args.amount, args.withReference);
     if (!q.ok) return q;
-    const sent = await this.sendAndConfirm({ from: q.from, to: QUSDC, data: q.data }, onStage);
+    const want = expect ?? this.snapshotExpect();
+    if (!want) return no("no_wallet", "Connect your wallet first.");
+    if (lc(q.from) !== lc(want.account)) return stale(`The payment was shown for ${shortHex(want.account, 8, 6)}, but the connected wallet is ${shortHex(q.from, 8, 6)}.`);
+    const sent = await this.sendAndConfirm({ from: want.account, to: QUSDC, data: q.data }, want, onStage);
     if (!sent.ok) {
       const { waited, ...rest } = sent as typeof sent & { waited?: string };
       return waited === "pending" && rest.txHash ? { ...rest, plain: `${rest.plain} Add it by that hash once it's confirmed.` } : rest;
@@ -659,6 +966,7 @@ export class LedgerWorkspace {
     const s = this.sessionRef;
     if (!s) return NO_LEDGER();
     if (!this.anchoringOn()) return no("anchor_off", ANCHOR_OFF);
+    if (!this.anchorConfirmed) return no("anchor_unconfirmed", anchorUnconfirmedPlain(s.info().verifier));
     const { verifier, ledgerId, payers } = s.info();
     let reads;
     try {
@@ -694,12 +1002,15 @@ export class LedgerWorkspace {
    * PERMANENT. The connected paying wallet calls `bindPayer(ledgerId)` on the ReportAnchor. Waits for 2 confirmations, then
    * re-reads the bindings. The caller must have shown the confirm text.
    */
-  async bindPayer(onStage?: (s: TxStage) => void): Promise<Result<{ txHash: Hex32 }>> {
+  async bindPayer(onStage?: (s: TxStage) => void, expect?: SendExpect): Promise<Result<{ txHash: Hex32 }>> {
     const s = this.sessionRef;
     if (!s) return NO_LEDGER();
     if (!this.anchoringOn()) return no("anchor_off", ANCHOR_OFF);
+    if (!this.anchorConfirmed) return no("anchor_unconfirmed", anchorUnconfirmedPlain(s.info().verifier));
     const account = this.wallet.account;
     if (!account) return no("no_wallet", "Connect your wallet first.");
+    const want = expect ?? this.snapshotExpect()!;
+    if (lc(want.account) !== lc(account)) return stale(`Binding was shown for ${shortHex(want.account, 8, 6)}, but the connected wallet is ${shortHex(account, 8, 6)}.`);
     const info = s.info();
     if (!info.payers.map(lc).includes(lc(account))) {
       return no("not_a_payer", `The connected wallet (${shortHex(account, 8, 6)}) isn't one of this ledger's payers. Switch to a paying wallet, or add this one when you create a ledger.`);
@@ -709,7 +1020,7 @@ export class LedgerWorkspace {
     const mine = before.bindings[lc(account)];
     if (mine === "bound-here") return no("already_bound", "This wallet is already bound to this ledger.");
     if (mine === "bound-elsewhere") return no("payer_bound_elsewhere", "This wallet is permanently bound to a different ledger, so it can't serve this one. Use another wallet as the payer.");
-    const sent = await this.sendAndConfirm({ from: account, to: info.verifier, data: bindPayerCalldata(info.ledgerId) }, onStage);
+    const sent = await this.sendAndConfirm({ from: want.account, to: info.verifier, data: bindPayerCalldata(info.ledgerId) }, want, onStage);
     if (!sent.ok) {
       const { waited, ...rest } = sent as typeof sent & { waited?: string };
       if (waited === "reverted") {
@@ -737,6 +1048,15 @@ export class LedgerWorkspace {
     const s = this.sessionRef;
     if (!s) return NO_LEDGER();
     if (s.state().instructions.size === 0) return no("no_invoices", "Import some invoices before building a report.");
+    if (this.anchoringOn() && !this.anchorConfirmed) return no("anchor_unconfirmed", anchorUnconfirmedPlain(s.info().verifier));
+    // Transfers a saved draft carried are re-read from QIE before a report is built: a report never rests on a transfer nobody has
+    // checked. One QIE can't be asked about right now makes the result uncertain, so the build waits; one QIE doesn't know is left out.
+    if (this.held.size > 0) {
+      const r = await this.recheckSaved();
+      if (r.unreachable > 0) {
+        return no("transfers_unverified", `${r.unreachable} transfer${r.unreachable === 1 ? "" : "s"} saved in this browser couldn't be re-read from QIE just now, so a report can't be built yet. Try again in a moment.`, { retryable: true });
+      }
+    }
     const bound = await this.requireBoundPayers();
     if (!bound.ok) return bound;
     if (this.built) return { ok: true, ...this.built };
@@ -775,26 +1095,65 @@ export class LedgerWorkspace {
     return { ok: true, ...this.built };
   }
 
-  /** Sends `anchor(salt, hash, seq)` from the owner's wallet, waits for 2 confirmations, then verifies live. */
-  async anchor(
-    onStage?: (s: TxStage) => void,
-    verifyProgress?: (p: { done: number; total: number }) => void,
-  ): Promise<Result<{ record: AnchorRecord; verify: VerifyReport }>> {
+  /**
+   * What anchoring the BUILT report would send: the owner's account, the registry, the report's hash and position, the exact
+   * calldata. It needs a built report (`build()`); anchoring never builds one by itself, so the hash that is written on chain is one
+   * the person has seen.
+   */
+  anchorFacts(): Result<AnchorFacts> {
     const s = this.sessionRef;
     if (!s) return NO_LEDGER();
     if (!this.anchoringOn()) return no("no_anchor_address", ANCHOR_OFF);
+    if (!this.anchorConfirmed) return no("anchor_unconfirmed", anchorUnconfirmedPlain(s.info().verifier));
     const account = this.wallet.account;
     if (!account) return no("no_wallet", "Connect your wallet first.");
     const owner = s.info().owner;
     if (lc(account) !== lc(owner)) {
       return no("not_owner", `Only the ledger's owner (${shortHex(owner, 8, 6)}) can anchor it: the contract derives the ledger from whoever sends the transaction. Switch your wallet to that account.`);
     }
-    const bound = await this.build();
-    if (!bound.ok) return bound;
     const built = this.built;
-    if (!built) return no("not_built", "Build the report first.");
+    if (!built) return no("not_built", "Build the report first. Anchoring sends the hash of the report you built, and never builds one on its own.");
+    const salt = s.state().cfg.ledger.salt;
+    return {
+      ok: true,
+      account,
+      ledgerId: s.info().ledgerId,
+      salt,
+      verifier: s.info().verifier,
+      chainId: CHAIN_ID,
+      reportHash: built.hash,
+      seq: built.report.seq,
+      prevReportHash: built.report.prevReportHash,
+      calldata: anchorCalldata(salt, built.hash, built.report.seq),
+    };
+  }
 
-    const sent = await this.sendAndConfirm({ from: account, to: s.info().verifier, data: anchorCalldata(s.state().cfg.ledger.salt, built.hash, built.report.seq) }, onStage);
+  /**
+   * Sends `anchor(salt, hash, seq)` from the owner's wallet, waits for 2 confirmations, then verifies live. Needs a built report, and
+   * (when `expect` is given) refuses unless that report, registry, account and chain are exactly what the confirmation showed.
+   */
+  async anchor(
+    onStage?: (s: TxStage) => void,
+    verifyProgress?: (p: { done: number; total: number }) => void,
+    expect?: AnchorExpect,
+  ): Promise<Result<{ record: AnchorRecord; verify: VerifyReport }>> {
+    const s = this.sessionRef;
+    if (!s) return NO_LEDGER();
+    const facts = this.anchorFacts();
+    if (!facts.ok) return facts;
+    const built = this.built!;
+    const want: AnchorExpect = expect ?? { account: facts.account, chainId: facts.chainId, reportHash: facts.reportHash, seq: facts.seq, salt: facts.salt, verifier: facts.verifier };
+    if (
+      lc(want.reportHash) !== lc(facts.reportHash) ||
+      want.seq !== facts.seq ||
+      lc(want.salt) !== lc(facts.salt) ||
+      lc(want.verifier) !== lc(facts.verifier) ||
+      lc(want.account) !== lc(facts.account)
+    ) {
+      return stale("The report, the registry or the account is not the one the confirmation was shown for.");
+    }
+
+    const sent = await this.sendAndConfirm({ from: want.account, to: facts.verifier, data: facts.calldata }, want, onStage);
     if (!sent.ok) {
       const { waited } = sent as { waited?: string };
       if (waited === "reverted") {

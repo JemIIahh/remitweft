@@ -504,6 +504,7 @@ describe("build the report, anchor it, verify it live", () => {
   it("the second report chains to the first: next position, previous hash", async () => {
     const { ws, s } = await ready();
     await ws.pay({ invoiceKey: invoice(s, "INV-2041").invoiceKey, amount: usdc(25), withReference: true });
+    await ws.build();
     const first = await ws.anchor();
     expect(first.ok).toBe(true);
     // a change makes the anchored report stale
@@ -523,6 +524,7 @@ describe("build the report, anchor it, verify it live", () => {
   it("verification after anchoring says which check failed when the report is changed afterwards", async () => {
     const { ws, s } = await ready();
     await ws.pay({ invoiceKey: invoice(s, "INV-2041").invoiceKey, amount: usdc(25), withReference: true });
+    await ws.build();
     const a = await ws.anchor();
     expect(a.ok).toBe(true);
     const t = await s.tamper("amount");
@@ -608,6 +610,7 @@ describe("saved draft (localStorage)", () => {
   it("round-trips the ledger, its report and its anchors into a new page load", async () => {
     const a = await ready();
     await a.ws.pay({ invoiceKey: invoice(a.s, "INV-2041").invoiceKey, amount: usdc(25), withReference: true });
+    await a.ws.build();
     await a.ws.anchor();
     const before = a.s.report() as { seq: number };
     const hashBefore = hashReport(a.s.report() as never);

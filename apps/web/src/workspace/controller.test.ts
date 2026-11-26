@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Address, Hex32 } from "@remitweft/core";
 import { SUPPLIER, usdc } from "@remitweft/core/testkit";
 import { FakeQie } from "./fake-qie";
+import { confirming } from "./confirming";
 import { createWorkspace, displacedAllocations, type ControllerDeps } from "./controller";
 import type { OperationPhase, Workspace } from "./api";
 import type { StorageLike } from "./ledger";
@@ -44,7 +45,7 @@ function rig(o: { trusted?: "configured" | "none"; qie?: FakeQie; storage?: MemS
   };
   const c = createWorkspace(deps);
   const ws = () => c.getSnapshot();
-  return { c, qie, storage, ws, downloads, deps, state: () => ws().state, actions: () => ws().actions };
+  return { c, qie, storage, ws, downloads, deps, state: () => ws().state, actions: () => confirming(c) };
 }
 
 type Rig = ReturnType<typeof rig>;
@@ -545,7 +546,8 @@ describe("saved draft and reset", () => {
     const second = rig({ storage, qie });
     const stop = second.c.init();
     await new Promise((r) => setTimeout(r, 10));
-    expect(second.state().draft).toEqual({ restored: true, problem: null, problemCode: null, canReset: false });
+    expect(second.state().draft).toEqual({ restored: true, problem: null, problemCode: null, canReset: false, notes: [] });
+    expect(second.state().unverifiedTransfers).toEqual([]);
     expect(second.state().ledger).toMatchObject({ ledgerId: id, anchorTrust: "configured" });
     expect(second.state().view!.events).toHaveLength(1);
     stop();
@@ -690,7 +692,7 @@ describe("importing an invoice that reuses another invoice's reference (duplicat
     expect((await r.actions().importXml(file("INV-FIRST", "M1"))).ok).toBe(true);
     const second = await r.actions().importXml(file("INV-SECOND", "M2"));
     expect(second).toMatchObject({ ok: false, code: "duplicate_uetr", retryable: false });
-    expect(!second.ok && second.plain).toMatch(/INV-SECOND uses the payment reference \(UETR\) of another invoice already on this ledger/);
+    expect(!second.ok && second.plain).toMatch(/INV-SECOND was not imported: it uses the payment reference \(UETR\) of another invoice already on this ledger/);
     expect(r.state().view!.invoices.map((i) => i.endToEndId)).toEqual(["INV-FIRST"]);
   });
 
@@ -709,7 +711,7 @@ describe("importing an invoice that reuses another invoice's reference (duplicat
     expect(res.ok).toBe(true);
     const imp = r.state().lastImport!;
     expect(imp.added).toBe(1);
-    expect(imp.conflicts).toEqual([{ code: "duplicate_uetr", plain: expect.stringContaining("INV-2 uses the payment reference") }]);
+    expect(imp.conflicts).toEqual([{ code: "duplicate_uetr", plain: expect.stringContaining("INV-2 was not imported: it uses the payment reference") }]);
     expect(r.state().view!.invoices.map((i) => i.endToEndId).sort()).toEqual(["INV-1", "INV-3"]);
   });
 });
