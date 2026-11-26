@@ -1,4 +1,4 @@
-import { QUSDC, buildTransferCalldata, getConfig, hex16ToUuid, summarize } from "@remitweft/core";
+import { QUSDC, buildTransferCalldata, hex16ToUuid, summarize, type Address } from "@remitweft/core";
 import { CAST_OPTIONS, parse } from "../args.js";
 import { castSendRaw, printedRpc, signerFlags } from "../castcmd.js";
 import { CliError, type Ctx } from "../context.js";
@@ -6,28 +6,42 @@ import { AmountError, formatQusdc, parseQusdc } from "../amount.js";
 import { byteLength, checksum } from "../format.js";
 import { pickInvoice, invoiceLabels } from "../resolve.js";
 import { clean } from "../shell.js";
-import { readWorkspace } from "../workspace.js";
+import { loadSound } from "../guard.js";
 
 export const PAY_USAGE = `remitweft pay <endToEndId> | --invoice-key <0x…32 bytes> [--amount <QUSDC>] [--plain] [--msg-id <id>] [--pmt-inf-id <id>]
-                 [--rpc <url>] [--account <keystore> | --cast-signer "<cast flags>"] [--legacy]
+                 [--payer <addr>] [--rpc <url>] [--account <keystore> | --cast-signer "<cast flags>"] [--legacy]
 
 Prints the exact calldata for paying one invoice, and the \`cast send\` command that sends it. It NEVER sends.
 By default the calldata carries the invoice's UETR as a reference (88 bytes: transfer + "RWFT" + UETR), so the
 payment is tied to the invoice on chain. --plain sends a bare 68-byte transfer instead (no reference).
---amount defaults to what the ledger still has open on the invoice.`;
+--amount defaults to what the ledger still has open on the invoice.
+The printed \`cast send\` carries \`--from <payer>\`: cast refuses to send if the keystore behind --account (or the
+other signer flags) is not that wallet. A ledger with several payers needs --payer to say which one pays.
+It prints nothing at all from a workspace that fails the engine's consistency rules (an edited or damaged file).`;
+
+/** The wallet that must send the payment: the ledger's only payer, or the one named with --payer (it must be a payer of this ledger). */
+export function pickPayer(payers: Address[], flag: string | undefined): Address {
+  if (flag !== undefined) {
+    const hit = payers.find((p) => p.toLowerCase() === flag.toLowerCase());
+    if (!hit) throw new CliError(`${clean(flag)} is not a payer of this ledger. Its payers: ${payers.map(checksum).join(", ")}.`, { code: "unknown_payer" });
+    return hit;
+  }
+  if (payers.length === 1) return payers[0] as Address;
+  throw new CliError(`this ledger has ${payers.length} payers (${payers.map(checksum).join(", ")}); say which one pays with --payer <address>.`, { code: "payer_required" });
+}
 
 export async function pay(args: string[], ctx: Ctx): Promise<number> {
   const { values, positionals } = parse(
     args,
-    { ...CAST_OPTIONS, amount: { type: "string" }, plain: { type: "boolean" }, "invoice-key": { type: "string" }, "msg-id": { type: "string" }, "pmt-inf-id": { type: "string" } },
+    { ...CAST_OPTIONS, amount: { type: "string" }, payer: { type: "string" }, plain: { type: "boolean" }, "invoice-key": { type: "string" }, "msg-id": { type: "string" }, "pmt-inf-id": { type: "string" } },
     { min: 0, max: 1, names: "<endToEndId>" },
   );
   if (values.help) {
     ctx.say(PAY_USAGE);
     return 0;
   }
-  const state = readWorkspace(ctx.ledgerFile);
-  const cfg = getConfig(state);
+  const { state, cfg } = await loadSound(ctx, "pay");
+  const sender = pickPayer(cfg.ledger.payers, values.payer);
   const ins = pickInvoice(state, values, positionals[0]);
   const view = summarize(state).invoices.find((i) => i.invoiceKey === ins.invoiceKey);
   const labels = invoiceLabels(state);
@@ -64,7 +78,7 @@ export async function pay(args: string[], ctx: Ctx): Promise<number> {
     );
   }
 
-  const cast = castSendRaw(QUSDC, calldata, { rpcUrl: printedRpc(values.rpc), signer: signerFlags({ castSigner: values["cast-signer"], account: values.account }), legacy: values.legacy === true });
+  const cast = castSendRaw(QUSDC, calldata, { rpcUrl: printedRpc(values.rpc), from: sender, signer: signerFlags({ castSigner: values["cast-signer"], account: values.account }), legacy: values.legacy === true });
   if (ctx.json) {
     ctx.emit({
       ok: true,
@@ -77,6 +91,7 @@ export async function pay(args: string[], ctx: Ctx): Promise<number> {
       calldata,
       calldataBytes: bytes,
       payers: cfg.ledger.payers,
+      from: sender,
       castCommand: cast,
       warnings,
     });
@@ -93,7 +108,7 @@ export async function pay(args: string[], ctx: Ctx): Promise<number> {
   );
   ctx.say(`  calldata   ${calldata}   (${bytes} bytes)`);
   for (const w of warnings) ctx.say(`  note: ${w}`);
-  ctx.say(`Send it yourself from a ledger payer (${cfg.ledger.payers.map(checksum).join(", ")}). RemitWeft never sends anything. This spends QUSDC and gas:`);
+  ctx.say(`Send it yourself FROM ${checksum(sender)}${cfg.ledger.payers.length > 1 ? " (one of this ledger's payers)" : " (this ledger's payer)"}. The command carries --from ${checksum(sender)}, so cast refuses to send from any other wallet. RemitWeft never sends anything. This spends QUSDC and gas:`);
   ctx.say(`  ${cast}`);
   ctx.say("When it has 2 confirmations, record it: remitweft event add <txHash>");
   return 0;

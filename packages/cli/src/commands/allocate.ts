@@ -9,18 +9,22 @@ import { allocationMessageFor, parseAllocationRequest, signedAllocationFrom, typ
 import { explainReject } from "../explain.js";
 import { checksum, shortAddr, shortTx } from "../format.js";
 import { invoiceLabels, pickInvoice, resolveKnownEvent } from "../resolve.js";
-import { clean, pathArg } from "../shell.js";
+import { clean, hex, pathArg } from "../shell.js";
+import { loadSound, registryLabel, registryNote } from "../guard.js";
 import { readWorkspace, writeTextAtomic, writeWorkspace } from "../workspace.js";
 
 export const ALLOCATE_USAGE = `remitweft allocate request (--invoice <endToEndId> | --invoice-key <0x…32 bytes>) --event <txHash>:<logIndex> --amount <QUSDC> [--out req.json]
                            [--msg-id <id>] [--pmt-inf-id <id>] [--account <keystore> | --cast-signer "<cast flags>"]
-remitweft allocate add --request req.json --signature <0x 65-byte hex> [--signer <addr>]
+remitweft allocate add --request req.json --digest <0x 32-byte hex> --signature <0x 65-byte hex> [--signer <addr>]
 remitweft allocate remove (--invoice <endToEndId> | --invoice-key <0x…32 bytes>) --event <txHash>[:<logIndex>] [--msg-id <id>] [--pmt-inf-id <id>]
 
 A transfer with no reference can only settle an invoice if an authorized signer says so. \`request\` checks the
 caps first (plain rejection if it cannot work), then writes the EIP-712 typed data (exactly what eth_signTypedData_v4
-and \`cast wallet sign --data\` take) and prints the signing command. Signing moves no money and costs no gas.
-\`add\` turns the returned signature into a SIGNER allocation, re-checked by the engine.
+and \`cast wallet sign --data\` take), prints what it says in words together with its DIGEST, and prints the signing
+command with the typed data INLINE (what is signed is the text printed, not a file that could be swapped).
+Signing moves no money and costs no gas.
+\`add\` turns the returned signature into a SIGNER allocation, re-checked by the engine. It requires the digest
+\`request\` printed (--digest) and recomputes it from the request file: a file that was changed since is refused.
 \`remove\` withdraws a signed allocation from the draft (for example one that status shows as displaced because the
 payment carries another invoice's reference). Only signed allocations can be withdrawn: a CHAIN reference is derived
 from the payment's own calldata. A report that is already anchored is unaffected; the next one will not contain it.`;
@@ -50,7 +54,7 @@ async function request(args: string[], ctx: Ctx): Promise<number> {
     return 0;
   }
   for (const k of ["event", "amount"] as const) if (values[k] === undefined) throw new UsageError(`--${k} is required`);
-  const state = readWorkspace(ctx.ledgerFile);
+  const { state } = await loadSound(ctx, "allocate request");
   const ins = pickInvoice(state, values);
   const ev = resolveKnownEvent(state, values.event);
   let amount: bigint;
@@ -70,8 +74,9 @@ async function request(args: string[], ctx: Ctx): Promise<number> {
   const typed = typedDataFor(state.cfg.verifier, m);
   const out = (values.out as string | undefined) ?? "allocation-request.json";
   // build (and so validate) every printed command BEFORE anything is written
-  const signCmd = castSignTypedData(out, signerFlags({ castSigner: values["cast-signer"], account: values.account }));
-  const addCmd = `remitweft allocate add --request ${pathArg(out)} --signature <the 0x… printed above>`;
+  const digest = allocationDigest(state.cfg.verifier, m);
+  const signCmd = castSignTypedData(JSON.stringify(typed), signerFlags({ castSigner: values["cast-signer"], account: values.account }));
+  const addCmd = `remitweft allocate add --request ${pathArg(out)} --digest ${hex(digest, 32, "the digest")} --signature <the 0x… printed above>`;
   writeTextAtomic(resolve(ctx.deps.cwd, out), JSON.stringify(typed, null, 2) + "\n");
 
   const label = invoiceLabels(state).get(ins.invoiceKey) ?? clean(ins.endToEndId);
@@ -79,28 +84,32 @@ async function request(args: string[], ctx: Ctx): Promise<number> {
   const iv = view.invoices.find((i) => i.invoiceKey === ins.invoiceKey);
   const evv = view.events.find((e) => e.txHash === ev.txHash && e.logIndex === ev.logIndex);
   const after = BigInt(iv?.allocated ?? "0") + amount >= BigInt(ins.amount) ? "settled" : "partial";
-  const digest = allocationDigest(state.cfg.verifier, m);
   if (ctx.json) {
-    ctx.emit({ ok: true, file: resolve(ctx.deps.cwd, out), invoice: label, event: `${ev.txHash}:${ev.logIndex}`, amount: amount.toString(), invoiceAfter: after, digest, signers: state.cfg.ledger.signers, signCommand: signCmd, typedData: typed });
+    ctx.emit({
+      ok: true, file: resolve(ctx.deps.cwd, out), invoice: label, event: `${ev.txHash}:${ev.logIndex}`, amount: amount.toString(), invoiceAfter: after, digest, signers: state.cfg.ledger.signers,
+      verifier: state.cfg.verifier, verifierPinned: registryNote(ctx, state.cfg).pinned, verifierNote: registryNote(ctx, state.cfg).text, signCommand: signCmd, addCommand: addCmd, typedData: typed,
+    });
     return 0;
   }
   ctx.say(`Allocation request written: ${clean(out)}`);
   ctx.say(`  allocate  ${formatQusdc(amount)} QUSDC of transfer ${shortTx(ev.txHash, ev.logIndex)}${evv ? ` (${shortAddr(evv.from)} -> ${shortAddr(evv.to)}, ${formatQusdc(evv.value)} moved, ${formatQusdc(evv.remaining)} unallocated)` : ""}`);
   ctx.say(`  to        ${label} (${clean(ins.creditorName)}, due ${formatQusdc(ins.amount)}); it would be ${after}`);
-  ctx.say(`  binds     ledger ${state.cfg.ledger.id}, chain 1990, verifier ${checksum(state.cfg.verifier)}, digest ${digest}`);
-  ctx.say(`Sign it with an authorized signer (${state.cfg.ledger.signers.map(checksum).join(", ")}). Signing moves no money and costs no gas:`);
+  ctx.say(`  binds     ledger ${state.cfg.ledger.id}, chain 1990, verifier ${registryLabel(ctx, state.cfg)}`);
+  ctx.say(`  digest    ${digest}   (what the signer signs; \`allocate add\` will not accept a request that does not hash to this)`);
+  ctx.say(`Sign it with an authorized signer (${state.cfg.ledger.signers.map(checksum).join(", ")}). The typed data is inline in the command, so what is signed is exactly the request above. Signing moves no money and costs no gas:`);
   ctx.say(`  ${signCmd}`);
   ctx.say(`Then: ${addCmd}`);
   return 0;
 }
 
 async function add(args: string[], ctx: Ctx): Promise<number> {
-  const { values } = parse(args, { request: { type: "string" }, signature: { type: "string" }, signer: { type: "string" } }, { min: 0, max: 0, names: "" });
+  const { values } = parse(args, { request: { type: "string" }, digest: { type: "string" }, signature: { type: "string" }, signer: { type: "string" } }, { min: 0, max: 0, names: "" });
   if (values.help) {
     ctx.say(ALLOCATE_USAGE);
     return 0;
   }
-  for (const k of ["request", "signature"] as const) if (values[k] === undefined) throw new UsageError(`--${k} is required`);
+  for (const k of ["request", "digest", "signature"] as const) if (values[k] === undefined) throw new UsageError(k === "digest" ? "--digest is required: the digest `allocate request` printed (it proves the request file is the one you were shown)" : `--${k} is required`);
+  if (!/^0x[0-9a-fA-F]{64}$/.test(values.digest)) throw new UsageError("--digest must be 0x followed by 64 hex digits (the digest `allocate request` printed)");
   const sigText = (values.signature as string).trim();
   if (!SIGNATURE.test(sigText)) throw new CliError("the signature must be 65 bytes of hex (0x followed by 130 hex digits), as printed by `cast wallet sign`.", { code: "bad_signature" });
   const signature = sigText.toLowerCase() as Hex;
@@ -114,6 +123,13 @@ async function add(args: string[], ctx: Ctx): Promise<number> {
     throw new CliError(`cannot read the request file ${file}: ${(e as NodeJS.ErrnoException).code ?? "not valid JSON"}`, { code: "unreadable" });
   }
   const m = parseAllocationRequest(json, state);
+  const digest = allocationDigest(state.cfg.verifier, m);
+  if (digest.toLowerCase() !== (values.digest as string).toLowerCase()) {
+    throw new CliError(
+      `the request file is not the request you were shown: it hashes to ${digest}, but the digest \`allocate request\` printed (and you passed) is ${(values.digest as string).toLowerCase()}. The file was changed after it was written, so nothing was recorded. Run \`allocate request\` again.`,
+      { code: "request_changed" },
+    );
+  }
 
   let signer: Address;
   if (values.signer !== undefined) {

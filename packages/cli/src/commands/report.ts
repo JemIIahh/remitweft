@@ -1,16 +1,18 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { checkReportRules, getConfig, hashReport, serializeReport, summarize, toReport, type Hex32 } from "@remitweft/core";
+import { hashReport, serializeReport, summarize, toReport, type Hex32 } from "@remitweft/core";
 import { ChainError } from "@remitweft/chain";
 import { CAST_OPTIONS, listOption, parse } from "../args.js";
 import { castCall, castSendCall, printedRpc, signerFlags } from "../castcmd.js";
+import { notConfirmed, recheckEvents } from "../chaincheck.js";
 import { CliError, UsageError, type Ctx } from "../context.js";
 import { explainChainFailure } from "../explain.js";
 import { checksum, plural } from "../format.js";
 import { clean, pathArg } from "../shell.js";
 import { allBoundHere, bindingProblems, readPayerBindings } from "../payers.js";
 import { invoiceLabels } from "../resolve.js";
-import { ZERO_HASH, readWorkspace, writeTextAtomic } from "../workspace.js";
+import { loadSound, registryLabel, registryNote } from "../guard.js";
+import { ZERO_HASH, writeTextAtomic } from "../workspace.js";
 
 export const REPORT_USAGE = `remitweft report build [--out report.json] [--rpc <url>...] [--seq <n> --prev <hash>] [--nonce <hex32>] [--force] [--allow-unbound]
                       [--account <keystore> | --cast-signer "<cast flags>"] [--legacy]
@@ -19,6 +21,9 @@ Builds the disclosed report from the ledger and prints its hash and the \`cast s
 seq and the previous hash are read from the ReportAnchor contract (latestSeq + 1, and the hash anchored at
 latestSeq); if the chain cannot be read the command refuses unless you pass --seq (and --prev when seq > 1) yourself.
 report.json holds exactly the bytes whose keccak256 is the hash (canonical JSON, no trailing newline).
+It refuses on a workspace that fails the engine's consistency rules (an edited or damaged file), and unless EVERY transfer
+the ledger cites has just been re-read from QIE by transaction hash and matches the workspace field by field: the
+workspace is a cache, the chain is the fact. The printed \`cast send\` carries \`--from <ledger owner>\`.
 It refuses unless every payer wallet has bound itself to this ledger on the ReportAnchor (\`remitweft payer bind\`):
 the verifier rejects a report with an unbound payer (payer_not_bound). --allow-unbound builds it anyway, with a loud
 warning (for a rehearsal you will not anchor).`;
@@ -42,19 +47,25 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
     return 0;
   }
 
-  const state = readWorkspace(ctx.ledgerFile);
-  const cfg = getConfig(state);
+  // 1. nothing that fails the engine's own report rules (or names another registry than the one pinned) may be anchored
+  const { state, cfg } = await loadSound(ctx, "report build");
 
-  // 1. nothing that fails the engine's own report rules may be anchored
-  const draft = toReport(state, { seq: 1, prevReportHash: null, nonce: ZERO_HASH, createdAt: "1970-01-01T00:00:00.000Z" });
-  const rules = await checkReportRules(draft);
-  if (!rules.ok) {
-    throw new CliError(`this ledger fails its own consistency rules, so it will not be anchored:\n${rules.failures.map((f) => `  - ${f.code}: ${clean(f.message)}`).join("\n")}`, { code: "rules_failed" });
-  }
-
-  // 2. every payer wallet must have bound itself to this ledger on the contract, or the verifier will reject the report
+  // 2. the workspace is a cache: every transfer the report would cite is re-read from the chain, field by field
   const rpcs = listOption(values.rpc);
   const reader = ctx.deps.makeReader(rpcs.length > 0 ? rpcs : undefined);
+  const eventChecks = await recheckEvents(reader, state);
+  const unconfirmed = notConfirmed(eventChecks);
+  if (unconfirmed.length > 0) {
+    throw new CliError(
+      `the chain does not confirm every transfer this ledger cites, so no report was written and no anchor command was printed:\n${unconfirmed.map((c) => `  - ${c.message}`).join("\n")}\n` +
+        (unconfirmed.every((c) => c.state === "unreadable")
+          ? "The RPCs could not be read; nothing is proven either way. Try again, or give another --rpc."
+          : "A transfer the chain does not show, or shows differently, cannot be part of an anchored report. The workspace was edited, or the chain changed (a reorg?): investigate before continuing."),
+      { code: "events_not_confirmed" },
+    );
+  }
+
+  // 3. every payer wallet must have bound itself to this ledger on the contract, or the verifier will reject the report
   const bindings = await readPayerBindings(reader, cfg);
   const unboundWarnings = allBoundHere(bindings) ? [] : bindingProblems(bindings);
   if (unboundWarnings.length > 0 && values["allow-unbound"] !== true) {
@@ -64,7 +75,7 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
     );
   }
 
-  // 3. where in the anchor chain does this report go?
+  // 4. where in the anchor chain does this report go?
   let seq: number;
   let prev: Hex32 | null;
   let seqSource: string;
@@ -103,7 +114,7 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
     }
   }
 
-  // 4. build, hash, write
+  // 5. build, hash, write
   const nonce = ((values.nonce as string | undefined) ?? ctx.deps.randomHex32()).toLowerCase() as Hex32;
   if (!HEX32.test(nonce)) throw new UsageError("--nonce must be 32 bytes of hex");
   const built = toReport(state, { seq, prevReportHash: prev, nonce, createdAt: ctx.deps.now().toISOString() });
@@ -115,7 +126,7 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
     throw new CliError(`${clean(out)} already exists. Use another --out, or --force to overwrite it (do not overwrite a report you have already disclosed or anchored).`, { code: "exists" });
   }
   // build (and so validate) every printed command BEFORE anything is written
-  const env = { rpcUrl: printedRpc(listOption(values.rpc)), signer: signerFlags({ castSigner: values["cast-signer"], account: values.account }), legacy: values.legacy === true };
+  const env = { rpcUrl: printedRpc(listOption(values.rpc)), from: cfg.ledger.owner, signer: signerFlags({ castSigner: values["cast-signer"], account: values.account }), legacy: values.legacy === true };
   const anchorCmd = castSendCall(cfg.verifier, "anchor(bytes32,bytes32,uint64)", [cfg.ledger.salt, hash, String(seq)], env);
   const readBack = castCall(cfg.verifier, "anchorOf(bytes32,uint64)(bytes32)", [cfg.ledger.id, String(seq)], env.rpcUrl);
   const verifyCmd = `pnpm verify ${pathArg(out)}`;
@@ -128,7 +139,7 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
   if (ctx.json) {
     ctx.emit({
       ok: true, file: outPath, hash, seq, prevReportHash: prev, nonce, mode: cfg.mode, ledgerId: cfg.ledger.id, salt: cfg.ledger.salt, verifier: cfg.verifier, owner: cfg.ledger.owner,
-      seqSource, payerBindings: bindings, payerWarnings: unboundWarnings, invoices: statuses, anchorCommand: anchorCmd, readBackCommand: readBack, verifyCommand: verifyCmd,
+      seqSource, verifierPinned: registryNote(ctx, cfg).pinned, verifierNote: registryNote(ctx, cfg).text, eventsReRead: eventChecks.length, from: cfg.ledger.owner, payerBindings: bindings, payerWarnings: unboundWarnings, invoices: statuses, anchorCommand: anchorCmd, readBackCommand: readBack, verifyCommand: verifyCmd,
     });
     return 0;
   }
@@ -136,6 +147,8 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
   ctx.say(`  hash      ${hash}   (keccak256 of the file's exact bytes)`);
   ctx.say(`  seq       ${seq}   ${seqSource}`);
   ctx.say(`  prev      ${prev ?? "none (first report in this ledger)"}`);
+  ctx.say(`  registry  ${registryLabel(ctx, cfg)}`);
+  ctx.say(`  chain     ${eventChecks.length === 0 ? "no transfers are cited" : `${plural(eventChecks.length, "cited transfer")} re-read from QIE by transaction hash just now; every field matches the workspace`}`);
   ctx.say(`  contents  ${plural(view.invoices.length, "invoice")}, ${plural(view.events.length, "transfer")}, ${plural(built.allocations.length, "signed allocation")}, ${plural(built.references.length, "chain reference")}`);
   ctx.say(`  invoices  ${statuses.join(", ") || "none"}`);
   if (cfg.mode === "local-fixture") ctx.say("LOCAL FIXTURE MODE: this report is a rehearsal and is labeled so.");
@@ -143,7 +156,7 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
     ctx.say("WARNING (--allow-unbound): the verifier will reject this report: payer_not_bound.");
     for (const w of unboundWarnings) ctx.say(`  - ${w}`);
   }
-  ctx.say(`Anchor it from the ledger owner ${checksum(cfg.ledger.owner)} (the ledger id is derived from the sender, so any other account writes to a different ledger). This spends gas:`);
+  ctx.say(`Anchor it FROM the ledger owner ${checksum(cfg.ledger.owner)} (the ledger id is derived from the sender, so any other account writes to a different ledger). The command carries --from ${checksum(cfg.ledger.owner)}, so cast refuses any other wallet. This spends gas:`);
   ctx.say(`  ${anchorCmd}`);
   ctx.say(`After 2 confirmations, read it back (must print ${hash}):`);
   ctx.say(`  ${readBack}`);

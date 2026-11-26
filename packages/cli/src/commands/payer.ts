@@ -1,10 +1,10 @@
-import { getConfig, type Address } from "@remitweft/core";
+import { type Address } from "@remitweft/core";
 import { CAST_OPTIONS, listOption, parse } from "../args.js";
 import { castCall, castSendCall, printedRpc, signerFlags } from "../castcmd.js";
 import { CliError, UsageError, type Ctx } from "../context.js";
 import { checksum } from "../format.js";
 import { allBoundHere, bindingLabel, readPayerBindings } from "../payers.js";
-import { readWorkspace } from "../workspace.js";
+import { loadSound, registryLabel, registryNote } from "../guard.js";
 
 export const PAYER_USAGE = `remitweft payer bind   [--payer <addr>] [--rpc <url>] [--account <keystore> | --cast-signer "<cast flags>"] [--legacy]
 remitweft payer status [--rpc <url>...]
@@ -13,7 +13,8 @@ A wallet counts as a payer of this ledger only if THE WALLET ITSELF binds itself
 contract, with bindPayer(ledgerId). The verifier rejects a report whose payers are not bound (payer_not_bound).
   bind    prints the exact \`cast send\` for each payer of the ledger (or just --payer). It never sends anything.
           The binding is PERMANENT and exclusive: one wallet belongs to exactly one ledger, forever, and only that
-          wallet can make the call, so send each printed command from the wallet it names.
+          wallet can make the call. Each printed command carries \`--from <that payer>\`, so cast refuses to send it
+          with the keystore of any other wallet (which would bind the WRONG wallet, permanently).
   status  reads the binding of every payer from the chain: bound to this ledger / bound to another ledger / not bound.
           Exit code 0 only when every payer is bound to this ledger.`;
 
@@ -34,8 +35,7 @@ async function bind(args: string[], ctx: Ctx): Promise<number> {
     ctx.say(PAYER_USAGE);
     return 0;
   }
-  const state = readWorkspace(ctx.ledgerFile);
-  const cfg = getConfig(state);
+  const { cfg } = await loadSound(ctx, "payer bind");
   let payers: Address[] = cfg.ledger.payers;
   if (values.payer !== undefined) {
     const want = (values.payer as string).toLowerCase();
@@ -44,18 +44,18 @@ async function bind(args: string[], ctx: Ctx): Promise<number> {
     payers = [hit];
   }
   const env = { rpcUrl: printedRpc(listOption(values.rpc)), signer: signerFlags({ castSigner: values["cast-signer"], account: values.account }), legacy: values.legacy === true };
-  const commands = payers.map((p) => ({ payer: p, castCommand: castSendCall(cfg.verifier, "bindPayer(bytes32)", [cfg.ledger.id], env) }));
+  const commands = payers.map((p) => ({ payer: p, from: p, castCommand: castSendCall(cfg.verifier, "bindPayer(bytes32)", [cfg.ledger.id], { ...env, from: p }) }));
   const checks = payers.map((p) => castCall(cfg.verifier, "ledgerOfPayer(address)(bytes32)", [p], env.rpcUrl));
 
   if (ctx.json) {
-    ctx.emit({ ok: true, ledgerId: cfg.ledger.id, verifier: cfg.verifier, permanent: true, commands, readBackCommands: checks });
+    ctx.emit({ ok: true, ledgerId: cfg.ledger.id, verifier: cfg.verifier, verifierPinned: registryNote(ctx, cfg).pinned, verifierNote: registryNote(ctx, cfg).text, permanent: true, commands, readBackCommands: checks });
     return 0;
   }
-  ctx.say(`Bind ${payers.length === 1 ? "this payer" : `these ${payers.length} payers`} to ledger ${cfg.ledger.id} on the ReportAnchor ${checksum(cfg.verifier)}.`);
+  ctx.say(`Bind ${payers.length === 1 ? "this payer" : `these ${payers.length} payers`} to ledger ${cfg.ledger.id} on the ReportAnchor ${registryLabel(ctx, cfg)}.`);
   ctx.say("PERMANENT: once a wallet is bound it can never belong to any other ledger and the binding cannot be undone. Only the wallet itself can make this call.");
   for (const c of commands) {
     ctx.say();
-    ctx.say(`Send it FROM ${checksum(c.payer)} (use that wallet's keystore). This spends gas, no QUSDC:`);
+    ctx.say(`Send it FROM ${checksum(c.payer)} (use that wallet's keystore; the command carries --from ${checksum(c.payer)}, so cast refuses any other wallet). This spends gas, no QUSDC:`);
     ctx.say(`  ${c.castCommand}`);
   }
   ctx.say();
@@ -71,18 +71,17 @@ async function statusCmd(args: string[], ctx: Ctx): Promise<number> {
     ctx.say(PAYER_USAGE);
     return 0;
   }
-  const state = readWorkspace(ctx.ledgerFile);
-  const cfg = getConfig(state);
+  const { cfg } = await loadSound(ctx, "payer status");
   const rpcs = listOption(values.rpc);
   const reader = ctx.deps.makeReader(rpcs.length > 0 ? rpcs : undefined);
   const bindings = await readPayerBindings(reader, cfg);
   const ok = allBoundHere(bindings);
 
   if (ctx.json) {
-    ctx.emit({ ok, ledgerId: cfg.ledger.id, verifier: cfg.verifier, payers: bindings });
+    ctx.emit({ ok, ledgerId: cfg.ledger.id, verifier: cfg.verifier, verifierPinned: registryNote(ctx, cfg).pinned, verifierNote: registryNote(ctx, cfg).text, payers: bindings });
     return ok ? 0 : 1;
   }
-  ctx.say(`Payer bindings for ledger ${cfg.ledger.id} (ReportAnchor ${checksum(cfg.verifier)})`);
+  ctx.say(`Payer bindings for ledger ${cfg.ledger.id} (ReportAnchor ${registryLabel(ctx, cfg)})`);
   for (const b of bindings) {
     const at = b.atBlock === undefined ? "" : `   [block ${b.atBlock}, ${b.sources} ${b.sources === 1 ? "RPC" : "RPCs, which agree"}]`;
     ctx.say(`  ${checksum(b.payer)}  ${bindingLabel(b)}${at}`);

@@ -12,7 +12,7 @@ import { displacedNotes } from "../src/commands/status.js";
 import { parseAllocationRequest, signedAllocationFrom } from "../src/allocation.js";
 import { serializeWorkspace } from "../src/workspace.js";
 import { explainImportConflict } from "../src/explain.js";
-import { ONE_P, PAYER, SUPPLIER, TWO_EQUAL, UETR_P, makeEnv, painXml, txh, usdc, type Env } from "./helpers.js";
+import { ONE_P, PAYER, SUPPLIER, TWO_EQUAL, UETR_P, digestOfRequest, makeEnv, painXml, txh, usdc, type Env } from "./helpers.js";
 
 const signJson = (file: string): Promise<Hex> => {
   const j = JSON.parse(file);
@@ -96,7 +96,7 @@ describe("allocate remove", () => {
     await env.run(["event", "add", txh("ref1")]);
     await env.run(["allocate", "request", "--invoice", "INV-A", "--event", `${txh("ref1")}:0`, "--amount", "2.50", "--out", "a.json"]);
     const sig = await signJson(env.read("a.json"));
-    const add = await env.run(["allocate", "add", "--request", "a.json", "--signature", sig]);
+    const add = await env.run(["allocate", "add", "--request", "a.json", "--digest", digestOfRequest(env.read("a.json")), "--signature", sig]);
     expect(add.code, add.err).toBe(0);
     return env;
   }
@@ -185,8 +185,8 @@ describe("over_cap: a signature that does not fit and has no reference behind it
     }
     const sigA = await signJson(env.read("a.json"));
     const sigB = await signJson(env.read("b.json"));
-    expect((await env.run(["allocate", "add", "--request", "a.json", "--signature", sigA])).code).toBe(0);
-    const refused = await env.run(["allocate", "add", "--request", "b.json", "--signature", sigB]);
+    expect((await env.run(["allocate", "add", "--request", "a.json", "--digest", digestOfRequest(env.read("a.json")), "--signature", sigA])).code).toBe(0);
+    const refused = await env.run(["allocate", "add", "--request", "b.json", "--digest", digestOfRequest(env.read("b.json")), "--signature", sigB]);
     expect(refused.code).toBe(1);
     expect(refused.err).toContain("event_overallocated"); // the CLI never records it ...
     // ... so write it into the workspace file directly, in the engine's own canonical form

@@ -6,7 +6,7 @@ import { getAddress, keccak256, toBytes } from "viem";
 import { ChainError, syntheticFixture, syntheticTx } from "@remitweft/chain";
 import { accounts } from "@remitweft/core/testkit";
 import { checkReportRules, hashReport, parseReport, serializeReport, type Hex32 } from "@remitweft/core";
-import { cliReader, makeEnv, txh, usdc, PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, TWO_EQUAL, ONE_P, UETR_P, type Env } from "./helpers.js";
+import { cliReader, digestOfRequest, makeEnv, txh, usdc, PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, TWO_EQUAL, ONE_P, UETR_P, type Env } from "./helpers.js";
 
 const H1 = keccak256(toBytes("report one")) as Hex32;
 const H2 = keccak256(toBytes("report two")) as Hex32;
@@ -40,7 +40,7 @@ async function built(anchors?: { latestSeq: number; hashes: Record<string, Hex32
   await env.run(["allocate", "request", "--invoice", "INV-A", "--event", `${txh("plain")}:0`, "--amount", "5", "--out", "a.json"]);
   const j = JSON.parse(env.read("a.json"));
   const sig = await accounts.treasury.signTypedData({ domain: j.domain, types: j.types, primaryType: j.primaryType, message: { ...j.message, amount: BigInt(j.message.amount) } });
-  expect((await env.run(["allocate", "add", "--request", "a.json", "--signature", sig])).code).toBe(0);
+  expect((await env.run(["allocate", "add", "--request", "a.json", "--digest", digestOfRequest(env.read("a.json")), "--signature", sig])).code).toBe(0);
   return { env, ledgerId };
 }
 
@@ -64,7 +64,7 @@ describe("report build", () => {
     expect(rep.events).toHaveLength(3);
     // the exact anchor command, salt first
     expect(j.anchorCommand).toBe(
-      `cast send ${getAddress(TEST_VERIFIER)} "anchor(bytes32,bytes32,uint64)" ${rep.ledger.salt} ${j.hash} 1 --rpc-url https://rpc1mainnet.qie.digital --account <keystore>`,
+      `cast send ${getAddress(TEST_VERIFIER)} "anchor(bytes32,bytes32,uint64)" ${rep.ledger.salt} ${j.hash} 1 --rpc-url https://rpc1mainnet.qie.digital --from ${getAddress(TREASURY)} --account <keystore>`,
     );
     expect(j.readBackCommand).toContain(`cast call ${getAddress(TEST_VERIFIER)} "anchorOf(bytes32,uint64)(bytes32)" ${ledgerId} 1`);
     expect(j.invoices).toEqual(["INV-A settled", "INV-B outstanding", "INV-P settled"]);
@@ -98,7 +98,7 @@ describe("report build", () => {
     await b.run(["allocate", "request", "--invoice", "INV-A", "--event", `${txh("plain")}:0`, "--amount", "5", "--out", "a.json"]);
     const j = JSON.parse(b.read("a.json"));
     const sig = await accounts.treasury.signTypedData({ domain: j.domain, types: j.types, primaryType: j.primaryType, message: { ...j.message, amount: BigInt(j.message.amount) } });
-    await b.run(["allocate", "add", "--request", "a.json", "--signature", sig]);
+    await b.run(["allocate", "add", "--request", "a.json", "--digest", digestOfRequest(b.read("a.json")), "--signature", sig]);
     const x = (await a.env.run(["report", "build", "--nonce", NONCE, "--out", "x.json", "--json"])).json();
     const y = (await b.run(["report", "build", "--nonce", NONCE, "--out", "y.json", "--json"])).json();
     expect(y.hash).toBe(x.hash);
@@ -131,7 +131,7 @@ describe("report build", () => {
 
   it("refuses when the chain cannot be read, unless --seq (and --prev) are given", async () => {
     const { env } = await built();
-    const base = cliReader(syntheticFixture({ headBlock: 1000, transactions: [] }));
+    const base = cliReader(syntheticFixture({ headBlock: 1000, transactions: txs() })); // the cited transfers still read fine; only the anchor chain does not
     env.setReader({ ...base, readLatestSeq: async () => { throw new ChainError("rpc_unavailable", "both RPCs timed out"); } });
     const r = await env.run(["report", "build", "--out", "r.json"]);
     expect(r.code).toBe(1);
@@ -181,7 +181,7 @@ describe("report build", () => {
     env.write("remitweft.ledger.json", JSON.stringify(f));
     const r = await env.run(["report", "build"]);
     expect(r.code).toBe(1);
-    expect(r.err).toContain("fails its own consistency rules");
+    expect(r.err).toContain("fails the engine's own consistency rules");
     expect(r.err).toMatch(/bad_signature|wrong_ledger|digest|overallocated/);
     const s = await env.run(["status"]);
     expect(s.code).toBe(1);
@@ -191,8 +191,9 @@ describe("report build", () => {
   it("prints the signer's responsibility (the owner anchors) and the operator's signer flags", async () => {
     const { env } = await built();
     const r = await env.run(["report", "build", "--account", "qie-treasury", "--legacy", "--rpc", "http://127.0.0.1:8545"]);
-    expect(r.out).toContain(`Anchor it from the ledger owner ${getAddress(TREASURY)}`);
-    expect(r.out).toMatch(/--rpc-url http:\/\/127\.0\.0\.1:8545 --account qie-treasury --legacy/);
+    expect(r.out).toContain(`Anchor it FROM the ledger owner ${getAddress(TREASURY)}`);
+    expect(r.out).toContain(`--from ${getAddress(TREASURY)}`);
+    expect(r.out).toMatch(/--rpc-url http:\/\/127\.0\.0\.1:8545 --from 0x[0-9a-fA-F]{40} --account qie-treasury --legacy/);
     expect(r.out).toContain("This spends gas");
     expect(r.out).toContain("LOCAL FIXTURE MODE");
     expect(r.out).toContain("pnpm verify report.json");

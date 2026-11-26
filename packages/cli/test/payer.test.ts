@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { getAddress } from "viem";
 import { syntheticFixture } from "@remitweft/chain";
 import { ledgerIdOf, type Address, type Hex32 } from "@remitweft/core";
 import { PAYER, TEST_VERIFIER, TREASURY, TWO_EQUAL, STD_LEDGER_ID, cliReader, defaultPayerLedger, makeEnv, type Env, type PayerLedgerFn } from "./helpers.js";
@@ -28,9 +29,14 @@ describe("payer bind (prints, never sends)", () => {
     const lines = r.out.split("\n").filter((l) => l.startsWith("  cast send"));
     expect(lines).toHaveLength(2);
     for (const l of lines) {
-      expect(l).toMatch(new RegExp(`^  cast send 0x[0-9a-fA-F]{40} "bindPayer\\(bytes32\\)" ${STD_LEDGER_ID} --rpc-url http://127\\.0\\.0\\.1:8545 --account qie-treasury$`));
+      expect(l).toMatch(new RegExp(`^  cast send 0x[0-9a-fA-F]{40} "bindPayer\\(bytes32\\)" ${STD_LEDGER_ID} --rpc-url http://127\\.0\\.0\\.1:8545 --from 0x[0-9a-fA-F]{40} --account qie-treasury$`));
       expect(l.split(" ")[4]!.toLowerCase()).toBe(TEST_VERIFIER.toLowerCase());
     }
+    // F2: each command names the payer that must send it (--from), the two commands differ, and the text above each names the same wallet
+    const froms = lines.map((l) => /--from (0x[0-9a-fA-F]{40})/.exec(l)![1]!);
+    expect(new Set(froms.map((f) => f.toLowerCase())).size).toBe(2);
+    expect(froms.map((f) => f.toLowerCase()).sort()).toEqual([PAYER.toLowerCase(), SECOND.toLowerCase()].sort());
+    for (const f of froms) expect(r.out).toContain(`Send it FROM ${f} (`);
     expect(r.out).toContain(`FROM 0x`);
     expect(r.out).toContain("PERMANENT");
     expect(r.out).toContain("can never belong to any other ledger");
@@ -57,6 +63,8 @@ describe("payer bind (prints, never sends)", () => {
     expect(j.commands).toHaveLength(2);
     expect(j.commands[0].castCommand).toContain(`"bindPayer(bytes32)" ${STD_LEDGER_ID}`);
     expect(j.commands[0].castCommand).toContain("--account <keystore>");
+    for (const c of j.commands as { from: string; castCommand: string }[]) expect(c.castCommand).toContain(`--from ${getAddress(c.from)} `);
+    expect(j.commands[0].castCommand).not.toBe(j.commands[1].castCommand);
     expect(j.readBackCommands).toHaveLength(2);
     for (const c of j.readBackCommands as string[]) expect(c).toMatch(/^cast call 0x[0-9a-fA-F]{40} "ledgerOfPayer\(address\)\(bytes32\)" 0x[0-9a-fA-F]{40} --rpc-url /);
   });

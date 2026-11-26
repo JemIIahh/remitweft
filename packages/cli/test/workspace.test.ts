@@ -4,7 +4,7 @@ import { syntheticFixture, syntheticTx } from "@remitweft/chain";
 import { checkReportRules, fromReport, ledgerIdOf, parseReport } from "@remitweft/core";
 import { accounts } from "@remitweft/core/testkit";
 import { serializeWorkspace } from "../src/workspace.js";
-import { PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, TWO_EQUAL, ONE_P, makeEnv, txh, usdc } from "./helpers.js";
+import { PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, TWO_EQUAL, ONE_P, digestOfRequest, makeEnv, txh, usdc } from "./helpers.js";
 
 describe("init", () => {
   it("writes a workspace holding a draft remitweft.report/v1 and prints the ledgerId", async () => {
@@ -189,7 +189,7 @@ describe("workspace file", () => {
     await env.run(["allocate", "request", "--invoice", "INV-A", "--event", `${txh("plain")}:0`, "--amount", "5.00", "--out", "a.json"]);
     const j = JSON.parse(env.read("a.json"));
     const sig = await accounts.treasury.signTypedData({ domain: j.domain, types: j.types, primaryType: j.primaryType, message: { ...j.message, amount: BigInt(j.message.amount) } });
-    expect((await env.run(["allocate", "add", "--request", "a.json", "--signature", sig])).code).toBe(0);
+    expect((await env.run(["allocate", "add", "--request", "a.json", "--digest", digestOfRequest(env.read("a.json")), "--signature", sig])).code).toBe(0);
     canonical();
     expect((await env.run(["allocate", "remove", "--invoice", "INV-A", "--event", `${txh("plain")}:0`])).code).toBe(0);
     canonical();

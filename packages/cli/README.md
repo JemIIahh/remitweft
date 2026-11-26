@@ -18,13 +18,13 @@ pnpm --filter remitweft dev -- --help    # run from source with vite-node
 | `init --owner A --payer A... --signer A... [--verifier A] [--salt H] [--mode mainnet\|local-fixture]` | create `./remitweft.ledger.json`; prints the ledger id. `--verifier` defaults to the ReportAnchor pinned in `@remitweft/core` once there is one; until then it is required |
 | `payer bind [--payer A]` / `payer status` | prints the `cast send <ReportAnchor> "bindPayer(bytes32)" <ledgerId>` each payer wallet must send itself (permanent, one wallet = one ledger); reads whether each payer is bound to this ledger, to another, or not at all |
 | `import <pain001.xml> --source sample\|uploaded` | idempotent import; prints added / ignored / conflicts and parser warnings |
-| `pay <endToEndId> \| --invoice-key 0x… [--amount Q] [--plain]` | prints the 88-byte (reference) or 68-byte (plain) calldata and the `cast send` line |
+| `pay <endToEndId> \| --invoice-key 0x… [--amount Q] [--plain] [--payer A]` | prints the 88-byte (reference) or 68-byte (plain) calldata and the `cast send` line, which carries `--from <payer>`; a ledger with several payers needs `--payer` |
 | `event add <txHash>[:<logIndex>] [--rpc URL...]` | reads the transfer from chain (2 confirmations, QUSDC, chain 1990), records it |
-| `status [--rpc URL...] [--offline]` | invoices, transfers, totals, issues; unresolved reads "5.00 received, 5.00 still owed, allocation unresolved"; warns loudly when a payer is not bound to this ledger (`--offline` skips that chain read) and shows a displaced signature with the command that withdraws it |
-| `allocate request (--invoice I \| --invoice-key 0x…) --event T:N --amount Q [--out req.json]` | pre-checks with the engine, writes the EIP-712 typed data, prints the sign command |
-| `allocate add --request req.json --signature 0x... [--signer A]` | records a SIGNER allocation, or prints the plain rejection code |
+| `status [--rpc URL...] [--offline]` | invoices, transfers, totals, issues; unresolved reads "5.00 received, 5.00 still owed, allocation unresolved"; re-reads every recorded transfer from the chain and shows an invoice whose evidence the chain does not confirm as `unverified`, never `settled`; heads the output with the failures when the workspace fails the engine's rules; warns loudly when a payer is not bound to this ledger; shows a displaced signature with the command that withdraws it. `--offline` skips every chain read and says the transfers were NOT re-read |
+| `allocate request (--invoice I \| --invoice-key 0x…) --event T:N --amount Q [--out req.json]` | pre-checks with the engine, writes the EIP-712 typed data, prints what it says in words with its **digest**, and prints the sign command with the typed data **inline** (`cast wallet sign --data '<json>'`), so what is signed is exactly what was printed |
+| `allocate add --request req.json --digest 0x… --signature 0x... [--signer A]` | recomputes the request file's digest and refuses unless it equals the `--digest` that `request` printed (a file swapped in between is refused, `request_changed`); then records a SIGNER allocation, or prints the plain rejection code |
 | `allocate remove (--invoice I \| --invoice-key 0x…) --event T[:N]` | withdraws a signed allocation from the draft: one the payment's own reference displaced (`reference_displaced`) or one that simply does not fit (`over_cap`); chain references cannot be removed |
-| `report build [--out report.json] [--rpc URL...] [--seq N --prev H] [--allow-unbound]` | refuses unless every payer is bound to this ledger (`payer_not_bound`) and the ledger has no displaced signature; reads `latestSeq` from the ReportAnchor, writes the report, prints its hash and the `anchor` command |
+| `report build [--out report.json] [--rpc URL...] [--seq N --prev H] [--allow-unbound]` | refuses unless the workspace passes the engine's rules, **every cited transfer has just been re-read from the chain and matches the workspace field by field** (`events_not_confirmed`), and every payer is bound to this ledger (`payer_not_bound`); reads `latestSeq` from the ReportAnchor, writes the report, prints its hash and the `anchor` command (`--from <ledger owner>`) |
 
 Every command takes `--ledger-file <path>`, `--json` and `--help`. Printed `cast` lines use
 `--account <keystore>` by default; give `--account NAME`, or `--cast-signer="<cast flags>"` for anything
@@ -32,6 +32,20 @@ else, and `--legacy` if the node needs legacy transactions. Amounts are decimal 
 converted with string math, never floats.
 
 Walk-through on a local node with no funds: `scripts/rehearsal/run.sh`. The real run: `docs/RUNBOOK-mainnet.md`.
+
+## The workspace is a cache, and a plain file: nothing is printed from one that fails its own rules
+
+`remitweft.ledger.json` can be edited by anyone with write access, and reading it only proves its *shape*. So there is one load step (`src/guard.ts`) that every command printing something to be sent, signed or anchored goes through (`pay`, `payer bind`, `payer status`, `allocate request`, `report build`): it runs the engine's whole `checkReportRules` on the workspace (instruction hashes, signatures, references, caps, ledger id, and for a mainnet workspace the registry pinned in this build) and **refuses on any failure**, printing the codes and nothing else. `status` is the read-only view: it heads its output with the failures and never shows an invoice as settled when the workspace is unsound. `allocate remove` is never blocked, because it is how a signature that no longer fits is withdrawn.
+
+Rules cannot tell a transfer that happened from one written into the file, so the chain is asked: `report build` re-reads **every** transfer the report would cite (`readTransferEvent`, by transaction hash, the same fields the verifier compares, including the calldata reference) before it writes a report or prints an anchor command, and `status` does the same unless `--offline`. A transfer the chain does not show, or shows differently, refuses the build and turns the invoices resting on it into `unverified`.
+
+A mainnet workspace whose verifier is not the `REPORT_ANCHOR` pinned in this build is refused (`wrong_verifier`); with nothing pinned yet, every command that targets the registry prints `(not pinned in this build ...)` next to its address.
+
+## Printed `cast send` lines name their sender
+
+Every printed `cast send` carries `--from <address>`: the paying wallet for `pay` and `payer bind`, the ledger owner for `anchor`. Cast checks it against the keystore, ledger or key behind the signer flags and **refuses to send when they are different accounts** (`Error: The specified sender via CLI/env vars does not match the sender configured via the hardware wallet's HD Path.`, exit code 1, nothing sent; the wording mentions a hardware wallet but it is the same check for `--account`, `--keystore` and `--private-key`). That is what stops the wrong keystore from making the *permanent* `bindPayer` for the wrong wallet. `cast wallet sign --from` does not check anything, so no `--from` is printed there; `allocate add` refuses a signature from anyone who is not an authorized signer of the ledger.
+
+Invoice names are unambiguous handles: a name that fits more than one invoice (an EndToEndId, `MsgId/EndToEndId`, the label `status` shows, or an invoice key) is refused with the candidates and their invoice keys; `--invoice-key` always works. Files are written atomically with a random temp name, created exclusively (`O_EXCL`) with mode 0600, and never through a symbolic link.
 
 ## Printed commands are shell-safe
 

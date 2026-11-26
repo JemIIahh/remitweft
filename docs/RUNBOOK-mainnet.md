@@ -37,6 +37,8 @@ cast wallet import qie-treasury --interactive
 
 It stores an encrypted keystore at `~/.foundry/keystores/qie-treasury`; you will be asked its password each time a command signs. A hardware wallet works too: replace `--account qie-treasury` with `--ledger` everywhere below (and pass `--cast-signer="--ledger"` to the RemitWeft commands instead of `--account`).
 
+**Every printed `cast send` carries `--from <address>`**: the paying wallet for a payment and for `bindPayer`, the ledger owner for the anchor. Cast checks it against the keystore (or ledger, or key) you named and **refuses to send when they are different accounts**, with `Error: The specified sender via CLI/env vars does not match the sender configured via the hardware wallet's HD Path.` and exit code 1 (the wording mentions a hardware wallet, but it is the same check for a keystore). Nothing is sent. This is what stops the wrong keystore from making the *permanent* `bindPayer` for the wrong wallet: if you see that error, you picked the wrong keystore; do not remove `--from`.
+
 ## 1. Set up the shell. **[READ ONLY]**
 
 ```sh
@@ -125,7 +127,7 @@ remitweft payer bind --account $KS            # prints the exact command; sends 
 `payer bind` prints one line per payer of the ledger, of this shape (run it from that payer's own wallet):
 
 ```text
-cast send <ANCHOR> "bindPayer(bytes32)" <ledgerId> --rpc-url https://rpc1mainnet.qie.digital --account qie-treasury
+cast send <ANCHOR> "bindPayer(bytes32)" <ledgerId> --rpc-url https://rpc1mainnet.qie.digital --from <the payer's address> --account qie-treasury
 ```
 
 **Run the printed line.** Note the transaction hash. After 2 confirmations:
@@ -180,12 +182,14 @@ remitweft allocate request --invoice INV-A --event <plain hash> --amount 5.00 --
 remitweft allocate request --invoice INV-B --event <plain hash> --amount 5.00 --out inv-b.json --account $KS
 ```
 
-Each writes EIP-712 typed data and prints `cast wallet sign --data --from-file ... --account qie-treasury`. **Run both printed lines** (they ask for the keystore password and print a 65-byte signature; signing costs nothing and moves nothing). Then:
+Each writes EIP-712 typed data, prints what it says in words together with its **digest**, and prints `cast wallet sign --data '<the typed data>' --account qie-treasury` (the typed data is inline, so what you sign is exactly what was printed; no file is read at signing time). **Run both printed lines** (they ask for the keystore password and print a 65-byte signature; signing costs nothing and moves nothing). Then, with the digest each request printed:
 
 ```sh
-remitweft allocate add --request inv-a.json --signature <INV-A signature>    # accepted: INV-A settled by SIGNER
-remitweft allocate add --request inv-b.json --signature <INV-B signature>    # REJECTED: event_overallocated
+remitweft allocate add --request inv-a.json --digest <INV-A digest> --signature <INV-A signature>    # accepted: INV-A settled by SIGNER
+remitweft allocate add --request inv-b.json --digest <INV-B digest> --signature <INV-B signature>    # REJECTED: event_overallocated
 ```
+
+`allocate add` recomputes the request file's digest and refuses (`request_changed`) unless it is the digest that was printed: a file swapped between the printout and `add` is never recorded.
 
 The second is rejected on purpose: one 5.00 transfer cannot settle two 5.00 invoices. (`--event <hash>` is enough because the ledger holds exactly one transfer from that transaction; write `<hash>:<logIndex>` to be explicit.) Then `remitweft status` shows INV-A `settled` by `SIGNER`, INV-B untouched.
 
@@ -195,13 +199,13 @@ The second is rejected on purpose: one 5.00 transfer cannot settle two 5.00 invo
 remitweft report build --out report.json --account $KS
 ```
 
-It first checks that every payer is bound to this ledger and **refuses if not** ("the verifier will reject this report: payer_not_bound"; `--allow-unbound` overrides, only for a report you will not anchor). It also refuses while the ledger has a displaced signature (see "If a signature is displaced"). It reads `latestSeq` from your ReportAnchor (0 on a new ledger, so seq 1) and prints the report hash and the exact anchor command:
+It first runs the engine's rules on the workspace file and refuses on any failure (an edited or damaged `remitweft.ledger.json` is never anchored), then **re-reads every transfer the report would cite from the chain** and refuses unless each one matches the workspace field by field (`events_not_confirmed`: the workspace is a cache, the chain is the fact). Then it checks that every payer is bound to this ledger and **refuses if not** ("the verifier will reject this report: payer_not_bound"; `--allow-unbound` overrides, only for a report you will not anchor). It also refuses while the ledger has a displaced signature (see "If a signature is displaced"). It reads `latestSeq` from your ReportAnchor (0 on a new ledger, so seq 1) and prints the report hash and the exact anchor command:
 
 ```text
 cast send <ANCHOR> "anchor(bytes32,bytes32,uint64)" <salt> <hash> 1 --rpc-url https://rpc1mainnet.qie.digital --account qie-treasury
 ```
 
-**Run that printed line from the treasury account.** Wait for 2 confirmations, then read it back; it must print exactly the report hash:
+**Run that printed line from the treasury account** (it carries `--from <the ledger owner>`, so cast refuses any other account). Wait for 2 confirmations, then read it back; it must print exactly the report hash:
 
 ```sh
 LID=<the ledgerId printed by init>
@@ -279,6 +283,11 @@ The command names the invoice by its key, not its free-text id: ids come from th
 | `init` says `--verifier is required` | the ReportAnchor address is not pinned in this build yet | pass `--verifier $ANCHOR` |
 | `init` says the verifier "is not the ReportAnchor pinned in this build" | a mainnet ledger must name the pinned contract | leave `--verifier` out; use `--mode local-fixture` only for rehearsals |
 | `init` says the address is not valid | mixed-case address with a wrong checksum | paste it exactly as `cast` printed it, or use all lowercase. |
+| `cast` says `The specified sender via CLI/env vars does not match the sender configured via the hardware wallet's HD Path` | the keystore/ledger/key you gave is not the account the printed line names in `--from` | use the keystore of the address named in the line above it (`Send it FROM ...`); nothing was sent |
+| `pay`, `payer bind`, `allocate request` or `report build` says `this workspace fails the engine's own consistency rules` | `remitweft.ledger.json` was edited by hand or is damaged (the codes say how: `instruction_hash_mismatch`, `bad_signature`, `wrong_verifier`, ...) | do not use it: restore a copy you trust, or re-create it with `init`, `import`, `event add`. `remitweft status` shows the failures at the top |
+| `report build` says `the chain does not confirm every transfer this ledger cites` | a recorded transfer is not on the chain (or differs from it), or the RPCs could not be read | read the line for the transfer; try again if it says the RPC was unreachable; otherwise the workspace was edited, or the chain reorganised |
+| `... could mean 2 different invoices, so nothing was done` | the name you typed fits more than one invoice | pick one with `--invoice-key <invoiceKey>` (the message lists the keys) |
+| `allocate add` says `the request file is not the request you were shown` | the request file changed after `allocate request` printed its digest | run `allocate request` again and use its digest |
 | `Keystore file ... does not exist` | wrong `KS` name | `ls ~/.foundry/keystores`; use `--account <that name>`. |
 | `insufficient funds` | not enough QIE for gas, or not enough QUSDC | top up; check step 1 balances. |
 | `cannot allocate: ... event_overallocated` | the transfer is already allocated (this is the intended rejection for INV-B) | none: it is the engine doing its job. |

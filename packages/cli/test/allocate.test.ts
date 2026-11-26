@@ -6,7 +6,7 @@ import { accounts, OUTSIDER, SUPPLIER2, signFor } from "@remitweft/core/testkit"
 import {
   allocationDigest, allocationMessage, allocationTypes, domainFor, fromReport, getInstructions, QUSDC, summarize, type Hex, type Instruction,
 } from "@remitweft/core";
-import { ONE_P, PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, TWO_EQUAL, makeEnv, txh, usdc, type Env } from "./helpers.js";
+import { ONE_P, PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, TWO_EQUAL, digestOfRequest, makeEnv, txh, usdc, type Env } from "./helpers.js";
 
 const fixture = () =>
   syntheticFixture({
@@ -78,11 +78,18 @@ describe("allocate request", () => {
   it("prints the cast wallet sign command (signer placeholder by default, operator's flags when given)", async () => {
     const env = await ledger();
     const a = await env.run(["allocate", "request", "--invoice", "INV-A", "--event", txh("plain"), "--amount", "5", "--out", "req.json"]);
-    expect(a.out).toContain("cast wallet sign --data --from-file req.json --account <keystore>");
+    // the typed data is INLINE (one single-quoted argument), so what is signed is exactly what was printed; the file is not read at signing time
+    const written = JSON.parse(env.read("req.json"));
+    const signLine = a.out.split("\n").find((l) => l.startsWith("  cast wallet sign --data ")) as string;
+    expect(signLine.endsWith(" --account <keystore>")).toBe(true);
+    expect(signLine).not.toContain("--from-file");
+    const inline = JSON.parse(signLine.slice("  cast wallet sign --data '".length, signLine.length - "' --account <keystore>".length));
+    expect(inline).toEqual(written);
     expect(a.out).toContain("Signing moves no money and costs no gas");
     expect(a.out).toContain("it would be settled");
     const b = await env.run(["allocate", "request", "--invoice", "INV-A", "--event", txh("plain"), "--amount", "5", "--out", "req.json", "--account", "qie-treasury", "--json"]);
-    expect(b.json().signCommand).toBe("cast wallet sign --data --from-file req.json --account qie-treasury");
+    expect(b.json().signCommand).toBe(`cast wallet sign --data '${JSON.stringify(b.json().typedData)}' --account qie-treasury`);
+    expect(b.json().addCommand).toBe(`remitweft allocate add --request req.json --digest ${b.json().digest} --signature <the 0x… printed above>`);
   });
 
   it("infers the log index when the transaction has exactly one recorded transfer", async () => {
@@ -103,7 +110,7 @@ describe("allocate request", () => {
     async function allocateA(env: Env) {
       await env.run(["allocate", "request", "--invoice", "INV-A", "--event", `${txh("plain")}:0`, "--amount", "5", "--out", "a.json"]);
       const sig = await signJson(env.read("a.json"));
-      const r = await env.run(["allocate", "add", "--request", "a.json", "--signature", sig]);
+      const r = await env.run(["allocate", "add", "--request", "a.json", "--digest", digestOfRequest(env.read("a.json")), "--signature", sig]);
       expect(r.code).toBe(0);
     }
 
@@ -171,7 +178,7 @@ describe("allocate add", () => {
   it("accepts a signature from an authorized signer and the invoice becomes settled by SIGNER", async () => {
     const env = await ledger();
     const sig = await request(env, "INV-A", "5.00");
-    const r = await env.run(["allocate", "add", "--request", "req.json", "--signature", sig, "--json"]);
+    const r = await env.run(["allocate", "add", "--request", "req.json", "--digest", digestOfRequest(env.read("req.json")), "--signature", sig, "--json"]);
     expect(r.code).toBe(0);
     expect(r.json()).toMatchObject({ ok: true, status: "accepted", invoice: "INV-A", signer: TREASURY, invoiceStatus: "settled" });
     const view = summarize(workspaceState(env));
@@ -188,7 +195,7 @@ describe("allocate add", () => {
   it("human output says who signed and that it is SIGNER evidence", async () => {
     const env = await ledger();
     const sig = await request(env, "INV-A", "5.00");
-    const r = await env.run(["allocate", "add", "--request", "req.json", "--signature", sig]);
+    const r = await env.run(["allocate", "add", "--request", "req.json", "--digest", digestOfRequest(env.read("req.json")), "--signature", sig]);
     expect(r.out).toMatch(/^Accepted: 5\.00 QUSDC of 0x[0-9a-f…]+#0 allocated to INV-A, signed by 0x[0-9a-fA-F]{40} \(SIGNER\)\./);
     expect(r.out).toContain("INV-A is now settled (5.00 of 5.00 allocated).");
   });
@@ -196,25 +203,25 @@ describe("allocate add", () => {
   it("the same signed allocation twice is duplicate-ignored and changes nothing", async () => {
     const env = await ledger();
     const sig = await request(env, "INV-A", "5.00");
-    await env.run(["allocate", "add", "--request", "req.json", "--signature", sig]);
+    await env.run(["allocate", "add", "--request", "req.json", "--digest", digestOfRequest(env.read("req.json")), "--signature", sig]);
     const before = env.read("remitweft.ledger.json");
-    const r = await env.run(["allocate", "add", "--request", "req.json", "--signature", sig, "--json"]);
+    const r = await env.run(["allocate", "add", "--request", "req.json", "--digest", digestOfRequest(env.read("req.json")), "--signature", sig, "--json"]);
     expect(r.code).toBe(0);
     expect(r.json()).toMatchObject({ ok: true, status: "duplicate_ignored", changed: false });
     expect(env.read("remitweft.ledger.json")).toBe(before);
-    expect((await env.run(["allocate", "add", "--request", "req.json", "--signature", sig])).out).toContain("Duplicate ignored");
+    expect((await env.run(["allocate", "add", "--request", "req.json", "--digest", digestOfRequest(env.read("req.json")), "--signature", sig])).out).toContain("Duplicate ignored");
   });
 
   it("S2: the same full transfer signed to both invoices, the second is rejected event_overallocated", async () => {
     const env = await ledger();
     const sigA = await request(env, "INV-A", "5.00", "a.json");
     const sigB = await request(env, "INV-B", "5.00", "b.json"); // both pass the pre-check: nothing is allocated yet
-    expect((await env.run(["allocate", "add", "--request", "a.json", "--signature", sigA])).code).toBe(0);
-    const r = await env.run(["allocate", "add", "--request", "b.json", "--signature", sigB, "--json"]);
+    expect((await env.run(["allocate", "add", "--request", "a.json", "--digest", digestOfRequest(env.read("a.json")), "--signature", sigA])).code).toBe(0);
+    const r = await env.run(["allocate", "add", "--request", "b.json", "--digest", digestOfRequest(env.read("b.json")), "--signature", sigB, "--json"]);
     expect(r.code).toBe(1);
     expect(r.json()).toMatchObject({ ok: false, error: { code: "event_overallocated" } });
     expect(r.json().error.message).toContain("That transfer cannot cover this");
-    const human = await env.run(["allocate", "add", "--request", "b.json", "--signature", sigB]);
+    const human = await env.run(["allocate", "add", "--request", "b.json", "--digest", digestOfRequest(env.read("b.json")), "--signature", sigB]);
     expect(human.err).toContain("rejected: That transfer cannot cover this");
     expect(summarize(workspaceState(env)).invoices.find((i) => i.endToEndId === "INV-B")!.allocated).toBe("0");
   });
@@ -222,7 +229,7 @@ describe("allocate add", () => {
   it("a different amount for the same invoice and transfer is duplicate_pair_conflict", async () => {
     const env = await ledger();
     const sig = await request(env, "INV-A", "2.00", "a.json", "big");
-    await env.run(["allocate", "add", "--request", "a.json", "--signature", sig]);
+    await env.run(["allocate", "add", "--request", "a.json", "--digest", digestOfRequest(env.read("a.json")), "--signature", sig]);
     // `allocate request` would already refuse this pair (the engine says duplicate_pair_conflict), so hand-edit the
     // amount in a copy of the request file and sign that: `allocate add` must still catch it.
     const pre = await env.run(["allocate", "request", "--invoice", "INV-A", "--event", `${txh("big")}:0`, "--amount", "3.00", "--out", "no.json"]);
@@ -231,7 +238,7 @@ describe("allocate add", () => {
     j.message.amount = "3000000";
     env.write("a2.json", JSON.stringify(j));
     const sig2 = await signJson(env.read("a2.json"));
-    const r = await env.run(["allocate", "add", "--request", "a2.json", "--signature", sig2]);
+    const r = await env.run(["allocate", "add", "--request", "a2.json", "--digest", digestOfRequest(env.read("a2.json")), "--signature", sig2]);
     expect(r.code).toBe(1);
     expect(r.err).toContain("[duplicate_pair_conflict]");
     expect(r.err).toContain("There can be only one per invoice and transfer");
@@ -241,7 +248,7 @@ describe("allocate add", () => {
     const env = await ledger();
     await env.run(["allocate", "request", "--invoice", "INV-A", "--event", txh("plain"), "--amount", "5", "--out", "req.json"]);
     const sig = await signJson(env.read("req.json"), accounts.outsider);
-    const r = await env.run(["allocate", "add", "--request", "req.json", "--signature", sig]);
+    const r = await env.run(["allocate", "add", "--request", "req.json", "--digest", digestOfRequest(env.read("req.json")), "--signature", sig]);
     expect(r.code).toBe(1);
     expect(r.err).toContain("[unauthorized_signer]");
     expect(r.err.toLowerCase()).toContain(OUTSIDER);
@@ -254,7 +261,7 @@ describe("allocate add", () => {
     const j = JSON.parse(env.read("req.json"));
     j.message.amount = "5000000";
     env.write("req.json", JSON.stringify(j));
-    const r = await env.run(["allocate", "add", "--request", "req.json", "--signature", sig]);
+    const r = await env.run(["allocate", "add", "--request", "req.json", "--digest", digestOfRequest(env.read("req.json")), "--signature", sig]);
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/\[(wrong_ledger|bad_signature|unauthorized_signer)\]/);
     expect(summarize(workspaceState(env)).invoices.find((i) => i.endToEndId === "INV-A")!.allocated).toBe("0");
@@ -263,10 +270,10 @@ describe("allocate add", () => {
   it("--signer must agree with the signature", async () => {
     const env = await ledger();
     const sig = await request(env, "INV-A", "5.00");
-    const r = await env.run(["allocate", "add", "--request", "req.json", "--signature", sig, "--signer", OUTSIDER]);
+    const r = await env.run(["allocate", "add", "--request", "req.json", "--digest", digestOfRequest(env.read("req.json")), "--signature", sig, "--signer", OUTSIDER]);
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/\[(bad_signature|wrong_ledger|unauthorized_signer)\]/);
-    expect((await env.run(["allocate", "add", "--request", "req.json", "--signature", sig, "--signer", TREASURY])).code).toBe(0);
+    expect((await env.run(["allocate", "add", "--request", "req.json", "--digest", digestOfRequest(env.read("req.json")), "--signature", sig, "--signer", TREASURY])).code).toBe(0);
   });
 
   it("refuses a request made for another ledger or verifier, and malformed request files", async () => {
@@ -277,39 +284,39 @@ describe("allocate add", () => {
     const otherLedger = structuredClone(j);
     otherLedger.message.ledgerId = "0x" + "ab".repeat(32);
     env.write("l.json", JSON.stringify(otherLedger));
-    expect((await env.run(["allocate", "add", "--request", "l.json", "--signature", sig])).err).toContain("made for a different ledger");
+    expect((await env.run(["allocate", "add", "--request", "l.json", "--digest", digestOfRequest(env.read("l.json")), "--signature", sig])).err).toContain("made for a different ledger");
 
     const otherVerifier = structuredClone(j);
     otherVerifier.domain.verifyingContract = "0x00000000000000000000000000000000000000bb";
     env.write("v.json", JSON.stringify(otherVerifier));
-    expect((await env.run(["allocate", "add", "--request", "v.json", "--signature", sig])).err).toContain("this ledger's verifier");
+    expect((await env.run(["allocate", "add", "--request", "v.json", "--digest", digestOfRequest(env.read("v.json")), "--signature", sig])).err).toContain("this ledger's verifier");
 
     const otherChain = structuredClone(j);
     otherChain.domain.chainId = 1;
     env.write("c.json", JSON.stringify(otherChain));
-    expect((await env.run(["allocate", "add", "--request", "c.json", "--signature", sig])).err).toContain("chain 1990");
+    expect((await env.run(["allocate", "add", "--request", "c.json", "--digest", digestOfRequest(env.read("c.json")), "--signature", sig])).err).toContain("chain 1990");
 
     const otherToken = structuredClone(j);
     otherToken.message.token = "0x00000000000000000000000000000000000000ee";
     env.write("t.json", JSON.stringify(otherToken));
-    expect((await env.run(["allocate", "add", "--request", "t.json", "--signature", sig])).err).toContain("token must be the QUSDC contract");
+    expect((await env.run(["allocate", "add", "--request", "t.json", "--digest", digestOfRequest(env.read("t.json")), "--signature", sig])).err).toContain("token must be the QUSDC contract");
 
     const extra = structuredClone(j);
     extra.message.note = "x";
     env.write("x.json", JSON.stringify(extra));
-    expect((await env.run(["allocate", "add", "--request", "x.json", "--signature", sig])).err).toContain("exactly the fields");
+    expect((await env.run(["allocate", "add", "--request", "x.json", "--digest", digestOfRequest(env.read("x.json")), "--signature", sig])).err).toContain("exactly the fields");
 
     env.write("n.json", "[1,2]");
-    expect((await env.run(["allocate", "add", "--request", "n.json", "--signature", sig])).err).toContain("not a JSON object");
+    expect((await env.run(["allocate", "add", "--request", "n.json", "--digest", digestOfRequest(env.read("n.json")), "--signature", sig])).err).toContain("not a JSON object");
     env.write("g.json", "garbage");
-    expect((await env.run(["allocate", "add", "--request", "g.json", "--signature", sig])).err).toContain("cannot read the request file");
+    expect((await env.run(["allocate", "add", "--request", "g.json", "--digest", digestOfRequest(env.read("g.json")), "--signature", sig])).err).toContain("cannot read the request file");
   });
 
   it("the signature must be 65 bytes of hex", async () => {
     const env = await ledger();
     await request(env, "INV-A", "5.00");
     for (const bad of ["0x1234", "nothex", "0x" + "z".repeat(130)]) {
-      const r = await env.run(["allocate", "add", "--request", "req.json", "--signature", bad]);
+      const r = await env.run(["allocate", "add", "--request", "req.json", "--digest", digestOfRequest(env.read("req.json")), "--signature", bad]);
       expect(r.code).toBe(1);
       expect(r.err).toContain("65 bytes");
     }
@@ -321,7 +328,7 @@ describe("allocate add", () => {
     const j = JSON.parse(env.read("req.json"));
     j.message.instructionHash = "0x" + "cd".repeat(32);
     env.write("req.json", JSON.stringify(j));
-    const r = await env.run(["allocate", "add", "--request", "req.json", "--signature", sig]);
+    const r = await env.run(["allocate", "add", "--request", "req.json", "--digest", digestOfRequest(env.read("req.json")), "--signature", sig]);
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/\[(instruction_hash_mismatch|wrong_ledger|bad_signature|unauthorized_signer)\]/);
   });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { getAddress } from "viem";
 import { QUSDC, decodeRefSuffix, hex16ToUuid, parseTransferCalldata } from "@remitweft/core";
 import { ONE_P, PAYER, SUPPLIER, TWO_EQUAL, UETR_P, painXml, makeEnv, type Env } from "./helpers.js";
 
@@ -103,7 +104,8 @@ describe("pay", () => {
     expect(parsed).toEqual({ to: SUPPLIER, amount: 2_500_000n, suffix: "0x52574654" + UETR_P.slice(2) });
     expect(decodeRefSuffix(parsed!.suffix!)).toBe(UETR_P);
     expect(j.reference).toEqual({ tag: "RWFT", uetr: UETR_P, uetrOrigin: "file" });
-    expect(j.castCommand).toBe(`cast send 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 ${j.calldata} --rpc-url https://rpc1mainnet.qie.digital --account <keystore>`);
+    expect(j.castCommand).toBe(`cast send 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 ${j.calldata} --rpc-url https://rpc1mainnet.qie.digital --from ${getAddress(PAYER)} --account <keystore>`);
+    expect(j.from).toBe(PAYER.toLowerCase());
     expect(j.payers).toEqual([PAYER]);
   });
 
@@ -143,7 +145,7 @@ describe("pay", () => {
     const env = await ledger();
     await env.run(["import", "p.xml", "--source", "sample"]);
     const j = (await env.run(["pay", "INV-P", "--amount", "1", "--rpc", "http://127.0.0.1:8545", "--account", "qie-treasury", "--legacy", "--json"])).json();
-    expect(j.castCommand.endsWith("--rpc-url http://127.0.0.1:8545 --account qie-treasury --legacy")).toBe(true);
+    expect(j.castCommand.endsWith(`--rpc-url http://127.0.0.1:8545 --from ${getAddress(PAYER)} --account qie-treasury --legacy`)).toBe(true);
     const k = (await env.run(["pay", "INV-P", "--amount", "1", '--cast-signer=--private-key $KEY', "--json"])).json();
     expect(k.castCommand.endsWith("--private-key $KEY")).toBe(true);
     expect((await env.run(["pay", "INV-P", "--account", "a", '--cast-signer=--ledger'])).code).toBe(2);
@@ -160,7 +162,7 @@ describe("pay", () => {
     await env.run(["import", "dup.xml", "--source", "sample"]);
     const amb = await env.run(["pay", "INV-P"]);
     expect(amb.code).toBe(1);
-    expect(amb.err).toMatch(/matches 2 invoices .*MsgId MSG-2.*MsgId MSG-9.*--msg-id/);
+    expect(amb.err).toMatch(/could mean 2 different invoices[\s\S]*MsgId MSG-2[\s\S]*MsgId MSG-9[\s\S]*invoice key 0x[0-9a-f]{64}[\s\S]*--invoice-key[\s\S]*--msg-id/);
     expect((await env.run(["pay", "INV-P", "--msg-id", "MSG-9", "--json"])).json().amountQusdc).toBe("1.00");
   });
 

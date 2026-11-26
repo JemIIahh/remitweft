@@ -1,7 +1,7 @@
 import { QUSDC, RPC_URLS, type Address } from "@remitweft/core";
 import { getAddress } from "viem";
 import { UsageError } from "./context.js";
-import { hex, hexData, pathArg, rpcArg, sig, uint } from "./shell.js";
+import { hex, hexData, rpcArg, shq, sig, uint } from "./shell.js";
 
 /**
  * Printed `cast` commands. RemitWeft never sends a transaction and never touches a key: every command that moves
@@ -10,6 +10,13 @@ import { hex, hexData, pathArg, rpcArg, sig, uint } from "./shell.js";
  */
 export interface CastEnv {
   rpcUrl: string;
+  /**
+   * The ONE address that must send this transaction (the paying wallet, or the ledger owner). Printed as `--from <address>`
+   * on every `cast send`: cast refuses to send when the keystore/ledger/key behind the signer flags is a different account
+   * ("The specified sender via CLI/env vars does not match the sender configured via ..."), so a wrong keystore cannot
+   * send the payment, make the permanent binding, or write the anchor from the wrong wallet.
+   */
+  from: Address;
   /** the signer flags, verbatim: default `--account <keystore>`; the operator replaces the placeholder */
   signer: string;
   legacy: boolean;
@@ -23,7 +30,7 @@ export function addressArg(a: string): string {
   return getAddress(a.toLowerCase());
 }
 
-const base = (e: CastEnv) => `--rpc-url ${rpcArg(e.rpcUrl)} ${e.signer}${e.legacy ? " --legacy" : ""}`;
+const base = (e: CastEnv) => `--rpc-url ${rpcArg(e.rpcUrl)} --from ${addressArg(e.from)} ${e.signer}${e.legacy ? " --legacy" : ""}`;
 
 /** An argument of a contract call: a 32-byte hash, a 20-byte address, or an integer, and nothing else. */
 function callArg(v: string): string {
@@ -41,8 +48,14 @@ export function castSendCall(to: Address, signature: string, args: string[], e: 
   return `cast send ${addressArg(to)} ${sig(signature)} ${args.map(callArg).join(" ")} ${base(e)}`;
 }
 
-export function castSignTypedData(file: string, signer: string): string {
-  return `cast wallet sign --data --from-file ${pathArg(file)} ${signer}`;
+/**
+ * `cast wallet sign --data '<typed data JSON>' <signer flags>`: the typed data is passed INLINE, so what is signed is
+ * exactly the text printed here and nothing that can be swapped in a file between the printout and the signing.
+ * (`cast wallet sign --from` does not check the account, so no `--from` is printed: `allocate add` refuses a signature
+ * from anyone who is not an authorized signer of the ledger.)
+ */
+export function castSignTypedData(typedDataJson: string, signer: string): string {
+  return `cast wallet sign --data ${shq(typedDataJson)} ${signer}`;
 }
 
 export function castCall(to: Address, signature: string, args: string[], rpcUrl: string): string {

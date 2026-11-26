@@ -204,7 +204,7 @@ describe("shq: POSIX single-quote escaping", () => {
 // ---------------------------------------------------------------- the cast builders
 
 describe("castcmd: every untrusted piece is quoted or shape-checked at the print site", () => {
-  const env = { rpcUrl: "http://127.0.0.1:8545/?k='v';$(touch${IFS}x)", signer: "--account my-keystore", legacy: false };
+  const env = { rpcUrl: "http://127.0.0.1:8545/?k='v';$(touch${IFS}x)", from: PAYER, signer: "--account my-keystore", legacy: false };
   const addr = "0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5";
 
   it("a hostile RPC URL and file path arrive as single arguments", () => {
@@ -213,14 +213,12 @@ describe("castcmd: every untrusted piece is quoted or shape-checked at the print
     expect(send.ran[0]).toContain("http://127.0.0.1:8545/?k='v';$(touch${IFS}x)");
     expect(send.created).toEqual([]);
 
-    const nasty = "rep'; touch w; echo '.json";
+    // the typed data is passed inline: whatever text it holds is one single-quoted argument
+    const nasty = `{"x":"rep'; touch w; echo '","y":"$(touch z)","z":"--evil"}`;
     const sign = runLine(castSignTypedData(nasty, "--account my-keystore"));
     expect(sign.ran).toHaveLength(1);
     expect(sign.ran[0]).toContain(nasty);
     expect(sign.created).toEqual([]);
-
-    const dash = runLine(castSignTypedData("--evil.json", "--account my-keystore"));
-    expect(dash.ran[0]).toContain("./--evil.json");
 
     const call = runLine(castCall(addr as `0x${string}`, "ledgerOfPayer(address)(bytes32)", [PAYER], env.rpcUrl));
     expect(call.ran).toHaveLength(1);
@@ -228,7 +226,7 @@ describe("castcmd: every untrusted piece is quoted or shape-checked at the print
   });
 
   it("refuses anything that is not the exact shape of an address, hash, integer or calldata", () => {
-    const e = { rpcUrl: "http://127.0.0.1:8545", signer: "--account k", legacy: false };
+    const e = { rpcUrl: "http://127.0.0.1:8545", from: PAYER, signer: "--account k", legacy: false };
     expect(() => castSendRaw(addr as `0x${string}`, "0xa9059cbb; touch x", e)).toThrow(/internal error/);
     expect(() => castSendRaw("0x1234; ls" as `0x${string}`, "0xa9059cbb", e)).toThrow(/internal error/);
     expect(() => castSendCall(addr as `0x${string}`, "anchor(bytes32); touch x", [], e)).toThrow(/internal error/);
@@ -312,7 +310,7 @@ describe("a hostile id from an imported file never reaches a printed command", (
       // we really did collect the commands an operator would paste, one of each kind
       const have = (re: RegExp) => expect(c.lines.some((l) => re.test(l.text)), `no printed line matches ${re}`).toBe(true);
       have(/^cast send 0x3F43\S+ 0xa9059cbb/); // pay
-      have(/^cast wallet sign --data --from-file /); // allocate request
+      have(/^cast wallet sign --data '\{.*\}' --account /); // allocate request: the typed data is inline
       have(/^remitweft allocate add --request /);
       have(/^cast send \S+ "bindPayer\(bytes32\)" 0x[0-9a-f]{64} /); // payer bind
       have(/^cast call \S+ "ledgerOfPayer\(address\)\(bytes32\)" /);
@@ -373,11 +371,18 @@ describe("paths and RPC URLs the operator types are quoted into one literal argu
         ["allocate", "request", "--invoice-key", key, "--event", TX, ...outFlag(out), "--amount", "5.00"],
         ["report", "build", "--seq", "1", ...outFlag(reportOut)],
       ]);
-      const sign = c.lines.filter((l) => l.text.includes("--from-file"));
+      const sign = c.lines.filter((l) => l.text.startsWith("cast wallet sign --data "));
       const add = c.lines.filter((l) => l.text.includes("allocate add --request"));
       const verify = c.lines.filter((l) => l.text.startsWith("pnpm verify"));
       expect([sign.length, add.length, verify.length], JSON.stringify(c.lines)).toEqual([1, 1, 1]);
-      for (const [group, wanted] of [[sign, out], [add, out], [verify, reportOut]] as const) {
+      // the typed data is inline now: the path appears only in the `allocate add` command and the verify command
+      for (const { via, text } of sign) {
+        const o = runLine(text);
+        expect(o.ran, `${via}: ${text}`).toHaveLength(1);
+        expect(o.created, `${via}: ${text}`).toEqual([]);
+        expect((o.ran[0] as string[]).some((a) => a.includes(out) && !a.startsWith("{")), `${via}: ${text}`).toBe(false); // the hostile path is not in the sign command at all
+      }
+      for (const [group, wanted] of [[add, out], [verify, reportOut]] as const) {
         for (const { via, text } of group) {
           const o = runLine(text);
           expect(o.ran, `${via}: ${text}`).toHaveLength(1); // (a)

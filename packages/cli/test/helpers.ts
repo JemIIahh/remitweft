@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { keccak256, toBytes } from "viem";
 import { ChainError, fixtureReader, normalizeReceipt, normalizeTx, syntheticFixture, type ChainFixture, type PayerLedgerRead } from "@remitweft/chain";
 import { PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, usdc } from "@remitweft/core/testkit";
-import { ledgerIdOf, type Address, type Hex32 } from "@remitweft/core";
+import { QUSDC, allocationDigest, allocationMessage, ledgerIdOf, type Address, type Hex32 } from "@remitweft/core";
 import { run } from "../src/cli.js";
 import type { CliReader, Deps } from "../src/context.js";
 import { formatQusdc, parseQusdc } from "../src/amount.js";
@@ -165,4 +165,21 @@ export function makeEnv(opts: EnvOptions = {}): Env {
       env.run(["init", "--owner", TREASURY, "--payer", PAYER, "--signer", TREASURY, "--verifier", TEST_VERIFIER, "--mode", "local-fixture", "--salt", STD_SALT, ...extra]),
   };
   return env;
+}
+
+/**
+ * The EIP-712 digest `allocate request` prints, recomputed from a request file's text (what `allocate add --digest` takes).
+ * Tolerant on purpose: a malformed request file gets an all-zero digest, so the CLI's own "not a valid request" refusal is what a test sees.
+ */
+export function digestOfRequest(text: string): Hex32 {
+  try {
+    const j = JSON.parse(text);
+    const m = j.message;
+    return allocationDigest(j.domain.verifyingContract as Address, allocationMessage({
+      ledgerId: m.ledgerId.toLowerCase(), invoiceKey: m.invoiceKey.toLowerCase(), instructionHash: m.instructionHash.toLowerCase(), token: QUSDC,
+      txHash: m.txHash.toLowerCase(), logIndex: m.logIndex, amount: BigInt(m.amount), basis: m.basis,
+    }));
+  } catch {
+    return ("0x" + "00".repeat(32)) as Hex32;
+  }
 }

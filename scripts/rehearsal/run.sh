@@ -23,7 +23,12 @@
 #     report build is refused (`reference_displaced`), the printed `allocate remove --invoice-key ...` withdraws it, the
 #     ledger is clean again, and its report builds, is anchored and the verifier prints VALID;
 #   - the REAL verifier (`pnpm verify`, a separate read-only program) checks the anchored reports against this node and
-#     prints VALID; a tampered copy is INVALID (exit 1).
+#     prints VALID; a tampered copy is INVALID (exit 1);
+#   - the second adversarial review's findings, each as a negative act that must be REFUSED: F1a a hand-edited creditorWallet
+#     (pay, payer bind, allocate request, report build all refuse and print nothing), F1b a transfer that never happened
+#     written into the workspace (status shows it unverified, report build re-reads the chain and refuses), F2 the printed
+#     lines carry `--from <wallet>` so cast refuses another wallet's key (bind and pay), F4 an ambiguous invoice name, F5 a
+#     swapped allocation request file (allocate add needs the digest that was displayed).
 #
 # NO FUNDS, NO REAL NETWORK, NO SECRET: the only keys are anvil's PUBLIC, well-known test accounts (derived below from
 # the public default mnemonic; never use them anywhere real). Everything that would spend money is run against the
@@ -376,21 +381,35 @@ for inv in INV-A INV-B; do
   rw allocate request --invoice "$inv" --event "$TX_PLAIN:0" --amount 5.00 --out "$inv.json" --cast-signer="$SIGNER_FLAG" | sed 's/^/        /'
 done
 assert_eq "request file is EIP-712 typed data" "$(jq -c '[.primaryType, .domain.name, .domain.chainId, (.types | keys)]' "$WORK/INV-A.json")" '["Allocation","RemitWeft",1990,["Allocation","EIP712Domain"]]'
-sign() { # inv -> signature, using the printed `cast wallet sign` line
+request_json() { rw allocate request --invoice "$1" --event "$TX_PLAIN:0" --amount 5.00 --out "$1.json" --cast-signer="$SIGNER_FLAG" --json; }
+sign() { # inv -> signature, using the printed `cast wallet sign` line (the typed data is INLINE in it)
   local cmd
-  cmd="$(rw allocate request --invoice "$1" --event "$TX_PLAIN:0" --amount 5.00 --out "$1.json" --cast-signer="$SIGNER_FLAG" --json | jq -er '.signCommand')"
+  cmd="$(request_json "$1" | jq -er '.signCommand')"
+  [[ "$cmd" == "cast wallet sign --data '{"* && "$cmd" != *"--from-file"* ]] || fail "the printed sign command is not the inline form: $cmd"
   (cd "$WORK" && eval "$cmd") || fail "cast wallet sign failed"
 }
 SIG_A="$(sign INV-A)"
 SIG_B="$(sign INV-B)"
+DIG_A="$(request_json INV-A | jq -er '.digest')"
+DIG_B="$(request_json INV-B | jq -er '.digest')"
 [[ "$SIG_A" =~ ^0x[0-9a-f]{130}$ ]] || fail "INV-A signature is not 65 bytes: $SIG_A"
-ok "cast wallet sign --data --from-file produced two 65-byte signatures"
-show "allocate add --request INV-A.json --signature $SIG_A"
-OUT="$(rw allocate add --request INV-A.json --signature "$SIG_A")"
+ok "cast wallet sign --data '<inline typed data>' produced two 65-byte signatures"
+show "allocate add --request INV-A.json --digest $DIG_A --signature $SIG_A"
+OUT="$(rw allocate add --request INV-A.json --digest "$DIG_A" --signature "$SIG_A")"
 say "$OUT" | sed 's/^/        /'
 assert_contains "INV-A accepted as SIGNER evidence" "$OUT" "allocated to INV-A, signed by $TREASURY (SIGNER)"
-show "allocate add --request INV-B.json --signature $SIG_B"
-if OUT="$(rw allocate add --request INV-B.json --signature "$SIG_B" --json 2>&1)"; then fail "the second allocation of the same transfer was accepted"; fi
+step "negative act (review finding F5): the request file is swapped after it was displayed; allocate add refuses it, and needs the printed digest"
+cp "$WORK/INV-B.json" "$WORK/INV-B.original.json"
+cp "$WORK/INV-A.json" "$WORK/INV-B.json" # someone with write access swaps INV-B's request for another one
+show "allocate add --request INV-B.json --digest $DIG_B --signature $SIG_B   (the file no longer hashes to the digest that was displayed)"
+if OUT="$(rw allocate add --request INV-B.json --digest "$DIG_B" --signature "$SIG_B" --json 2>&1)"; then fail "a swapped request file was accepted"; fi
+say "$OUT" | sed 's/^/        /'
+assert_eq "swapped request refused with" "$(printf '%s' "$OUT" | jq -er '.error.code')" "request_changed"
+if OUT="$(rw allocate add --request INV-B.original.json --signature "$SIG_B" --json 2>&1)"; then fail "allocate add ran without --digest"; fi
+assert_contains "--digest is required" "$OUT" "--digest is required"
+cp "$WORK/INV-B.original.json" "$WORK/INV-B.json"
+show "allocate add --request INV-B.json --digest $DIG_B --signature $SIG_B"
+if OUT="$(rw allocate add --request INV-B.json --digest "$DIG_B" --signature "$SIG_B" --json 2>&1)"; then fail "the second allocation of the same transfer was accepted"; fi
 say "$OUT" | sed 's/^/        /'
 assert_eq "second allocation rejected with" "$(printf '%s' "$OUT" | jq -er '.error.code')" "event_overallocated"
 show "allocate request --invoice INV-B --event $TX_PLAIN:0 --amount 5.00   (the pre-check refuses it too)"
@@ -400,7 +419,7 @@ assert_contains "pre-check rejection" "$OUT" "[event_overallocated]"
 
 step "keystore signer form: the same request signed through a keystore gives the identical signature (RFC 6979)"
 cast wallet import rehearsal-ks --private-key "$TREASURY_KEY" --keystore-dir "$WORK/ks" --unsafe-password rehearsal >/dev/null
-KS_SIG="$(cast wallet sign --data --from-file "$WORK/INV-A.json" --keystore "$WORK/ks/rehearsal-ks" --password rehearsal)"
+KS_SIG="$(cast wallet sign --data "$(jq -c . "$WORK/INV-A.json")" --keystore "$WORK/ks/rehearsal-ks" --password rehearsal)"
 assert_eq "keystore signature equals the private-key signature" "$KS_SIG" "$SIG_A"
 
 step "status after the allocation (S3: INV-A settled by SIGNER, INV-B gets nothing from that transfer)"
@@ -438,6 +457,95 @@ assert_contains "second report" "$OUT" "seq       2"
 assert_contains "predecessor" "$OUT" "prev      $HASH"
 assert_eq "report2.prevReportHash" "$(jq -er '.prevReportHash' "$WORK/report2.json")" "$HASH"
 
+# --- 4b. negative acts on COPIES of the first ledger's workspace (second review: findings F1 and F4) -----------------
+# The workspace is a plain JSON file anyone with write access can edit. Every command that prints something to be sent,
+# signed or anchored runs the engine's full rules on it first; `report build` re-reads every cited transfer from the chain.
+rwf() { local f="$1"; shift; (cd "$WORK" && node "$CLI" "$@" --ledger-file "$f"); } # the bundle against another workspace file
+QUSDC_LC="$(printf '%s' "$QUSDC" | tr 'A-F' 'a-f')"
+EVIL_WALLET="0x00000000000000000000000000000000000e0e1e"
+
+step "negative act (review finding F1a): INV-A's creditorWallet is edited by hand in the workspace -> pay, payer bind, allocate request and report build all REFUSE"
+EDITED="$WORK/edited.ledger.json"
+jq --arg w "$EVIL_WALLET" '(.report.batches[].instructions[] | select(.endToEndId=="INV-A") | .creditorWallet) = $w' "$LEDGER" >"$EDITED"
+assert_eq "the edit changed exactly the wallet" "$(jq -er '[.report.batches[].instructions[] | select(.endToEndId=="INV-A") | .creditorWallet][0]' "$EDITED")" "$EVIL_WALLET"
+for cmd in "pay INV-A --rpc $RPC" "payer bind --rpc $RPC" "allocate request --invoice INV-A --event $TX_PLAIN:0 --amount 5.00 --out evil-req.json" "report build --rpc $RPC --out evil-report.json"; do
+  show "$cmd   (on the edited workspace)"
+  # shellcheck disable=SC2086
+  if OUT="$(rwf "$EDITED" $cmd 2>&1)"; then fail "[$cmd] ran on an edited workspace"; fi
+  say "$OUT" | sed -n 1,3p | cut -c1-200 | sed 's/^/        /'
+  assert_contains "refused, naming the failing rule" "$OUT" "instruction_hash_mismatch"
+  [[ "$OUT" != *"cast send"* && "$OUT" != *"cast wallet sign"* ]] || fail "a command was printed from an edited workspace"
+done
+[[ ! -e "$WORK/evil-report.json" && ! -e "$WORK/evil-req.json" ]] || fail "a file was written although the command was refused"
+ok "no command was printed and no file written by any of the four"
+show "status --offline   (on the edited workspace: the failures head the output, nothing is shown as settled)"
+if OUT="$(rwf "$EDITED" status --offline 2>&1)"; then fail "status exited 0 on an edited workspace"; fi
+say "$OUT" | sed -n 1,4p | cut -c1-200 | sed 's/^/        /'
+assert_contains "status heads with the warning" "$(printf '%s\n' "$OUT" | head -1)" "THIS WORKSPACE FAILS THE ENGINE'S OWN RULES"
+assert_eq "no invoice is shown as settled or partial" "$(rwf "$EDITED" status --offline --json | jq -c '[.view.invoices[].status] | map(select(. == "settled" or . == "partial")) | length')" "0"
+
+step "negative act (review finding F1b): a transfer that NEVER HAPPENED is written into the workspace (with its derived reference) -> status does not call it settled, report build re-reads the chain and REFUSES"
+FORGED="$WORK/forged.ledger.json"
+FAKE_TX="0x$(printf 'fa%.0s' $(seq 1 32))"
+INVB_KEY="$(jq -er '[.report.batches[].instructions[] | select(.endToEndId=="INV-B") | .invoiceKey][0]' "$LEDGER")"
+INVB_UETR="$(jq -er '[.report.batches[].instructions[] | select(.endToEndId=="INV-B") | .uetr][0]' "$LEDGER")"
+jq --arg tx "$FAKE_TX" --arg key "$INVB_KEY" --arg uetr "${INVB_UETR#0x}" --arg from "$TREASURY_LC" --arg to "$SUPPLIER_LC" --arg token "$QUSDC_LC" '
+  .report.events += [{chainId: 1990, token: $token, txHash: $tx, logIndex: 0, blockNumber: ((.report.events | map(.blockNumber) | max) + 100), blockHash: $tx, from: $from, to: $to, value: "5000000", refSuffix: ("0x52574654" + $uetr)}]
+  | .report.references += [{invoiceKey: $key, txHash: $tx, logIndex: 0, amount: "5000000"}]
+  | .report.references |= sort_by(.invoiceKey, .txHash, .logIndex)' "$LEDGER" >"$FORGED"
+assert_eq "the forged workspace passes every rule that needs no chain (that is the point)" "$(rwf "$FORGED" status --offline --json | jq -c '[.workspaceSound, (.ruleFailures | length)]')" "[true,0]"
+show "status --offline   (cannot re-read the chain, and says so)"
+OUT="$(rwf "$FORGED" status --offline)"
+assert_contains "offline status does not claim the chain was read" "$OUT" "NOT re-read from QIE now"
+show "status --rpc $RPC   (re-reads every recorded transfer from the node)"
+if OUT="$(rwf "$FORGED" status --rpc "$RPC" 2>&1)"; then fail "status exited 0 with a transfer the chain does not show"; fi
+say "$OUT" | grep -E "INV-B|NOT CONFIRMED|ISSUES|tx_not_found" | cut -c1-220 | sed 's/^/        /'
+assert_contains "the chain does not show it" "$OUT" "NOT CONFIRMED ON CHAIN"
+assert_contains "the reason is the chain's own" "$OUT" "tx_not_found"
+FJ="$(rwf "$FORGED" status --rpc "$RPC" --json || true)"
+assert_eq "INV-B is not shown as settled" "$(printf '%s' "$FJ" | jq -c '.view.invoices[] | select(.endToEndId=="INV-B") | [.status, .engineStatus]')" '["unverified","settled"]'
+assert_eq "the transfers were NOT re-read as confirmed" "$(printf '%s' "$FJ" | jq -er '.transfersReRead')" "contradicted"
+show "report build --rpc $RPC --out forged-report.json   (re-reads every cited transfer BEFORE writing a report or printing an anchor command)"
+if OUT="$(rwf "$FORGED" report build --rpc "$RPC" --out forged-report.json 2>&1)"; then fail "a report was built from a workspace citing a transfer that never happened"; fi
+say "$OUT" | cut -c1-220 | sed 's/^/        /'
+assert_contains "report build refuses" "$OUT" "the chain does not confirm every transfer this ledger cites"
+assert_contains "naming the chain's answer" "$OUT" "tx_not_found"
+[[ "$OUT" != *"anchor(bytes32,bytes32,uint64)"* ]] || fail "an anchor command was printed after a failed re-read"
+[[ ! -e "$WORK/forged-report.json" ]] || fail "a report file was written although the build was refused"
+ok "no report and no anchor command came out of the forged workspace"
+
+step "negative act (review finding F4): a decoy invoice whose EndToEndId is literally 'M1/INV-7' -> the ambiguous name is REFUSED, never resolved to one invoice"
+SALT4="0x$(printf '12%.0s' $(seq 1 32))"
+DECOY_LEDGER="$WORK/decoy.ledger.json"
+pain_tx() { # instrId endToEndId amount uetr creditorName creditorWallet
+  printf '      <CdtTrfTxInf><PmtId><InstrId>%s</InstrId><EndToEndId>%s</EndToEndId><UETR>%s</UETR></PmtId><Amt><InstdAmt Ccy="QUSDC">%s</InstdAmt></Amt><Cdtr><Nm>%s</Nm></Cdtr><CdtrAcct><Id><Othr><Id>%s</Id></Othr></Id></CdtrAcct></CdtTrfTxInf>\n' "$1" "$2" "$4" "$3" "$5" "$6"
+}
+pain_file() { # msgId pmtInfId count ctrlsum ; the CdtTrfTxInf lines follow on stdin
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<!-- SAMPLE instruction file (rehearsal, review finding F4). NOT processed by the QIE ISO 20022 gateway. -->\n'
+  printf '<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.09"><CstmrCdtTrfInitn><GrpHdr><MsgId>%s</MsgId><CreDtTm>2026-11-26T09:00:00Z</CreDtTm><NbOfTxs>%s</NbOfTxs><CtrlSum>%s</CtrlSum><InitgPty><Nm>RemitWeft Sample Treasury</Nm></InitgPty></GrpHdr>\n' "$1" "$3" "$4"
+  printf '    <PmtInf><PmtInfId>%s</PmtInfId><PmtMtd>TRF</PmtMtd><NbOfTxs>%s</NbOfTxs><CtrlSum>%s</CtrlSum><ReqdExctnDt><Dt>2026-11-26</Dt></ReqdExctnDt><Dbtr><Nm>RemitWeft Sample Treasury</Nm></Dbtr><DbtrAcct><Id><Othr><Id>%s</Id></Othr></Id></DbtrAcct>\n' "$2" "$3" "$4" "$TREASURY_LC"
+  cat
+  printf '    </PmtInf></CstmrCdtTrfInitn></Document>\n'
+}
+pain_tx I1 INV-7 5.00 11111111-1111-4111-8111-111111111111 "Acme Supplies Ltd" "$SUPPLIER_LC" | pain_file M1 PMT-1 1 5.00 >"$WORK/decoy-real.xml"
+{ pain_tx I2 INV-7 0.01 22222222-2222-4222-8222-222222222222 "Acme Supplies Ltd" "$SUPPLIER_LC"; pain_tx I3 "M1/INV-7" 5.00 33333333-3333-4333-8333-333333333333 "Acme Supplies Ltd" "$EVIL_WALLET"; } | pain_file M2 PMT-9 2 5.01 >"$WORK/decoy-decoy.xml"
+rwf "$DECOY_LEDGER" init --owner "$TREASURY" --payer "$TREASURY" --signer "$TREASURY" --verifier "$ANCHOR" --salt "$SALT4" --mode mainnet >/dev/null
+rwf "$DECOY_LEDGER" import decoy-real.xml --source sample >/dev/null
+rwf "$DECOY_LEDGER" import decoy-decoy.xml --source sample >/dev/null
+show "status --offline   (two different invoices must never share a label)"
+OUT="$(rwf "$DECOY_LEDGER" status --offline)"
+say "$OUT" | grep -E "INV-7" | cut -c1-120 | sed 's/^/        /'
+assert_eq "invoices labelled M1/INV-7 (each with its own key suffix)" "$(printf '%s\n' "$OUT" | grep -cE '^ *M1/INV-7 \[0x[0-9a-f]{8}\]')" "2"
+assert_eq "the two labels differ" "$(printf '%s\n' "$OUT" | grep -oE '^ *M1/INV-7 \[0x[0-9a-f]{8}\]' | sort -u | wc -l | tr -d ' ')" "2"
+show "pay M1/INV-7   (the name status showed for the real invoice; it is ALSO the decoy's EndToEndId)"
+if OUT="$(rwf "$DECOY_LEDGER" pay "M1/INV-7" --rpc "$RPC" 2>&1)"; then fail "pay resolved an ambiguous name to one invoice"; fi
+say "$OUT" | cut -c1-220 | sed 's/^/        /'
+assert_contains "refused as ambiguous" "$OUT" '"M1/INV-7" could mean 2 different invoices, so nothing was done'
+assert_contains "the candidates are listed with their invoice keys" "$OUT" "invoice key 0x"
+[[ "$OUT" != *"cast send"* ]] || fail "a payment command was printed for an ambiguous name"
+show "pay INV-7 --msg-id M1 --json   (the unambiguous way pays the real invoice)"
+assert_eq "the real invoice pays the supplier, not the decoy's wallet" "$(rwf "$DECOY_LEDGER" pay INV-7 --msg-id M1 --rpc "$RPC" --json | jq -er '.to')" "$SUPPLIER_LC"
+
 # --- 5. negative act: a signature displaced by a payment's own reference (SPEC §6.2) --------------------------------
 # A second ledger, with its OWN payer wallet (anvil's PUBLIC account #2: the treasury wallet is bound to the first
 # ledger forever), so this act can end the way a real one does: withdrawn, report built, anchored, VERIFIED.
@@ -467,6 +575,31 @@ DLEDGER_ID="$(rwd status --offline --json | jq -er '.ledger.id')"
 rwd import two-equal-invoices.xml --source sample >/dev/null
 run "cast send MockQUSDC mint(address,uint256) $PAYER2 5000000   (the LOCAL mock faucet: funds the second payer)"
 cast send "$QUSDC" "mint(address,uint256)" "$PAYER2" 5000000 --rpc-url "$RPC" --private-key "$TREASURY_KEY" >/dev/null
+step "negative act (review finding F2): the printed bindPayer carries --from <payer>, so cast REFUSES any other wallet's key (it would have bound the wrong wallet, permanently)"
+WRONG_KEY="$(cast wallet private-key --mnemonic "$ANVIL_MNEMONIC" --mnemonic-index 3)" # PUBLIC anvil key #3 (never use it anywhere real)
+export WRONG_KEY
+WRONG="$(cast wallet address --private-key "$WRONG_KEY")"
+WRONG_FLAG='--private-key $WRONG_KEY'
+say "    wrong wallet (anvil account #3) $WRONG: not a payer of any ledger"
+show "payer bind --rpc $RPC --cast-signer='$WRONG_FLAG'   (the operator reached for the wrong wallet's key)"
+OUT="$(rwd payer bind --rpc "$RPC" --cast-signer="$WRONG_FLAG")"
+say "$OUT" | sed 's/^/        /'
+WRONG_BIND="$(printf '%s\n' "$OUT" | sed -n 's/^  \(cast send .*bindPayer.*\)$/\1/p')"
+[[ -n "$WRONG_BIND" ]] || fail "no bindPayer command was printed"
+assert_contains "the printed line pins the sender to the payer, not to the key used" "$WRONG_BIND" "--from $PAYER2 --private-key"
+run "(running the printed line, with the wrong wallet's key)"
+set +e
+WOUT="$(eval "$WRONG_BIND --json" 2>&1)"
+WRC=$?
+set -e
+say "$WOUT" | sed 's/^/        /'
+[[ $WRC -ne 0 ]] || fail "cast sent the bindPayer from the wrong wallet"
+ok "cast exited with code $WRC and sent nothing"
+assert_contains "cast says why" "$WOUT" "does not match the sender"
+assert_eq "the wrong wallet sent no transaction (nonce)" "$(cast nonce "$WRONG" --rpc-url "$RPC")" "0"
+cast rpc anvil_mine 2 --rpc-url "$RPC" >/dev/null
+assert_eq "on chain: the wrong wallet is still unbound" "$(cast call "$ANCHOR" 'ledgerOfPayer(address)(bytes32)' "$WRONG" --rpc-url "$RPC")" "0x0000000000000000000000000000000000000000000000000000000000000000"
+
 show "payer bind --rpc $RPC --cast-signer='$SIGNER_FLAG2'   (the second wallet binds itself to the displacement ledger)"
 OUT="$(rwd payer bind --rpc "$RPC" --cast-signer="$SIGNER_FLAG2")"
 DBIND_CMD="$(printf '%s\n' "$OUT" | sed -n 's/^  \(cast send .*bindPayer.*\)$/\1/p')"
@@ -476,20 +609,33 @@ eval "$DBIND_CMD --json" >/dev/null
 cast rpc anvil_mine 2 --rpc-url "$RPC" >/dev/null
 assert_eq "on chain: ledgerOfPayer(second wallet)" "$(cast call "$ANCHOR" 'ledgerOfPayer(address)(bytes32)' "$PAYER2" --rpc-url "$RPC")" "$DLEDGER_ID"
 assert_eq "second ledger payer state" "$(rwd payer status --rpc "$RPC" --json | jq -er '.payers[0].state')" "bound_here"
-# INV-P's file lives in the first ledger; the calldata it prints (transfer + RWFT + INV-P's UETR) does not depend on the ledger
-show "pay INV-P --amount 2.50 --rpc $RPC --cast-signer='$SIGNER_FLAG2'   (from the first ledger's workspace: only its calldata is used)"
-DPAY_CMD="$(rw pay INV-P --amount 2.50 --rpc "$RPC" --cast-signer="$SIGNER_FLAG2" --json | jq -er '.castCommand')"
-run "(running the printed line, as the second wallet)"
-TX_DREF="$(eval "$DPAY_CMD --json" | jq -er '.transactionHash')"
+# INV-P's file lives in the first ledger, whose payer is the TREASURY wallet. Its printed line says --from <treasury>, so cast
+# refuses to send it with the second wallet's key; the calldata (transfer + RWFT + INV-P's UETR) does not depend on the ledger.
+show "pay INV-P --amount 2.50 --rpc $RPC --cast-signer='$SIGNER_FLAG2'   (the first ledger's payer is the treasury wallet, not this one)"
+DPAY_JSON="$(rw pay INV-P --amount 2.50 --rpc "$RPC" --cast-signer="$SIGNER_FLAG2" --json)"
+DPAY_CMD="$(printf '%s' "$DPAY_JSON" | jq -er '.castCommand')"
+assert_contains "pay names the first ledger's payer as the sender" "$DPAY_CMD" "--from $TREASURY "
+run "(running the printed line with the second wallet's key)"
+set +e
+POUT="$(eval "$DPAY_CMD --json" 2>&1)"
+PRC=$?
+set -e
+[[ $PRC -ne 0 ]] || fail "cast sent the payment from a wallet that is not the ledger's payer"
+assert_contains "cast refuses the wrong wallet for the payment too" "$POUT" "does not match the sender"
+DCALLDATA="$(printf '%s' "$DPAY_JSON" | jq -er '.calldata')"
+run "cast send $QUSDC <the printed calldata> --from $PAYER2   (the harness sends the printed calldata as the second ledger's payer)"
+TX_DREF="$(cast send "$QUSDC" "$DCALLDATA" --rpc-url "$RPC" --from "$PAYER2" --private-key "$PAYER2_KEY" --json | jq -er '.transactionHash')"
 say "    sent tx $TX_DREF"
 cast rpc anvil_mine 2 --rpc-url "$RPC" >/dev/null
 show "event add $TX_DREF --rpc $RPC   (it carries INV-P's reference, but INV-P is not in this ledger yet)"
 rwd event add "$TX_DREF" --rpc "$RPC" | sed 's/^/        /'
 show "allocate request --invoice INV-A --event $TX_DREF:0 --amount 2.50 --out D-A.json"
-DCMD="$(rwd allocate request --invoice INV-A --event "$TX_DREF:0" --amount 2.50 --out D-A.json --cast-signer="$SIGNER_FLAG" --json | jq -er '.signCommand')"
+DREQ="$(rwd allocate request --invoice INV-A --event "$TX_DREF:0" --amount 2.50 --out D-A.json --cast-signer="$SIGNER_FLAG" --json)"
+DCMD="$(printf '%s' "$DREQ" | jq -er '.signCommand')"
+DDIG="$(printf '%s' "$DREQ" | jq -er '.digest')"
 DSIG="$(cd "$WORK" && eval "$DCMD")" || fail "cast wallet sign failed"
-show "allocate add --request D-A.json --signature $DSIG"
-OUT="$(rwd allocate add --request D-A.json --signature "$DSIG")"
+show "allocate add --request D-A.json --digest $DDIG --signature $DSIG"
+OUT="$(rwd allocate add --request D-A.json --digest "$DDIG" --signature "$DSIG")"
 say "$OUT" | sed 's/^/        /'
 assert_contains "the signature is accepted while INV-P is unknown" "$OUT" "allocated to INV-A"
 assert_contains "clean so far" "$(rwd status --rpc "$RPC")" "ISSUES  none"
@@ -593,5 +739,8 @@ say "  INV-P             settled by CHAIN reference, zero signatures"
 say "  payer binding     report build refused while unbound; bindPayer ($BIND_TX) then bound_here; a 2nd bind refused; bound_elsewhere in a 2nd ledger"
 say "  negative act      second ledger, own payer (bound on chain): signature to INV-A displaced by INV-P's reference, reported by status, blocked the report, withdrawn by the printed allocate remove --invoice-key; report built, anchored (anchorOf == hash), real verifier VALID"
 say "  real verifier     VALID (exit 0) on both anchored reports; INVALID (exit 1) on a tampered copy"
+say "  review acts       F1a edited creditorWallet: pay / payer bind / allocate request / report build refused, nothing printed; F1b a transfer that never happened: status 'unverified', report build refused after re-reading the chain (tx_not_found)"
+say "                    F2 printed lines carry --from: cast refused the wrong wallet's key for bindPayer (exit $WRC) and for the payment (exit $PRC), nothing sent, wrong wallet still unbound"
+say "                    F4 'M1/INV-7' ambiguous between two invoices: refused, candidates listed with their keys; F5 swapped request file: refused request_changed, --digest required"
 say "  anchored report   $HASH (seq 1), anchorOf == report hash, keccak256(report.json) == hash"
 say "================================================================================"

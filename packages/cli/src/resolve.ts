@@ -1,15 +1,32 @@
 import { getEvents, getInstructions, type Hex32, type Instruction, type LedgerState } from "@remitweft/core";
 import { CliError, UsageError } from "./context.js";
+import { formatQusdc } from "./amount.js";
 import { shortTx } from "./format.js";
 import { clean, hex, uint } from "./shell.js";
 
-/** invoiceKey -> the name shown to people: the EndToEndId, or `MsgId/EndToEndId` when the EndToEndId is not unique. */
+/**
+ * invoiceKey -> the name shown to people: the EndToEndId, or `MsgId/EndToEndId` when the EndToEndId is not unique.
+ * A label is never shared by two invoices: if two would collide (a decoy whose EndToEndId is literally `M1/INV-7`
+ * next to the real INV-7 of message M1), every one of them gets a short invoice-key suffix, so the person reading
+ * `status` can always tell them apart, and the suffix is accepted back as a reference.
+ */
 export function invoiceLabels(state: LedgerState): Map<Hex32, string> {
   const all = getInstructions(state);
   const count = new Map<string, number>();
   for (const i of all) count.set(i.endToEndId, (count.get(i.endToEndId) ?? 0) + 1);
   // untrusted text from an imported file: neutralised for display here, once, for every command that shows a label
-  return new Map(all.map((i) => [i.invoiceKey, clean((count.get(i.endToEndId) ?? 0) > 1 ? `${i.msgId}/${i.endToEndId}` : i.endToEndId)]));
+  const base = new Map(all.map((i) => [i.invoiceKey, clean((count.get(i.endToEndId) ?? 0) > 1 ? `${i.msgId}/${i.endToEndId}` : i.endToEndId)]));
+  // a label also collides with another invoice's plain EndToEndId (what a person might type), not only with another label
+  const uses = new Map<string, number>();
+  for (const i of all) {
+    for (const t of new Set([base.get(i.invoiceKey) as string, clean(i.endToEndId)])) uses.set(t, (uses.get(t) ?? 0) + 1);
+  }
+  const out = new Map<Hex32, string>();
+  for (const i of all) {
+    const b = base.get(i.invoiceKey) as string;
+    out.set(i.invoiceKey, (uses.get(b) ?? 0) > 1 ? `${b} [${i.invoiceKey.slice(0, 10)}]` : b);
+  }
+  return out;
 }
 
 export interface InvoiceFilter {
@@ -17,22 +34,38 @@ export interface InvoiceFilter {
   pmtInfId?: string | undefined;
 }
 
-/** Find an imported invoice by EndToEndId (or its 32-byte invoiceKey). Ambiguity is an error that says how to fix it. */
+/** Every text a person can use to name this invoice: its EndToEndId, `MsgId/EndToEndId`, the label `status` shows, its invoiceKey. */
+const namesOf = (i: Instruction, label: string): string[] => [i.endToEndId, `${i.msgId}/${i.endToEndId}`, label, i.invoiceKey];
+
+/**
+ * Find an imported invoice by any name a person can use (EndToEndId, `MsgId/EndToEndId`, the label `status` shows, or the
+ * 32-byte invoiceKey). A name that fits MORE THAN ONE invoice, by any of those forms, is REFUSED, never resolved to one of
+ * them: the candidates are listed with their invoice keys, and `--invoice-key` is the unambiguous way.
+ */
 export function findInvoice(state: LedgerState, ref: string, filter: InvoiceFilter = {}): Instruction {
   const all = getInstructions(state);
   if (all.length === 0) throw new CliError("this ledger has no imported invoices yet. Run `remitweft import <pain001.xml> --source sample|uploaded`.", { code: "no_invoices" });
-  const byKey = /^0x[0-9a-fA-F]{64}$/.test(ref) ? all.filter((i) => i.invoiceKey === ref.toLowerCase()) : [];
-  const hits =
-    byKey.length > 0
-      ? byKey
-      : all.filter((i) => i.endToEndId === ref && (filter.msgId === undefined || i.msgId === filter.msgId) && (filter.pmtInfId === undefined || i.pmtInfId === filter.pmtInfId));
+  const labels = invoiceLabels(state);
+  const wanted = /^0x[0-9a-fA-F]{64}$/.test(ref) ? ref.toLowerCase() : ref;
+  const hits = all.filter(
+    (i) =>
+      namesOf(i, labels.get(i.invoiceKey) as string).includes(wanted) &&
+      (filter.msgId === undefined || i.msgId === filter.msgId) &&
+      (filter.pmtInfId === undefined || i.pmtInfId === filter.pmtInfId),
+  );
   if (hits.length === 1) return hits[0] as Instruction;
   if (hits.length === 0) {
-    const known = all.map((i) => clean(i.endToEndId)).slice(0, 12).join(", ");
+    const known = all.map((i) => labels.get(i.invoiceKey) as string).slice(0, 12).join(", ");
     throw new CliError(`no imported invoice with EndToEndId "${clean(ref)}"${filter.msgId || filter.pmtInfId ? " (with those --msg-id/--pmt-inf-id filters)" : ""}. Known: ${known}${all.length > 12 ? ", …" : ""}.`, { code: "unknown_invoice" });
   }
-  const which = [...hits].sort((a, b) => (a.msgId < b.msgId ? -1 : a.msgId > b.msgId ? 1 : a.pmtInfId < b.pmtInfId ? -1 : 1)).map((i) => `MsgId ${clean(i.msgId)} / PmtInfId ${clean(i.pmtInfId)}`).join("; ");
-  throw new CliError(`"${clean(ref)}" matches ${hits.length} invoices (${which}). Add --msg-id and/or --pmt-inf-id to pick one.`, { code: "ambiguous_invoice" });
+  const which = [...hits]
+    .sort((a, b) => (a.msgId < b.msgId ? -1 : a.msgId > b.msgId ? 1 : a.pmtInfId < b.pmtInfId ? -1 : a.pmtInfId > b.pmtInfId ? 1 : a.invoiceKey < b.invoiceKey ? -1 : 1))
+    .map((i) => `\n  - ${labels.get(i.invoiceKey)}: MsgId ${clean(i.msgId)} / PmtInfId ${clean(i.pmtInfId)} / EndToEndId ${clean(i.endToEndId)}, ${formatQusdc(i.amount)} QUSDC to ${clean(i.creditorName)} (${i.creditorWallet}), invoice key ${i.invoiceKey}`)
+    .join("");
+  throw new CliError(
+    `"${clean(ref)}" could mean ${hits.length} different invoices, so nothing was done:${which}\nName the one you mean with --invoice-key <invoiceKey> (or narrow it with --msg-id / --pmt-inf-id).`,
+    { code: "ambiguous_invoice" },
+  );
 }
 
 const INVOICE_KEY = /^0x[0-9a-fA-F]{64}$/;
