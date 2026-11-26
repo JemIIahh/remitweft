@@ -36,6 +36,7 @@ export type Pain001ErrorCode =
   | "xml_malformed"
   | "doctype_forbidden"
   | "unsupported_xml_feature"
+  | "forbidden_character"
   | "bad_entity"
   | "entity_in_plain_field"
   | "wrong_namespace"
@@ -115,6 +116,27 @@ const clip = (s: string) => (s.length > 40 ? s.slice(0, 40) + "…" : s);
 const isXmlChar = (cp: number) =>
   cp === 0x9 || cp === 0xa || cp === 0xd || (cp >= 0x20 && cp <= 0xd7ff) || (cp >= 0xe000 && cp <= 0xfffd) || (cp >= 0x10000 && cp <= 0x10ffff);
 
+/**
+ * Characters that must never reach a terminal or a review screen from an imported file: C0 controls (ESC, CR, LF, TAB,
+ * NUL...), DEL and the C1 controls (incl. the 8-bit CSI), Arabic letter mark, zero-width and bidirectional marks and
+ * embeddings (U+200B-200F, U+202A-202E), line/paragraph separators, the invisible operators and isolates
+ * (U+2060-206F), BOM/ZWNBSP, interlinear annotation anchors and the invisible tag characters. Ordinary letters in any
+ * script (é, ü, 株式会社, Ελληνικά, مرحبا) and ordinary spaces are fine. Note U+200D (ZWJ) is refused too, which also
+ * breaks emoji ZWJ sequences: acceptable for the identifiers and names of a payment instruction.
+ */
+const FORBIDDEN_CHAR = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/u;
+const cpLabel = (cp: number) => "U+" + cp.toString(16).toUpperCase().padStart(4, "0");
+
+/** Refuses forbidden or non-XML characters. Names the field and the code point, never echoes the character itself. */
+function checkText(s: string, where: string): void {
+  for (const ch of s) {
+    const cp = ch.codePointAt(0) as number;
+    if (FORBIDDEN_CHAR.test(ch) || !isXmlChar(cp)) {
+      return fail("forbidden_character", `${where} contains a forbidden character (${cpLabel(cp)}): control, bidirectional, invisible and non-XML characters are not allowed`);
+    }
+  }
+}
+
 const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
 /**
@@ -130,6 +152,9 @@ function decodeReferences(raw: string, where: string): string {
       return fail("bad_entity", `${where}: undefined or malformed entity reference near "${clip(raw.slice(offset, offset + 12))}" (only &amp; &lt; &gt; &quot; &apos; and numeric references are allowed)`);
     }
     const cp = dec !== undefined ? Number.parseInt(dec, 10) : Number.parseInt(hex as string, 16);
+    if (cp <= 0x10ffff && FORBIDDEN_CHAR.test(String.fromCodePoint(cp))) {
+      return fail("forbidden_character", `${where} contains a reference to a forbidden character (${cpLabel(cp)}): control, bidirectional and invisible characters are not allowed`);
+    }
     if (!isXmlChar(cp)) return fail("bad_entity", `${where}: ${m} is not a legal XML character`);
     return String.fromCodePoint(cp);
   });
@@ -148,6 +173,13 @@ function rejectUnsupportedMarkup(text: string): void {
     return fail("unsupported_xml_feature", "processing instructions are not supported (only a leading <?xml ...?> declaration)");
   }
 }
+
+/**
+ * Trims XML whitespace only (space, tab, CR, LF). Never JavaScript's `trim()` (which fast-xml-parser's own
+ * `trimValues` uses): that also strips BOM, NBSP, U+2028/2029 and the Unicode spaces, so those characters would vanish
+ * before any check saw them and the stored value would differ from what another XML reader gets.
+ */
+const trimXmlWhitespace = (s: string) => s.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
 
 type Node = Record<string, unknown>;
 const isNode = (v: unknown): v is Node => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -175,7 +207,7 @@ class Reader {
 
   node(node: Node, name: string, where: string): Node {
     const v = this.req(node, name, where);
-    if (v === "") return fail("missing_element", `${where}/${name} is empty`);
+    if (typeof v === "string" && trimXmlWhitespace(v) === "") return fail("missing_element", `${where}/${name} is empty`);
     if (!isNode(v)) return fail("missing_element", `${where}/${name} must contain child elements`);
     return v;
   }
@@ -225,16 +257,15 @@ class Reader {
       if (typeof v["#text"] === "string") raw = v["#text"];
     }
     if (raw === null) return fail("empty_field", `${where} must be a text element`);
+    raw = trimXmlWhitespace(raw);
     if (raw.length === 0) return fail("empty_field", `${where} is empty`);
     let out = raw;
     if (mode === "plain") {
       if (raw.includes("&")) return fail("entity_in_plain_field", `${where} must be plain text; character references are not allowed here`);
     } else {
       out = decodeReferences(raw, where);
-      for (const ch of out) {
-        if (!isXmlChar(ch.codePointAt(0) as number)) return fail("xml_malformed", `${where} contains a character that is not legal in XML`);
-      }
     }
+    checkText(out, where); // after decoding, so a reference cannot smuggle in what a raw character could not
     if (out.length > MAX_FIELD_CHARS) return fail("field_too_long", `${where} is longer than ${MAX_FIELD_CHARS} characters`);
     return out;
   }
@@ -278,7 +309,7 @@ export function parsePain001(xml: string, opts: ParsePain001Options): { batch: B
       attributeNamePrefix: "@_",
       parseTagValue: false, // keep every value a string: no number coercion, leading zeros preserved
       parseAttributeValue: false,
-      trimValues: true,
+      trimValues: false, // we trim ASCII XML whitespace ourselves (trimXmlWhitespace), so nothing else is silently stripped
       processEntities: false, // the parser decodes NOTHING; decodeReferences() does it once, strictly, on what we extract
       htmlEntities: false,
       isArray: (name) => /(^|:)(PmtInf|CdtTrfTxInf)$/.test(name),

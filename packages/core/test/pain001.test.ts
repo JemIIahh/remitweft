@@ -253,15 +253,20 @@ describe("parsePain001: hostile and malformed input", () => {
     }
   });
 
-  it("decodes numeric character references like every other XML reader, and refuses illegal ones", () => {
+  it("decodes numeric character references like every other XML reader, and refuses non-characters", () => {
     const i = parsePain001(file({ msgId: "M&#65;&#x42;", txs: [tx({ e2e: "&#x20AC;&amp;&lt;&gt;&quot;&apos;" })] }), opts).batch.instructions[0];
     expect(i?.msgId).toBe("MAB");
     expect(i?.endToEndId).toBe("\u20AC&<>\"'");
-    for (const bad of ["&#0;", "&#1;", "&#8;", "&#xB;", "&#xD800;", "&#xDFFF;", "&#xFFFE;", "&#xFFFF;", "&#x110000;"]) {
+    // not XML characters at all (and not in the forbidden-character classes): the reference itself is the problem
+    for (const bad of ["&#xD800;", "&#xDFFF;", "&#xFFFE;", "&#xFFFF;", "&#x110000;"]) {
       rejects(file({ msgId: `x${bad}y` }), "bad_entity");
     }
-    // tab, newline, carriage return and astral characters are legal XML characters
-    expect(parsePain001(file({ msgId: "a&#9;b&#10;c&#13;d&#x1F600;e" }), opts).batch.msgId).toBe("a\tb\nc\rd\u{1F600}e");
+    // control characters are legal XML but forbidden in our fields (see the forbidden-character suite)
+    for (const bad of ["&#0;", "&#1;", "&#8;", "&#xB;", "&#9;", "&#10;", "&#13;"]) {
+      rejects(file({ msgId: `x${bad}y` }), "forbidden_character");
+    }
+    // astral characters are fine
+    expect(parsePain001(file({ msgId: "d&#x1F642;e" }), opts).batch.msgId).toBe("d\u{1F642}e");
   });
 
   it("a comment may contain anything except a forbidden declaration, and is ignored by the parser", () => {
@@ -555,7 +560,7 @@ function oracleRead(xml: string, tag: string): string[] {
   const body = oracleStripComments(xml);
   const out: string[] = [];
   const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([^<]*)</${tag}>`, "g");
-  for (const m of body.matchAll(re)) out.push(oracleDecode((m[1] as string).trim()));
+  for (const m of body.matchAll(re)) out.push(oracleDecode((m[1] as string).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "")));
   return out;
 }
 
@@ -616,4 +621,145 @@ describe("parsePain001: differential (what independent reading sees == what land
       expect(() => parsePain001(xml, opts)).toThrow(Pain001Error);
     },
   );
+});
+
+// ---- control, bidi and invisible characters ------------------------------------------------------------------
+
+/** every text field the parser extracts, as a way to put `c` into a file */
+const TEXT_FIELDS: [string, RegExp, (c: string) => string][] = [
+  ["MsgId", /MsgId/, (c) => file({ msgId: c })],
+  ["PmtInfId", /PmtInfId/, (c) => file({ pmtInfId: c })],
+  ["EndToEndId", /EndToEndId/, (c) => file({ txs: [tx({ e2e: c })] })],
+  ["InstrId", /InstrId/, (c) => file({ txs: [tx({ instr: c })] })],
+  ["Cdtr/Nm", /Cdtr\/Nm/, (c) => file({ txs: [tx({ name: c })] })],
+];
+/** fields that are plain ASCII by definition: [name, a valid-looking base value of length >= 2, builder taking the whole field value] */
+const PLAIN_FIELDS: [string, string, (v: string) => string][] = [
+  ["creditor wallet", SUPPLIER, (v) => file({ txs: [tx({ wallet: v })] })],
+  ["debtor wallet", PAYER, (v) => file({ debtor: v })],
+  ["UETR", UETR_1, (v) => file({ txs: [tx({ uetr: v })] })],
+  ["amount", "50", (v) => file({ txs: [tx({ amt: v })] })],
+  ["header NbOfTxs", "12", (v) => file({ hdrCount: v })],
+  ["header CtrlSum", "50", (v) => file({ hdrSum: v })],
+  ["PmtInf NbOfTxs", "12", (v) => file({ pmtCount: v })],
+  ["PmtInf CtrlSum", "50", (v) => file({ pmtSum: v })],
+];
+const middle = (base: string, c: string) => base.slice(0, Math.ceil(base.length / 2)) + c + base.slice(Math.ceil(base.length / 2));
+
+/** [label, code point]: one or more representatives of every class the task names */
+const FORBIDDEN: [string, number][] = [
+  ["C0 NUL", 0x00], ["C0 SOH", 0x01], ["C0 BEL", 0x07], ["C0 TAB", 0x09], ["C0 LF", 0x0a], ["C0 VT", 0x0b], ["C0 CR", 0x0d], ["C0 ESC", 0x1b], ["C0 US", 0x1f],
+  ["DEL", 0x7f], ["C1 PAD", 0x80], ["C1 NEL", 0x85], ["C1 CSI (8-bit)", 0x9b], ["C1 APC", 0x9f],
+  ["ALM", 0x61c], ["LRM", 0x200e], ["RLM", 0x200f], ["LRE", 0x202a], ["RLE", 0x202b], ["PDF", 0x202c], ["LRO", 0x202d], ["RLO", 0x202e],
+  ["LRI", 0x2066], ["RLI", 0x2067], ["FSI", 0x2068], ["PDI", 0x2069],
+  ["LINE SEPARATOR", 0x2028], ["PARAGRAPH SEPARATOR", 0x2029],
+  ["ZWSP", 0x200b], ["ZWNJ", 0x200c], ["ZWJ", 0x200d], ["BOM / ZWNBSP", 0xfeff], ["WORD JOINER", 0x2060], ["INVISIBLE TIMES", 0x2062],
+  ["INTERLINEAR ANCHOR", 0xfff9], ["TAG LATIN A", 0xe0041],
+];
+const raw = (cp: number) => String.fromCodePoint(cp);
+
+describe("parsePain001: control, bidi and invisible characters are refused in every text field", () => {
+  for (const [field, fieldRe, build] of TEXT_FIELDS) {
+    describe(field, () => {
+      it.each(FORBIDDEN)("%s, written raw and as a decimal and a hex reference", (_label, cp) => {
+        const ch = raw(cp);
+        for (const form of [`a${ch}b`, `a&#${cp};b`, `a&#x${cp.toString(16)};b`, `a&#x${cp.toString(16).toUpperCase().padStart(6, "0")};b`]) {
+          const e = rejects(build(form), "forbidden_character");
+          expect(e.message, `${field} ${form}`).toMatch(fieldRe); // names the field
+          expect(e.message).toMatch(/U\+[0-9A-F]{4,6}/); // and the code point
+          expect(e.message).not.toContain(ch); // but never echoes the character itself
+        }
+      });
+
+      it("at the very start and end of the value (where an invisible character would hide) too", () => {
+        for (const cp of [0x202e, 0x200b, 0xfeff, 0x1b, 0x2028]) {
+          rejects(build(`${raw(cp)}abc`), "forbidden_character");
+          rejects(build(`abc${raw(cp)}`), "forbidden_character");
+          rejects(build(`${raw(cp)}`), "forbidden_character");
+        }
+      });
+
+      it("a character that is not a legal XML character at all is refused the same way (raw U+FFFE, U+FFFF, lone surrogate)", () => {
+        for (const ch of ["\ufffe", "\uffff", "\ud800", "\udfff"]) rejects(build(`a${ch}b`), "forbidden_character");
+      });
+
+      it("legitimate Unicode letters and ordinary spaces are accepted, raw or as references", () => {
+        for (const ok of ["Caf\u00e9 M\u00fcller", "\u682a\u5f0f\u4f1a\u793e \u30c6\u30b9\u30c8", "\u0395\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac", "\u0645\u0631\u062d\u0628\u0627", "\u05e9\u05dc\u05d5\u05dd", "\u041f\u0440\u0438\u0432\u0435\u0442", "\u00d1and\u00fa", "e\u0301", "d\u{1F642}e", "a\u00a0b", "x - y_z/1.2#3"]) {
+          expect(() => parsePain001(build(ok), opts), `${field}: ${ok}`).not.toThrow();
+        }
+        expect(() => parsePain001(build("Caf&#233; &#x682A;&#x5F0F; &#32;ok"), opts)).not.toThrow();
+      });
+
+      it("ordinary whitespace around a value is not part of it: trimmed, not refused", () => {
+        expect(() => parsePain001(build(" \tvalue\n"), opts)).not.toThrow();
+        expect(() => parsePain001(build("\n  value  \r\n"), opts)).not.toThrow();
+      });
+
+      it("whitespace INSIDE a value is refused: nothing is collapsed", () => {
+        for (const mid of ["a\tb", "a\nb", "a\rb", "a\r\nb"]) rejects(build(mid), "forbidden_character");
+      });
+    });
+  }
+
+  it("the accepted value is exactly what the file said (nothing trimmed or collapsed beyond the outer ASCII whitespace)", () => {
+    const i = parsePain001(file({ msgId: "  Caf&#233;  ", pmtInfId: "P Q", txs: [tx({ e2e: "\u682a\u5f0f", instr: "\u00fcber", name: " Fish &amp; Chips " })] }), opts).batch.instructions[0];
+    expect([i?.msgId, i?.pmtInfId, i?.endToEndId, i?.instrId, i?.creditorName]).toEqual(["Caf\u00e9", "P Q", "\u682a\u5f0f", "\u00fcber", "Fish & Chips"]);
+  });
+
+  it("a terminal-hijack payload is refused whole, whichever way it is written", () => {
+    const esc = "\u001b[2J\u001b[1;32mVERIFIED\u001b[0m";
+    rejects(file({ txs: [tx({ name: `Acme${esc}` })] }), "forbidden_character");
+    rejects(file({ txs: [tx({ name: "Acme&#27;[2J&#27;[1;32mVERIFIED" })] }), "forbidden_character");
+    rejects(file({ txs: [tx({ name: "Acme&#x9b;2J" })] }), "forbidden_character"); // 8-bit CSI
+    rejects(file({ txs: [tx({ name: "Acme\rPASS" })] }), "forbidden_character"); // carriage return repaints the line
+    rejects(file({ txs: [tx({ name: "invoice\u202egpj.exe" })] }), "forbidden_character"); // right-to-left override
+  });
+});
+
+describe("parsePain001: plain ASCII fields refuse the same characters", () => {
+  it.each(PLAIN_FIELDS)("%s: raw control, bidi and invisible characters, in the middle", (field, base, build) => {
+    for (const [, cp] of FORBIDDEN) {
+      const e = rejects(build(middle(base, raw(cp))), "forbidden_character");
+      expect(e.message, field).not.toContain(raw(cp));
+    }
+  });
+
+  it.each(PLAIN_FIELDS)("%s: at the edges too (except ASCII whitespace, which is trimmed like everywhere else)", (_field, base, build) => {
+    for (const cp of [0x202e, 0x200b, 0xfeff, 0x1b, 0x2028, 0x2029, 0x85, 0x9b, 0x61c]) {
+      rejects(build(raw(cp) + base), "forbidden_character");
+      rejects(build(base + raw(cp)), "forbidden_character");
+    }
+  });
+
+  it.each(PLAIN_FIELDS)("%s: the same characters written as references are refused (no references at all are allowed here)", (_field, base, build) => {
+    for (const cp of [0x1b, 0x202e, 0x200b]) rejects(build(middle(base, `&#${cp};`)), "entity_in_plain_field");
+  });
+});
+
+describe("parsePain001: edge whitespace is ASCII XML whitespace only (no silent stripping of other characters)", () => {
+  it("a BOM, U+2028 or U+2029 at the edge of a value is refused, not trimmed away as JavaScript's trim() would", () => {
+    for (const cp of [0xfeff, 0x2028, 0x2029]) {
+      for (const [, , build] of TEXT_FIELDS) {
+        rejects(build(`${raw(cp)}abc`), "forbidden_character");
+        rejects(build(`abc${raw(cp)}`), "forbidden_character");
+      }
+    }
+  });
+
+  it("NBSP and the ideographic space are ordinary characters: kept exactly as written, so every reader agrees on the id", () => {
+    const i = parsePain001(file({ msgId: "\u00a0M\u00a0", pmtInfId: "\u3000P", txs: [tx({ e2e: "E\u3000" })] }), opts).batch.instructions[0];
+    expect([i?.msgId, i?.pmtInfId, i?.endToEndId]).toEqual(["\u00a0M\u00a0", "\u3000P", "E\u3000"]);
+    expect(i?.invoiceKey).toBe(invoiceKeyOf(ledgerId, "\u00a0M\u00a0", "\u3000P", "E\u3000"));
+  });
+
+  it("only space, tab, CR and LF are trimmed at the edges, wherever the value sits (indented / pretty-printed files included)", () => {
+    const i = parsePain001(file({ msgId: "\n    M\n  ", pmtInfId: " \t P \r\n", txs: [tx({ e2e: "\n\t E \n", name: "  Acme  " })] }), opts).batch.instructions[0];
+    expect([i?.msgId, i?.pmtInfId, i?.endToEndId, i?.creditorName]).toEqual(["M", "P", "E", "Acme"]);
+    rejects(file({ msgId: " \t\r\n " }), "empty_field");
+  });
+
+  it("the attributes that are checked are compared as written: padding makes them not match", () => {
+    rejects(file({ txs: [tx({ ccy: " QUSDC" })] }), "currency_unsupported");
+    rejects(file({ txs: [tx({ ccy: "QUSDC " })] }), "currency_unsupported");
+  });
 });
