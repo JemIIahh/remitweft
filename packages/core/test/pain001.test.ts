@@ -225,27 +225,48 @@ describe("parsePain001: hostile and malformed input", () => {
     rejects(file({ pre: '<?xml version="1.0"?><!  DOCTYPE x>' }), "doctype_forbidden");
   });
 
-  it("rejects undefined, bare and HTML-only entity references instead of passing them through as text", () => {
-    rejects(file({ msgId: "&xxe;" }), "xml_malformed");
-    rejects(file({ msgId: "A & B" }), "xml_malformed");
-    rejects(file({ msgId: "caf&eacute;" }), "xml_malformed");
-    rejects(file({ msgId: "&copy;" }), "xml_malformed");
-    rejects(file({ msgId: "&amp" }), "xml_malformed");
+  it("rejects undefined, HTML-only and malformed entity references instead of passing them through as text", () => {
+    rejects(file({ msgId: "&xxe;" }), "bad_entity");
+    rejects(file({ msgId: "caf&eacute;" }), "bad_entity");
+    rejects(file({ msgId: "&copy;" }), "bad_entity");
+    rejects(file({ msgId: "&nbsp;" }), "bad_entity");
+    rejects(file({ msgId: "&AMP;" }), "bad_entity"); // names are case-sensitive
+    rejects(file({ msgId: "&#;" }), "bad_entity");
+    rejects(file({ msgId: "&#x;" }), "bad_entity");
+    rejects(file({ msgId: "&#12345678;" }), "bad_entity");
+    // the same refusal applies to every decoded field, not just MsgId
+    rejects(file({ pmtInfId: "&nbsp;" }), "bad_entity");
+    rejects(file({ txs: [tx({ e2e: "&copy;" })] }), "bad_entity");
+    rejects(file({ txs: [tx({ instr: "&xxe;" })] }), "bad_entity");
+    rejects(file({ txs: [tx({ name: "Acme &nbsp; Ltd" })] }), "bad_entity");
+  });
+
+  it("a bare ampersand or an unterminated reference is refused (by the XML well-formedness check or by the decoder)", () => {
+    for (const msgId of ["A & B", "&amp", "&", "a&b"]) {
+      let code = "";
+      try {
+        parsePain001(file({ msgId }), opts);
+      } catch (e) {
+        code = (e as Pain001Error).code;
+      }
+      expect(["xml_malformed", "bad_entity"], msgId).toContain(code);
+    }
   });
 
   it("decodes numeric character references like every other XML reader, and refuses illegal ones", () => {
     const i = parsePain001(file({ msgId: "M&#65;&#x42;", txs: [tx({ e2e: "&#x20AC;&amp;&lt;&gt;&quot;&apos;" })] }), opts).batch.instructions[0];
     expect(i?.msgId).toBe("MAB");
     expect(i?.endToEndId).toBe("\u20AC&<>\"'");
-    rejects(file({ msgId: "x&#0;y" }), "xml_malformed");
-    rejects(file({ msgId: "x&#1;y" }), "xml_malformed");
-    rejects(file({ msgId: "x&#xD800;y" }), "xml_malformed");
-    rejects(file({ msgId: "x&#x110000;y" }), "xml_malformed");
+    for (const bad of ["&#0;", "&#1;", "&#8;", "&#xB;", "&#xD800;", "&#xDFFF;", "&#xFFFE;", "&#xFFFF;", "&#x110000;"]) {
+      rejects(file({ msgId: `x${bad}y` }), "bad_entity");
+    }
+    // tab, newline, carriage return and astral characters are legal XML characters
+    expect(parsePain001(file({ msgId: "a&#9;b&#10;c&#13;d&#x1F600;e" }), opts).batch.msgId).toBe("a\tb\nc\rd\u{1F600}e");
   });
 
-  it("allows a bare ampersand inside a comment but refuses CDATA sections", () => {
-    expect(parsePain001(file({ pre: '<?xml version="1.0"?><!-- Smith & Sons & co -->' }), opts).batch.instructions).toHaveLength(1);
-    rejects(file({ msgId: "<![CDATA[X]]>" }), "xml_malformed");
+  it("a comment may contain anything except a forbidden declaration, and is ignored by the parser", () => {
+    expect(parsePain001(file({ pre: '<?xml version="1.0"?><!-- Smith & Sons & co &nbsp; <MsgId>FAKE</MsgId> -->' }), opts).batch.msgId).toBe("MSG-1");
+    expect(parsePain001(file().replace("<GrpHdr>", "<!-- <EndToEndId>FAKE</EndToEndId> --><GrpHdr>"), opts).batch.instructions[0]?.endToEndId).toBe("INV-1");
   });
 
   it("rejects a wrong namespace, an unsupported pain.001 version and a wrong root", () => {
@@ -386,4 +407,213 @@ describe("Pain001Error", () => {
     expect(a?.instructionHash).toBe(other?.instructionHash);
     expect(a?.invoiceKey).not.toBe(other?.invoiceKey);
   });
+});
+
+describe("parsePain001: markup the parser does not need is refused, never stripped", () => {
+  it("DOCTYPE or ENTITY anywhere in the raw text refuses the file, even inside a comment, in any case", () => {
+    for (const hidden of ["<!-- <!DOCTYPE x> -->", "<!-- <!doctype x> -->", "<!-- <!Doctype x> -->", '<!-- <!ENTITY a "b"> -->', "<!-- <!entity a> -->", "<!--<!  DOCTYPE x-->"]) {
+      rejects(file({ pre: `<?xml version="1.0"?>${hidden}` }), "doctype_forbidden");
+      rejects(file().replace("<GrpHdr>", `${hidden}<GrpHdr>`), "doctype_forbidden");
+    }
+  });
+
+  it("any processing instruction other than a leading XML declaration is refused", () => {
+    rejects(file({ pre: '<?xml version="1.0"?><?pi data?>' }), "unsupported_xml_feature");
+    rejects(file({ pre: '<?xml version="1.0"?><?xml-stylesheet href="a.xsl"?>' }), "unsupported_xml_feature");
+    rejects(file({ pre: '<?xml version="1.0"?><?xml version="1.0"?>' }), "unsupported_xml_feature"); // a second declaration
+    rejects(file({ pre: "<?pi data?>" }), "unsupported_xml_feature"); // a PI where the declaration should be
+    rejects(file().replace("<GrpHdr>", "<?pi data?><GrpHdr>"), "unsupported_xml_feature");
+    rejects("\n" + file(), "unsupported_xml_feature"); // a declaration that is not at the very start
+    rejects(file({ pre: "" }).replace("<CstmrCdtTrfInitn>", "<CstmrCdtTrfInitn><?xml-model href='x'?>"), "unsupported_xml_feature");
+  });
+
+  it("a comment opener inside a processing instruction cannot hide anything: the PI is refused outright", () => {
+    const hider = file().replace("<GrpHdr>", "<?pi <!-- ?><GrpHdr>").replace("</GrpHdr>", "</GrpHdr><!-- -->");
+    rejects(hider, "unsupported_xml_feature");
+    const hiderWithPayload = file({ msgId: "REAL" }).replace("<GrpHdr>", "<?pi <!-- ?><GrpHdr>").replace("<MsgId>REAL</MsgId>", "<MsgId>REAL</MsgId><!-- --><MsgId>FAKE</MsgId>");
+    rejects(hiderWithPayload, "unsupported_xml_feature");
+  });
+
+  it("CDATA sections are refused wherever they appear, including inside comments and in any case", () => {
+    rejects(file({ msgId: "<![CDATA[X]]>" }), "unsupported_xml_feature");
+    rejects(file({ msgId: "<![CDATA[X&amp;Y]]>" }), "unsupported_xml_feature");
+    rejects(file({ pre: '<?xml version="1.0"?><!-- <![CDATA[ -->' }), "unsupported_xml_feature");
+    rejects(file({ msgId: "<![cdata[X]]>" }), "unsupported_xml_feature");
+    rejects(file({ txs: [tx({ name: "<![CDATA[Acme]]>" })] }), "unsupported_xml_feature");
+  });
+
+  it("an XML declaration at the start, or none at all, is fine", () => {
+    expect(parsePain001(file({ pre: "" }), opts).batch.instructions).toHaveLength(1);
+    expect(parsePain001(file({ pre: '<?xml version="1.0"?>' }), opts).batch.instructions).toHaveLength(1);
+    expect(parsePain001(file({ pre: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' }), opts).batch.instructions).toHaveLength(1);
+  });
+
+  it("a value element with child elements inside it is refused (its text would be ambiguous)", () => {
+    rejects(file({ txs: [tx({ e2e: "A<x/>B" })] }), "unsupported_xml_feature");
+    rejects(file({ txs: [tx({ name: "Acme<b>Ltd</b>" })] }), "unsupported_xml_feature");
+    rejects(file({ msgId: "A<x>1</x>" }), "unsupported_xml_feature");
+    rejects(file({ txs: [tx({ amt: "5<x/>0" })] }), "unsupported_xml_feature");
+  });
+
+  it("an internal parser refusal (reserved names) surfaces as a Pain001Error, not a raw Error", () => {
+    const e = rejects(file().replace("<GrpHdr>", "<__proto__>1</__proto__><GrpHdr>"), "xml_malformed");
+    expect(e.message).toMatch(/parser refused/);
+  });
+});
+
+describe("parsePain001: references are decoded exactly once", () => {
+  it("&amp; and a numeric reference in a creditor name decode once", () => {
+    const i = parsePain001(file({ txs: [tx({ name: "Caf&#233; &amp; Co &#x4E2D;" })] }), opts).batch.instructions[0];
+    expect(i?.creditorName).toBe("Caf\u00e9 & Co \u4e2d");
+  });
+
+  it("no double decoding: &amp;lt; stays &lt;, &amp;amp; stays &amp;, &amp;#65; stays &#65;", () => {
+    const b = parsePain001(file({ msgId: "&amp;lt;", pmtInfId: "&amp;amp;", txs: [tx({ e2e: "&amp;#65;", name: "&amp;lt;b&amp;gt;" })] }), opts).batch;
+    expect(b.msgId).toBe("&lt;");
+    expect(b.instructions[0]?.pmtInfId).toBe("&amp;");
+    expect(b.instructions[0]?.endToEndId).toBe("&#65;");
+    expect(b.instructions[0]?.creditorName).toBe("&lt;b&gt;");
+  });
+
+  it("a decoded < or & is data: it is never re-read as markup or as another reference", () => {
+    const i = parsePain001(file({ txs: [tx({ e2e: "&lt;EndToEndId&gt;X&lt;/EndToEndId&gt;&amp;nbsp;" })] }), opts).batch.instructions[0];
+    expect(i?.endToEndId).toBe("<EndToEndId>X</EndToEndId>&nbsp;");
+  });
+
+  it("whitespace produced by a reference is data and survives, while literal edge whitespace is trimmed", () => {
+    expect(parsePain001(file({ msgId: "  padded  " }), opts).batch.msgId).toBe("padded");
+    expect(parsePain001(file({ msgId: "&#32;x&#32;" }), opts).batch.msgId).toBe(" x ");
+  });
+
+  it("the invoice key and hashes are computed from the decoded identifiers", () => {
+    const i = parsePain001(file({ msgId: "M&amp;1", pmtInfId: "P&#124;Q", txs: [tx({ e2e: "E&amp;lt;" })] }), opts).batch.instructions[0];
+    expect(i?.invoiceKey).toBe(invoiceKeyOf(ledgerId, "M&1", "P|Q", "E&lt;"));
+    expect(i?.instructionHash).toBe(instructionHashOf(i as never));
+  });
+
+  it("the currency and namespace attributes are compared as written: a reference there never matches", () => {
+    rejects(file({ txs: [tx({ ccy: "QUS&#68;C" })] }), "currency_unsupported");
+    rejects(file({ ns: "urn:iso:std:iso:20022:tech:xsd:pain.001.001.0&#57;" }), "wrong_namespace");
+  });
+});
+
+describe("parsePain001: plain ASCII fields reject any reference at all", () => {
+  it.each([
+    ["amount 5&#48;.00", () => file({ txs: [tx({ amt: "5&#48;.00" })] })],
+    ["amount &#53;0", () => file({ txs: [tx({ amt: "&#53;0" })] })],
+    ["amount with &amp;", () => file({ txs: [tx({ amt: "5&amp;0" })] })],
+    ["creditor wallet", () => file({ txs: [tx({ wallet: SUPPLIER.replace("0xc", "0x&#99;") })] })],
+    ["debtor wallet", () => file({ debtor: PAYER.replace("0x8", "0x&#56;") })],
+    ["UETR", () => file({ txs: [tx({ uetr: UETR_1.replace("3f1b", "&#51;f1b") })] })],
+    ["header NbOfTxs", () => file({ hdrCount: "&#49;" })],
+    ["header CtrlSum", () => file({ hdrSum: "5&#48;" })],
+    ["PmtInf NbOfTxs", () => file({ pmtCount: "&#49;" })],
+    ["PmtInf CtrlSum", () => file({ pmtSum: "5&#48;" })],
+  ])("%s", (_n, build) => void rejects(build(), "entity_in_plain_field"));
+
+  it("the same fields without a reference are accepted (the rejection is about the reference, not the value)", () => {
+    expect(parsePain001(file({ txs: [tx({ amt: "50" })], hdrCount: "1", hdrSum: "50", pmtCount: "1", pmtSum: "50" }), opts).batch.instructions).toHaveLength(1);
+  });
+});
+
+// ---- differential: an independent reading of the raw XML must equal what ends up in the Batch ---------------
+
+/** Plain-scan comment removal and decoding, written independently of the parser and of the production decoder. */
+function oracleDecode(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length; ) {
+    if (s[i] !== "&") {
+      out += s[i++];
+      continue;
+    }
+    const end = s.indexOf(";", i);
+    if (end < 0) throw new Error("oracle: unterminated reference");
+    const name = s.slice(i + 1, end);
+    i = end + 1;
+    const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+    if (name in named) out += named[name];
+    else if (/^#[0-9]+$/.test(name)) out += String.fromCodePoint(Number(name.slice(1)));
+    else if (/^#x[0-9a-fA-F]+$/.test(name)) out += String.fromCodePoint(parseInt(name.slice(2), 16));
+    else throw new Error(`oracle: undefined reference &${name};`);
+  }
+  return out;
+}
+function oracleStripComments(xml: string): string {
+  let out = "";
+  let i = 0;
+  for (;;) {
+    const start = xml.indexOf("<!--", i);
+    if (start < 0) return out + xml.slice(i);
+    out += xml.slice(i, start);
+    const end = xml.indexOf("-->", start + 4);
+    if (end < 0) throw new Error("oracle: unterminated comment");
+    i = end + 3;
+  }
+}
+/** every `<tag>text</tag>` in document order, with comments removed, edge-trimmed, references decoded */
+function oracleRead(xml: string, tag: string): string[] {
+  const body = oracleStripComments(xml);
+  const out: string[] = [];
+  const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([^<]*)</${tag}>`, "g");
+  for (const m of body.matchAll(re)) out.push(oracleDecode((m[1] as string).trim()));
+  return out;
+}
+
+describe("parsePain001: differential (what independent reading sees == what lands in the Batch)", () => {
+  const tricky: [string, { msgId: string; pmtInfId: string; e2e: string; name: string }][] = [
+    ["plain", { msgId: "M1", pmtInfId: "P1", e2e: "E1", name: "Acme" }],
+    ["pipes", { msgId: "M|1", pmtInfId: "P||2", e2e: "a|b|c", name: "A|B" }],
+    ["named entities", { msgId: "&lt;M&gt;", pmtInfId: "&quot;P&quot;", e2e: "&apos;E&apos;", name: "Fish &amp; Chips" }],
+    ["numeric entities", { msgId: "M&#65;&#x42;", pmtInfId: "&#80;", e2e: "&#x45;&#49;", name: "Caf&#233;" }],
+    ["double-encoded", { msgId: "&amp;lt;", pmtInfId: "&amp;amp;", e2e: "&amp;#65;", name: "&amp;quot;" }],
+    ["comment in the middle of a value", { msgId: "A<!-- c -->B", pmtInfId: "P<!---->Q", e2e: "x<!-- <MsgId>FAKE</MsgId> -->y", name: "N<!-- n -->M" }],
+    ["comment padded with spaces", { msgId: "A <!-- c --> B", pmtInfId: "P", e2e: "<!-- lead -->E", name: "N<!-- tail -->" }],
+    ["edge whitespace and space references", { msgId: "  M  ", pmtInfId: "&#32;P&#32;", e2e: "\tE\n", name: " Acme " }],
+    ["non-latin and astral", { msgId: "\u4e2d\u6587", pmtInfId: "&#x1F600;", e2e: "\u00e9&#233;", name: "\u0645\u0631\u062d\u0628\u0627" }],
+    ["entity-looking text that is data after decoding", { msgId: "&lt;MsgId&gt;FAKE&lt;/MsgId&gt;", pmtInfId: "&amp;nbsp;", e2e: "&amp;#x41;", name: "&lt;b&gt;" }],
+  ];
+
+  it.each(tricky)("%s", (_label, v) => {
+    const xml = file({ msgId: v.msgId, pmtInfId: v.pmtInfId, txs: [tx({ e2e: v.e2e, name: v.name })] });
+    const { batch } = parsePain001(xml, opts);
+    const i = batch.instructions[0];
+    const [msgId] = oracleRead(xml, "MsgId");
+    const [pmtInfId] = oracleRead(xml, "PmtInfId");
+    const [e2e] = oracleRead(xml, "EndToEndId");
+    const [name] = oracleRead(xml, "Nm");
+    expect([batch.msgId, i?.msgId]).toEqual([msgId, msgId]);
+    expect(i?.pmtInfId).toBe(pmtInfId);
+    expect(i?.endToEndId).toBe(e2e);
+    expect(i?.creditorName).toBe(name);
+    // and the hashes commit to exactly those values
+    expect(i?.invoiceKey).toBe(invoiceKeyOf(ledgerId, msgId as string, pmtInfId as string, e2e as string));
+    expect(i?.instructionHash).toBe(instructionHashOf(i as never));
+    expect(batch.batchId).toBe(batchIdOf(msgId as string, [i?.instructionHash as never]));
+  });
+
+  it("a fake element hidden in a comment never reaches the Batch, and the oracle agrees it is not there", () => {
+    const xml = file({ pre: '<?xml version="1.0"?><!-- <MsgId>FAKE</MsgId><EndToEndId>FAKE</EndToEndId> -->' });
+    expect(oracleRead(xml, "MsgId")).toEqual(["MSG-1"]);
+    const { batch } = parsePain001(xml, opts);
+    expect(batch.msgId).toBe("MSG-1");
+    expect(batch.instructions[0]?.endToEndId).toBe("INV-1");
+    expect(JSON.stringify(batch)).not.toContain("FAKE");
+  });
+
+  it.each([["&nbsp;"], ["&copy;"], ["&xxe;"], ["&#0;"], ["&#xD800;"], ["&;"], ["&#;"], ["a&b"]])(
+    "wherever the independent decoder cannot read %s, the parser refuses the file too",
+    (bad) => {
+      const xml = file({ msgId: `x${bad}y` });
+      let oracleRefuses = false;
+      try {
+        const raw = oracleDecode(`x${bad}y`);
+        // the oracle decodes numeric references blindly; a reference to a non-XML character is the parser's extra strictness
+        oracleRefuses = [...raw].some((c) => !/[\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u.test(c));
+      } catch {
+        oracleRefuses = true;
+      }
+      expect(oracleRefuses, `oracle should refuse ${bad}`).toBe(true);
+      expect(() => parsePain001(xml, opts)).toThrow(Pain001Error);
+    },
+  );
 });

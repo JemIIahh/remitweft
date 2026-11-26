@@ -13,6 +13,13 @@ import type { Address, Batch, Hex32, Instruction, InstructionSource } from "./ty
  * wallets are well-formed, control totals add up and identifiers are unique. It does NOT validate against
  * the official XSD (the same limitation as the QIE gateway's `schemaPack: "structural"`). A file this
  * parser accepts is not thereby a schema-valid pain.001, and nothing here means the QIE gateway processed it.
+ *
+ * One reading of the document. fast-xml-parser is the single source of truth for what the file says: it runs with
+ * entity expansion OFF, and every string we keep is decoded once, strictly, after extraction (five predefined
+ * entities + legal numeric references; anything else is `bad_entity`). Nothing is ever pre-stripped or rewritten:
+ * the raw-text checks only refuse (DOCTYPE/ENTITY anywhere, CDATA, processing instructions other than a leading
+ * XML declaration, child elements inside a value). Wallets, UETRs, amounts and counts are plain ASCII, so any
+ * character reference in them is refused rather than decoded.
  */
 
 export const PAIN001_NAMESPACE = "urn:iso:std:iso:20022:tech:xsd:pain.001.001.09";
@@ -28,6 +35,9 @@ export type Pain001ErrorCode =
   | "input_too_large"
   | "xml_malformed"
   | "doctype_forbidden"
+  | "unsupported_xml_feature"
+  | "bad_entity"
+  | "entity_in_plain_field"
   | "wrong_namespace"
   | "unsupported_version"
   | "missing_element"
@@ -105,18 +115,37 @@ const clip = (s: string) => (s.length > 40 ? s.slice(0, 40) + "…" : s);
 const isXmlChar = (cp: number) =>
   cp === 0x9 || cp === 0xa || cp === 0xd || (cp >= 0x20 && cp <= 0xd7ff) || (cp >= 0xe000 && cp <= 0xfffd) || (cp >= 0x10000 && cp <= 0x10ffff);
 
+const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
 /**
- * Only the five predefined entities and valid numeric character references may appear. Anything else (an undefined
- * `&xxe;`, a bare `&`, an HTML-only name like `&copy;`, `&#0;`) is refused, so the identifiers we hash are exactly
- * what any other XML reader sees. fast-xml-parser is lenient about all of these, hence the explicit scan.
+ * Strict, single-pass reference decoder, applied to each string AFTER fast-xml-parser has extracted it (the parser
+ * runs with entity expansion off, so it never decodes anything itself). Allowed: the five predefined entities and
+ * numeric character references naming a legal XML character. Anything else (`&nbsp;`, `&copy;`, an undefined
+ * `&xxe;`, a bare `&`, `&#0;`) is an error. One pass over the input, output never rescanned: `&amp;lt;` -> `&lt;`.
  */
-function checkReferences(text: string): void {
-  if (text.includes("<![CDATA[")) return fail("xml_malformed", "CDATA sections are not supported");
-  const withoutComments = text.replace(/<!--[\s\S]*?-->/g, "");
-  for (const m of withoutComments.matchAll(/&(?:(amp|lt|gt|quot|apos)|#([0-9]{1,7})|#x([0-9A-Fa-f]{1,6}));|&/g)) {
-    if (m[0] === "&") return fail("xml_malformed", "undefined or malformed entity reference (only &amp; &lt; &gt; &quot; &apos; and numeric references are allowed)");
-    const cp = m[2] !== undefined ? Number.parseInt(m[2], 10) : m[3] !== undefined ? Number.parseInt(m[3], 16) : null;
-    if (cp !== null && !isXmlChar(cp)) return fail("xml_malformed", `character reference to U+${cp.toString(16).toUpperCase()} is not a legal XML character`);
+function decodeReferences(raw: string, where: string): string {
+  return raw.replace(/&(?:(amp|lt|gt|quot|apos)|#([0-9]{1,7})|#x([0-9A-Fa-f]{1,6}));|&/g, (m, named: string | undefined, dec: string | undefined, hex: string | undefined, offset: number) => {
+    if (named !== undefined) return NAMED_ENTITIES[named] as string;
+    if (dec === undefined && hex === undefined) {
+      return fail("bad_entity", `${where}: undefined or malformed entity reference near "${clip(raw.slice(offset, offset + 12))}" (only &amp; &lt; &gt; &quot; &apos; and numeric references are allowed)`);
+    }
+    const cp = dec !== undefined ? Number.parseInt(dec, 10) : Number.parseInt(hex as string, 16);
+    if (!isXmlChar(cp)) return fail("bad_entity", `${where}: ${m} is not a legal XML character`);
+    return String.fromCodePoint(cp);
+  });
+}
+
+/**
+ * Pre-parse refusals. These are plain substring tests on the exact text the parser will receive: they look and
+ * reject, they never strip or rewrite anything, so there is no second reading of the document to disagree with the
+ * parser. They deliberately over-reject (a forbidden token inside a comment still refuses the file).
+ */
+function rejectUnsupportedMarkup(text: string): void {
+  if (/<!\s*(DOCTYPE|ENTITY)/i.test(text)) return fail("doctype_forbidden", "DOCTYPE and ENTITY declarations are not allowed");
+  if (/<!\[CDATA\[/i.test(text)) return fail("unsupported_xml_feature", "CDATA sections are not supported");
+  const declared = /^<\?xml(?:\s|\?>)/.test(text);
+  if (text.split("<?").length - 1 > (declared ? 1 : 0)) {
+    return fail("unsupported_xml_feature", "processing instructions are not supported (only a leading <?xml ...?> declaration)");
   }
 }
 
@@ -165,7 +194,7 @@ class Reader {
     return arr.map((x) => (isNode(x) ? x : fail("missing_element", `${where}/${name} must contain child elements`)));
   }
 
-  /** Required, non-empty text. Leaf elements with attributes (e.g. Ccy) expose their text as `#text`. */
+  /** Required, non-empty text with references decoded. Leaf elements with attributes (e.g. Ccy) expose their text as `#text`. */
   text(node: Node, name: string, where: string): string {
     return this.textOf(this.req(node, name, where), `${where}/${name}`);
   }
@@ -175,12 +204,39 @@ class Reader {
     return v === undefined ? undefined : this.textOf(v, `${where}/${name}`);
   }
 
-  textOf(v: unknown, where: string): string {
-    const s = typeof v === "string" ? v : isNode(v) && typeof v["#text"] === "string" ? (v["#text"] as string) : null;
-    if (s === null) return fail("empty_field", `${where} must be a text element`);
-    if (s.length === 0) return fail("empty_field", `${where} is empty`);
-    if (s.length > MAX_FIELD_CHARS) return fail("field_too_long", `${where} is longer than ${MAX_FIELD_CHARS} characters`);
-    return s;
+  /** Like `text`, for fields that are plain ASCII by definition (wallets, UETR, amounts, counts): any `&` at all is refused. */
+  plain(node: Node, name: string, where: string): string {
+    return this.textOf(this.req(node, name, where), `${where}/${name}`, "plain");
+  }
+
+  optPlain(node: Node, name: string, where: string): string | undefined {
+    const v = this.opt(node, name, where);
+    return v === undefined ? undefined : this.textOf(v, `${where}/${name}`, "plain");
+  }
+
+  textOf(v: unknown, where: string, mode: "decoded" | "plain" = "decoded"): string {
+    let raw: string | null = null;
+    if (typeof v === "string") raw = v;
+    else if (isNode(v)) {
+      // a value element may carry text and attributes only; child elements inside it would make "its text" ambiguous
+      for (const k of Object.keys(v)) {
+        if (k !== "#text" && !k.startsWith("@_")) return fail("unsupported_xml_feature", `${where} must contain only text, not child elements`);
+      }
+      if (typeof v["#text"] === "string") raw = v["#text"];
+    }
+    if (raw === null) return fail("empty_field", `${where} must be a text element`);
+    if (raw.length === 0) return fail("empty_field", `${where} is empty`);
+    let out = raw;
+    if (mode === "plain") {
+      if (raw.includes("&")) return fail("entity_in_plain_field", `${where} must be plain text; character references are not allowed here`);
+    } else {
+      out = decodeReferences(raw, where);
+      for (const ch of out) {
+        if (!isXmlChar(ch.codePointAt(0) as number)) return fail("xml_malformed", `${where} contains a character that is not legal in XML`);
+      }
+    }
+    if (out.length > MAX_FIELD_CHARS) return fail("field_too_long", `${where} is longer than ${MAX_FIELD_CHARS} characters`);
+    return out;
   }
 }
 
@@ -209,27 +265,28 @@ export function parsePain001(xml: string, opts: ParsePain001Options): { batch: B
   }
 
   const text = xml.charCodeAt(0) === 0xfeff ? xml.slice(1) : xml;
-  // XXE / entity-expansion defence: a pain.001 never needs a DTD. Refuse outright, before any parsing.
-  if (/<!\s*(DOCTYPE|ENTITY)/i.test(text)) {
-    return fail("doctype_forbidden", "DOCTYPE and ENTITY declarations are not allowed");
+  // XXE / entity-expansion defence and feature refusal, on the raw text, before anything is parsed
+  rejectUnsupportedMarkup(text);
+  let tree: Node;
+  try {
+    const wellFormed = XMLValidator.validate(text);
+    if (wellFormed !== true) {
+      return fail("xml_malformed", `not well-formed XML: ${wellFormed.err.msg} (line ${wellFormed.err.line})`);
+    }
+    tree = new XMLParser({
+      ignoreAttributes: false,
+      attributeNamePrefix: "@_",
+      parseTagValue: false, // keep every value a string: no number coercion, leading zeros preserved
+      parseAttributeValue: false,
+      trimValues: true,
+      processEntities: false, // the parser decodes NOTHING; decodeReferences() does it once, strictly, on what we extract
+      htmlEntities: false,
+      isArray: (name) => /(^|:)(PmtInf|CdtTrfTxInf)$/.test(name),
+    }).parse(text) as Node;
+  } catch (e) {
+    if (e instanceof Pain001Error) throw e;
+    return fail("xml_malformed", `the XML parser refused the document: ${e instanceof Error ? e.message : String(e)}`);
   }
-  checkReferences(text);
-  const wellFormed = XMLValidator.validate(text);
-  if (wellFormed !== true) {
-    return fail("xml_malformed", `not well-formed XML: ${wellFormed.err.msg} (line ${wellFormed.err.line})`);
-  }
-
-  const parser = new XMLParser({
-    ignoreAttributes: false,
-    attributeNamePrefix: "@_",
-    parseTagValue: false, // keep every value a string: no number coercion, leading zeros preserved
-    parseAttributeValue: false,
-    trimValues: true,
-    processEntities: true,
-    htmlEntities: true, // decodes numeric character references; checkReferences() has already limited what may appear
-    isArray: (name) => /(^|:)(PmtInf|CdtTrfTxInf)$/.test(name),
-  });
-  const tree = parser.parse(text) as Node;
 
   // the validator tolerates trailing top-level elements; an XML document has exactly one root
   const roots = Object.keys(tree).filter((k) => !k.startsWith("?"));
@@ -252,8 +309,8 @@ export function parsePain001(xml: string, opts: ParsePain001Options): { batch: B
   const body = r.node(root, "CstmrCdtTrfInitn", "Document");
   const hdr = r.node(body, "GrpHdr", "Document/CstmrCdtTrfInitn");
   const msgId = r.text(hdr, "MsgId", "GrpHdr");
-  const hdrCount = r.optText(hdr, "NbOfTxs", "GrpHdr");
-  const hdrSum = r.optText(hdr, "CtrlSum", "GrpHdr");
+  const hdrCount = r.optPlain(hdr, "NbOfTxs", "GrpHdr");
+  const hdrSum = r.optPlain(hdr, "CtrlSum", "GrpHdr");
 
   const pmtInfs = r.list(body, "PmtInf", "CstmrCdtTrfInitn");
   if (pmtInfs.length === 0) return fail("no_instructions", "at least one PmtInf is required");
@@ -267,7 +324,7 @@ export function parsePain001(xml: string, opts: ParsePain001Options): { batch: B
   for (const [pi, pmtInf] of pmtInfs.entries()) {
     const pw = `PmtInf[${pi}]`;
     const pmtInfId = r.text(pmtInf, "PmtInfId", pw);
-    const debtorWallet = wallet(r.text(r.node(r.node(r.node(pmtInf, "DbtrAcct", pw), "Id", `${pw}/DbtrAcct`), "Othr", `${pw}/DbtrAcct/Id`), "Id", `${pw}/DbtrAcct/Id/Othr`), `${pw}/DbtrAcct/Id/Othr/Id`);
+    const debtorWallet = wallet(r.plain(r.node(r.node(r.node(pmtInf, "DbtrAcct", pw), "Id", `${pw}/DbtrAcct`), "Othr", `${pw}/DbtrAcct/Id`), "Id", `${pw}/DbtrAcct/Id/Othr`), `${pw}/DbtrAcct/Id/Othr/Id`);
     const txs = r.list(pmtInf, "CdtTrfTxInf", pw);
     if (txs.length === 0) return fail("no_instructions", `${pw} has no CdtTrfTxInf`);
 
@@ -277,7 +334,7 @@ export function parsePain001(xml: string, opts: ParsePain001Options): { batch: B
       const pmtId = r.node(tx, "PmtId", tw);
       const endToEndId = r.text(pmtId, "EndToEndId", `${tw}/PmtId`);
       const instrId = r.optText(pmtId, "InstrId", `${tw}/PmtId`);
-      const uetrRaw = r.optText(pmtId, "UETR", `${tw}/PmtId`);
+      const uetrRaw = r.optPlain(pmtId, "UETR", `${tw}/PmtId`);
 
       const pair = JSON.stringify([pmtInfId, endToEndId]);
       if (seenPair.has(pair)) {
@@ -308,12 +365,12 @@ export function parsePain001(xml: string, opts: ParsePain001Options): { batch: B
       const instd = r.req(amtNode, "InstdAmt", `${tw}/Amt`);
       const ccy = isNode(instd) ? instd["@_Ccy"] : undefined;
       if (ccy !== "QUSDC") return fail("currency_unsupported", `${tw}/Amt/InstdAmt/@Ccy must be "QUSDC", got "${clip(String(ccy))}"`);
-      const amount = parseDecimalAmount(r.textOf(instd, `${tw}/Amt/InstdAmt`), { what: `${tw}/Amt/InstdAmt` });
+      const amount = parseDecimalAmount(r.textOf(instd, `${tw}/Amt/InstdAmt`, "plain"), { what: `${tw}/Amt/InstdAmt` });
 
       const creditorName = r.text(r.node(tx, "Cdtr", tw), "Nm", `${tw}/Cdtr`);
       const cdtrAcct = r.node(tx, "CdtrAcct", tw);
       const creditorWallet = wallet(
-        r.text(r.node(r.node(cdtrAcct, "Id", `${tw}/CdtrAcct`), "Othr", `${tw}/CdtrAcct/Id`), "Id", `${tw}/CdtrAcct/Id/Othr`),
+        r.plain(r.node(r.node(cdtrAcct, "Id", `${tw}/CdtrAcct`), "Othr", `${tw}/CdtrAcct/Id`), "Id", `${tw}/CdtrAcct/Id/Othr`),
         `${tw}/CdtrAcct/Id/Othr/Id`,
       );
 
@@ -338,11 +395,11 @@ export function parsePain001(xml: string, opts: ParsePain001Options): { batch: B
       pmtTotal += amount;
     }
 
-    const pCount = r.optText(pmtInf, "NbOfTxs", pw);
+    const pCount = r.optPlain(pmtInf, "NbOfTxs", pw);
     if (pCount !== undefined && nbOfTxs(pCount, `${pw}/NbOfTxs`) !== BigInt(txs.length)) {
       return fail("count_mismatch", `${pw}/NbOfTxs says ${pCount} but it contains ${txs.length} transactions`);
     }
-    const pSum = r.optText(pmtInf, "CtrlSum", pw);
+    const pSum = r.optPlain(pmtInf, "CtrlSum", pw);
     if (pSum !== undefined && parseDecimalAmount(pSum, { allowZero: true, what: `${pw}/CtrlSum` }) !== pmtTotal) {
       return fail("ctrlsum_mismatch", `${pw}/CtrlSum ${pSum} does not equal the sum of its instructions`);
     }
