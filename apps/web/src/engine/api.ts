@@ -89,6 +89,12 @@ export interface VerifyCheck {
   code?: string;
   /** every code the check found */
   codes?: string[];
+  /**
+   * Sentences that do NOT change the status: something a reader should know about a check that still passes (today: a bound
+   * paying wallet that is a contract, whose binding is only as strong as that contract's own call policy). Show them beside the
+   * check's sentence. Built by the verifier from constants and validated addresses only.
+   */
+  notes?: string[];
 }
 
 export interface VerifyReport {
@@ -111,6 +117,12 @@ export interface VerifyReport {
   /** set when this run was on a deliberately modified copy */
   tampered?: { kind: TamperKind; what: string };
   /**
+   * The bound paying wallets that are contracts (lower case), as the verifier read them. Informational, never changes the verdict:
+   * a binding is written by whoever calls `bindPayer`, so for a contract it is only as strong as the contract's own call policy.
+   * The payers check carries the sentence in its `notes`. Empty when the payers were not read.
+   */
+  contractPayers?: Address[];
+  /**
    * Which ReportAnchor registry this run believed, and why (never the address the report names on its own say-so).
    * `plain` is a sentence to print under the verdict. Absent only for results that predate it.
    * basis: "pinned" = compiled into this app; "supplied" = set in this site's configuration (`VITE_ANCHOR_ADDRESS`);
@@ -120,7 +132,21 @@ export interface VerifyReport {
    * or null when a recorded chain file named the registry or none was trusted. Draw the trust chip from `source` when present, so
    * the chip and the check sentence cannot disagree. ("pinned" is only ever the address compiled into this app.)
    */
-  trust?: { anchor: Address | null; source?: "pinned" | "configured" | "user-supplied" | null; basis: "pinned" | "supplied" | "user-supplied" | "fixture-declared" | "none"; plain: string };
+  trust?: {
+    anchor: Address | null;
+    source?: "pinned" | "configured" | "user-supplied" | null;
+    basis: "pinned" | "supplied" | "user-supplied" | "fixture-declared" | "none";
+    /**
+     * The verifier's own flag: true ONLY when the run rests on the registry pinned in this app AND the live chain. "pinned" is never
+     * said of a run where this is false. A pass that is not `pinned` is a weaker statement than the bare word VALID.
+     */
+    pinned?: boolean;
+    /** The verifier's own flag: true when the run read a recorded chain file (a local-fixture report), so it says nothing about QIE mainnet. Say so beside any pass. */
+    simulated?: boolean;
+    /** The caller's statement, carried by the verifier: every chain read of this run went to a node on this machine (a rehearsal on a local chain), so it says nothing about QIE mainnet either. `pinned` is false whenever this is true. */
+    localChain?: boolean;
+    plain: string;
+  };
 }
 
 export type TamperKind = "amount" | "txHash" | "signer" | "extra-allocation" | "invoice-amount";

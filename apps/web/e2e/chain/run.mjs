@@ -399,7 +399,7 @@ async function main() {
     s = await state();
     check(s.anchoring.status === "anchored" && s.anchoring.records.length === 1, "the workspace says anchored", s.anchoring);
     eq(sh("cast", ["call", ANCHOR, "anchorOf(bytes32,uint64)(bytes32)", s.ledger.ledgerId, "1", "--rpc-url", RPC]), built.draft.hash, "the chain stores the report hash at seq 1");
-    check(s.verification.status === "done" && s.verification.result.verdict === "valid", "the in-browser verification is VALID", { verdict: s.verification.result?.verdict, checks: s.verification.result?.checks?.map((c) => `${c.id}:${c.status}`) });
+    check(s.verification.status === "done" && s.verification.result.verdict === "valid" && s.verification.result.trust.pinned === false && s.verification.result.trust.simulated === false && s.verification.result.trust.source === "configured", "the in-browser verification is VALID, and says it rests on a configured registry (not pinned, not simulated)", { verdict: s.verification.result?.verdict, checks: s.verification.result?.checks?.map((c) => `${c.id}:${c.status}`) });
     eq(s.verification.result.statuses.map((x) => [x.invoice, x.status, x.label]).sort((a, b) => a[0].localeCompare(b[0])), [["INV-E2E-1", "settled", "CHAIN"], ["INV-E2E-2", "settled", "SIGNER"], ["INV-E2E-3", "outstanding", "IMPORTED"], ["INV-E2E-4", "settled", "CHAIN"]], "result: E2E-1 CHAIN, E2E-2 SIGNER, E2E-3 still outstanding (its signature was withdrawn), E2E-4 CHAIN by reference");
     eq(s.rpcSources.used >= 1 && s.rpcSources.total >= 1, true, "the page reports which RPC sources it used");
 
@@ -433,8 +433,11 @@ async function main() {
         return { code: e.status, out: `${e.stdout ?? ""}${e.stderr ?? ""}`.trim() };
       }
     };
+    // this run trusts a registry named with --anchor (nothing is pinned) and reads a node on this machine (anvil is not QIE mainnet), so
+    // the strongest pass is not available: the verifier says VALID with its basis on the same line and exits 3, not 0 (0 is only for the
+    // pinned registry on the live chain)
     const good = runVerifier(reportFile, ANCHOR);
-    check(good.code === 0 && /\bVALID\b/.test(good.out.split("\n").at(-1)), "verifier: VALID, exit 0", good);
+    check(good.code === 3 && good.out.split("\n").at(-1) === "VALID (registry supplied by you, not pinned; local chain)", "verifier: VALID (registry supplied by you, not pinned; local chain), exit 3 (never 0)", { code: good.code, last: good.out.split("\n").at(-1) });
     const tampered = JSON.parse(text);
     tampered.batches[0].instructions[0].amount = "1";
     writeFileSync(join(work, "tampered.json"), JSON.stringify(tampered, null, 2));
@@ -460,8 +463,10 @@ async function main() {
         code = e.status;
         out = `${e.stdout ?? ""}${e.stderr ?? ""}`.trim();
       }
-      const want = j.verdict === "valid" ? 0 : j.verdict === "invalid" ? 1 : 2;
-      check(code === want && /LOCAL FIXTURE/.test(out), `${id}: the CLI agrees with the session (${j.verdict}, exit ${want})`, { verdict: j.verdict, code, tail: out.split("\n").slice(-2) });
+      // a pass on a recorded chain file is never the strongest kind: exit 3 and the last line says SIMULATED
+      const want = j.verdict === "valid" ? 3 : j.verdict === "invalid" ? 1 : 2;
+      const last = out.split("\n").at(-1);
+      check(code === want && /LOCAL FIXTURE/.test(out) && (j.verdict !== "valid" || /^VALID \(SIMULATED/.test(last)), `${id}: the CLI agrees with the session (${j.verdict}, exit ${want}${j.verdict === "valid" ? ", SIMULATED" : ""})`, { verdict: j.verdict, code, tail: out.split("\n").slice(-2) });
     }
 
     // ---- a page reload: the saved draft is re-read from the chain, not trusted

@@ -23,6 +23,7 @@ export const KNOWN: Record<string, { title: string; expect: "valid" | "invalid";
   "s1-ambiguous": { title: "Two invoices, one payment", expect: "valid", shows: "Two equal invoices and one plain transfer: neither invoice is marked paid, and the transfer is ambiguous." },
   "s3-signed": { title: "One signed allocation", expect: "valid", shows: "A treasury signer assigned the transfer to invoice A: A is settled (SIGNER), B is still outstanding." },
   "s4-partial-referenced": { title: "Two partial payments with a reference", expect: "valid", shows: "Two 25.00 transfers carry invoice A's reference in their calldata: A is settled with no signature (CHAIN)." },
+  "contract-payer": { title: "A paying wallet that is a contract", expect: "valid", shows: "The report is valid, and a note says the paying wallet is a contract: its binding is only as strong as that contract's own call policy, because an open relay can be bound by anyone." },
   superseded: { title: "A newer report exists", expect: "valid", shows: "Position 1 is anchored and a newer position 2 exists: still checked as disclosed, and flagged as superseded." },
   "s2-double-allocation": { title: "One transfer counted twice", expect: "invalid", shows: "The same 50.00 transfer is signed to both invoices, so an accounting rule fails." },
   "s6-tampered-amount": { title: "Signed amount edited", expect: "invalid", shows: "A signed allocation was edited after signing (30.00 to 50.00)." },

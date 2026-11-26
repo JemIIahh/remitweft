@@ -11,7 +11,7 @@ describe("bundled fixtures", () => {
   it("lists every known fixture in a fixed order, each with its chain file", async () => {
     const list = await engine.fixtures();
     expect(list.map((f) => f.id)).toEqual(Object.keys(KNOWN));
-    expect(list.filter((f) => f.expect === "valid")).toHaveLength(4);
+    expect(list.filter((f) => f.expect === "valid").map((f) => f.id)).toEqual(["s1-ambiguous", "s3-signed", "s4-partial-referenced", "contract-payer", "superseded"].sort((x, y) => Object.keys(KNOWN).indexOf(x) - Object.keys(KNOWN).indexOf(y)));
     for (const f of list) {
       expect(f.title.length).toBeGreaterThan(3);
       expect(f.reportText.length).toBeGreaterThan(100);

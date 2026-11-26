@@ -9,7 +9,7 @@ import { fixtureReader, parseChainFixture } from "@remitweft/chain";
 import { REPORT_ANCHOR, createLedger, ledgerIdOf, toReport } from "@remitweft/core";
 import { engine } from "./index";
 import { verifyAnyReportText } from "./verify-any";
-import { verifyReportText } from "./verifier";
+import { trustPlain, verifyReportText } from "./verifier";
 import { createLiveChain } from "./rpc";
 import { FakeQie } from "../workspace/fake-qie";
 
@@ -90,10 +90,43 @@ describe("review2 F1: the trust line says where the registry address came from",
     }
   });
 
-  it("a recorded chain file's simulated registry has no source (null), and 'fixture-declared' basis", async () => {
+  it("a recorded chain file's simulated registry has no source (null), 'fixture-declared' basis, and is marked simulated, never pinned", async () => {
     const f = (await engine.fixtures()).find((x) => x.id === "s3-signed")!;
     const r = await engine.verifyReportText(f.reportText, { chainFixtureText: f.chainFixtureText });
-    expect(r.trust).toMatchObject({ source: null, basis: "fixture-declared" });
+    expect(r.verdict).toBe("valid");
+    expect(r.trust).toMatchObject({ source: null, basis: "fixture-declared", pinned: false, simulated: true });
+  });
+
+  it("a VALID that does not rest on the pinned registry and the live chain says so: pinned false, and simulated true for a recorded chain", async () => {
+    // a mainnet report against a configured / typed-in registry, read live: valid-shaped, but not pinned
+    for (const trust of ["configured", "user-supplied"] as const) {
+      const r = await verifyAnyReportText(mainnetReportText(), {}, { chain: createLiveChain({ reader: new FakeQie().port() }), trustedAnchor: { address: B, trust } });
+      expect(r.trust).toMatchObject({ source: trust, pinned: false, simulated: false });
+      expect(r.trust!.plain).not.toMatch(/pinned in this app/);
+    }
+    // a local-fixture report whose caller names the chain file's own registry: valid, simulated, plain says so, never "pinned"
+    const f = (await engine.fixtures()).find((x) => x.id === "s3-signed")!;
+    const reader = fixtureReader(parseChainFixture(JSON.parse(f.chainFixtureText)));
+    const anchor = parseChainFixture(JSON.parse(f.chainFixtureText)).trustedAnchor!;
+    for (const trust of ["configured", "user-supplied"] as const) {
+      const r = await verifyReportText(f.reportText, { reader, trustedAnchor: { address: anchor, trust } });
+      expect(r.verdict).toBe("valid");
+      expect(r.trust).toMatchObject({ source: trust, pinned: false, simulated: true });
+    }
+    const shown = await verifyAnyReportText(f.reportText, { chainFixtureText: f.chainFixtureText }, { trustedAnchor: { address: anchor, trust: "configured" } });
+    expect(shown.verdict).toBe("valid");
+    expect(shown.trust).toMatchObject({ pinned: false, simulated: true });
+    expect(shown.trust!.plain).toMatch(/SIMULATED/);
+  });
+
+  it("naming a registry other than the chain file's is undetermined (trust_conflict), nothing is believed, and it is not a pass", async () => {
+    const f = (await engine.fixtures()).find((x) => x.id === "s3-signed")!;
+    const reader = fixtureReader(parseChainFixture(JSON.parse(f.chainFixtureText)));
+    const r = await verifyReportText(f.reportText, { reader, trustedAnchor: { address: B, trust: "user-supplied" } });
+    expect(r.verdict).toBe("undetermined");
+    expect(r.checks.some((c) => c.codes.includes("trust_conflict"))).toBe(true);
+    expect(r.trust).toMatchObject({ anchor: null, pinned: false, simulated: true });
+    expect(r.view).toBeNull();
   });
 });
 
@@ -107,7 +140,7 @@ describe("review2 F1: no path in the app can call another address 'pinned'", () 
     const r = await verifyReportText(mainnetReportText(), { reader: qie.port(), trustedAnchor: { address: A, trust: "pinned" } });
     expect(r.verdict).toBe("undetermined");
     expect(r.view).toBeNull();
-    expect(r.trust).toEqual({ anchor: null, source: null, basis: "none" });
+    expect(r.trust).toEqual({ anchor: null, source: null, basis: "none", pinned: false, simulated: false, localChain: false });
     expect(r.checks.map((c) => c.status)).toEqual(["unknown", ...Array(r.checks.length - 1).fill("skip")]);
     const first = r.checks[0]!;
     expect(first.codes).toEqual(["trust_source_refused"]);
@@ -138,5 +171,44 @@ describe("review2 F1: no path in the app can call another address 'pinned'", () 
     const deps = { chain: createLiveChain({ reader: new FakeQie().port() }), trustedAnchor: { address: REPORT_ANCHOR, trust: "pinned" as const } };
     const r = await verifyAnyReportText(mainnetReportText(), {}, deps);
     expect(r.trust).toMatchObject({ anchor: REPORT_ANCHOR.toLowerCase(), source: "pinned", basis: "pinned" });
+  });
+});
+
+describe("what the verifier adds beside a pass: localChain, per-check notes, contractPayers", () => {
+  it("a run the caller says was read from a local chain is labelled so, is never 'pinned', and its trust sentence says it", async () => {
+    const live = () => ({ reader: new FakeQie().port(), trustedAnchor: { address: B, trust: "configured" as const } });
+    const plain = await verifyReportText(mainnetReportText(), live());
+    expect(plain.trust).toMatchObject({ localChain: false, pinned: false, source: "configured" });
+    expect(trustPlain(plain.trust)).not.toMatch(/local chain/);
+    const local = await verifyReportText(mainnetReportText(), { ...live(), localChain: true });
+    expect(local.trust).toMatchObject({ localChain: true, pinned: false, source: "configured", basis: "supplied" });
+    expect(trustPlain(local.trust)).toMatch(/read from a local chain, not QIE mainnet/);
+  });
+
+  it("the pinned address on a local chain is still not 'pinned': basis supplied, source says where it came from", async () => {
+    // (the only way to claim the pinned address is to be it, which needs a build that pins one)
+    if (REPORT_ANCHOR === null) return;
+    const r = await verifyReportText(mainnetReportText(), { reader: new FakeQie().port(), trustedAnchor: { address: REPORT_ANCHOR, trust: "pinned" }, localChain: true });
+    expect(r.trust).toMatchObject({ source: "pinned", pinned: false, localChain: true, basis: "supplied" });
+    expect(trustPlain(r.trust)).toMatch(/pinned in this app's code/);
+    expect(trustPlain(r.trust)).toMatch(/local chain/);
+  });
+
+  it("a paying wallet that is a contract: still VALID, the payers check carries a note, and contractPayers lists it (fixture contract-payer)", async () => {
+    const f = (await engine.fixtures()).find((x) => x.id === "contract-payer");
+    expect(f, "contract-payer is listed").toBeDefined();
+    expect(f!.expect).toBe("valid");
+    const r = await engine.verifyReportText(f!.reportText, { chainFixtureText: f!.chainFixtureText });
+    expect(r.verdict).toBe("valid");
+    expect(r.contractPayers).toEqual(["0x8a2c50c08d5e69a37fe905f605563a409500faaa"]);
+    const payers = r.checks.find((c) => c.id === "payers")!;
+    expect(payers.status).toBe("pass");
+    expect(payers.notes).toHaveLength(1);
+    expect(payers.notes![0]).toMatch(/is a contract: its binding is only as strong as the contract's own call policy/);
+    // and an ordinary EOA payer has no notes and no contract payers
+    const plainFixture = (await engine.fixtures()).find((x) => x.id === "s3-signed")!;
+    const ordinary = await engine.verifyReportText(plainFixture.reportText, { chainFixtureText: plainFixture.chainFixtureText });
+    expect(ordinary.contractPayers).toEqual([]);
+    expect(ordinary.checks.every((c) => c.notes === undefined)).toBe(true);
   });
 });

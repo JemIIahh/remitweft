@@ -32,16 +32,30 @@ export type { Check, CheckStatus, TrustSource, VerifyResult };
  * app: the verifier refuses the word for any other address), "configured" (this site's configuration, `VITE_ANCHOR_ADDRESS`) or
  * "user-supplied" (typed in by the person, which nothing but their word vouches for); null for a simulated registry a recorded
  * chain file names, or when nothing is trusted. `basis` is the older, coarser name for the same fact and is derived from it here:
- * the verifier's "supplied" (configured or typed in) is split into "supplied" (configured) and "user-supplied".
+ * the verifier's "supplied" (configured or typed in) is split into "supplied" (configured) and "user-supplied", and "pinned" is
+ * only ever said of a run the verifier itself calls pinned (`trust.pinned`: the pinned registry AND the live chain).
+ *
+ * `pinned`, `simulated` and `localChain` are the verifier's own flags: a pass is the strongest kind only when `pinned` AND NOT
+ * `localChain` (the pinned registry read from the live QIE chain; this app says "pinned" of nothing else), a run on a recorded chain
+ * file (`simulated`) says nothing about QIE mainnet whatever registry it names, and `localChain` (the caller said every read went
+ * to a node on this machine) says the same of a rehearsal.
  */
 export type TrustBasis = VerifyResult["trust"]["basis"] | "user-supplied";
 /** the verifier's own result, with the trust basis derived from its `source` (a VerifyResult is one) */
-export type VerifierResult = Omit<VerifyResult, "trust"> & { trust: { anchor: VerifyResult["trust"]["anchor"]; source: TrustSource | null; basis: TrustBasis } };
+export type VerifierResult = Omit<VerifyResult, "trust"> & {
+  trust: { anchor: VerifyResult["trust"]["anchor"]; source: TrustSource | null; basis: TrustBasis; pinned: boolean; simulated: boolean; localChain: boolean };
+};
 
 export interface VerifyContext {
   reader: ChainReader;
   /** default: the pinned / configured one, else none */
   trustedAnchor?: TrustedAnchorInfo;
+  /**
+   * The caller's statement that every chain read of this run goes to a node on this machine (a rehearsal on a local chain). Only the
+   * caller can know it; it is carried to the verifier, which labels the run `trust.localChain` and never lets it make a pass
+   * stronger. Nothing in the app sets it today.
+   */
+  localChain?: boolean;
 }
 
 type ReportMode = "mainnet" | "local-fixture";
@@ -55,15 +69,17 @@ const modeOfInput = (v: unknown): ReportMode | null => {
  *  - a mainnet report: the pinned / configured address (`resolveTrustedAnchor`), never the one the report names; none means undetermined.
  *  - a local-fixture report: its own SIMULATED trust root, which is the registry the recorded chain file declares
  *    (`reader.trustedAnchor`); the verifier takes it from the reader, so the mainnet address is NOT offered here. Only an address the
- *    caller names explicitly is passed on (the verifier then insists the chain file agrees).
+ *    caller names explicitly is passed on, and the verifier then requires it to be the SAME address as the chain file's registry
+ *    (otherwise the result is undetermined, code `trust_conflict`, and nothing is read from either).
  */
 const optionsOf = (ctx: VerifyContext, mode: ReportMode | null) => {
+  const local = ctx.localChain === true ? { localChain: true } : {};
   if (mode === "local-fixture") {
     const t = ctx.trustedAnchor;
-    return t?.address ? { reader: ctx.reader, trustedAnchor: t.address, ...sourceOption(t) } : { reader: ctx.reader };
+    return t?.address ? { reader: ctx.reader, trustedAnchor: t.address, ...sourceOption(t), ...local } : { reader: ctx.reader, ...local };
   }
   const t = ctx.trustedAnchor ?? resolveTrustedAnchor();
-  return { reader: ctx.reader, trustedAnchor: t.address, ...sourceOption(t) };
+  return { reader: ctx.reader, trustedAnchor: t.address, ...sourceOption(t), ...local };
 };
 
 /**
@@ -76,12 +92,23 @@ function sourceOption(t: TrustedAnchorInfo): { trustSource?: TrustSource } {
   return t.trust === "pinned" || t.trust === "configured" || t.trust === "user-supplied" ? { trustSource: t.trust } : {};
 }
 
-const BASIS_OF_SOURCE: Record<TrustSource, TrustBasis> = { pinned: "pinned", configured: "supplied", "user-supplied": "user-supplied" };
+const BASIS_OF_SOURCE: Record<Exclude<TrustSource, "pinned">, TrustBasis> = { configured: "supplied", "user-supplied": "user-supplied" };
 
-/** the package's `basis` calls both configured and typed-in addresses "supplied"; its `source` tells them apart, and this says which */
+/**
+ * The package's `basis` calls both configured and typed-in addresses "supplied"; its `source` tells them apart, and this says
+ * which. "pinned" is said ONLY when the verifier says the run is pinned AND it did not read a local chain
+ * (`trust.pinned && !trust.localChain`); the pinned address on a recorded chain file is a simulated registry, so it reads
+ * "fixture-declared" (the basis that means "a registry that is not a real one"), and on a local chain it reads "supplied" (an
+ * address that was named, not a pinned-and-live run; `source` still says where it came from).
+ */
 function relabelTrust(r: VerifyResult): VerifierResult {
-  const source = r.trust.source ?? null;
-  return { ...r, trust: { anchor: r.trust.anchor, source, basis: source === null ? r.trust.basis : BASIS_OF_SOURCE[source] } };
+  const t = r.trust;
+  const source = t.source ?? null;
+  const simulated = t.simulated === true;
+  const localChain = t.localChain === true;
+  const pinned = t.pinned === true && !localChain;
+  const basis: TrustBasis = source === null ? t.basis : source === "pinned" ? (pinned ? "pinned" : simulated ? "fixture-declared" : "supplied") : BASIS_OF_SOURCE[source];
+  return { ...r, trust: { anchor: t.anchor, source, basis, pinned, simulated, localChain } };
 }
 
 /**
@@ -98,7 +125,7 @@ async function refusedTrust(ctx: VerifyContext, e: TrustSourceError): Promise<Ve
       ? { id, title, status: "unknown", plain: sentence, codes: ["trust_source_refused"], details: { failures: [{ code: "trust_source_refused", message: e.message }] } }
       : { id, title, status: "skip", plain: "Not checked: the registry that may be trusted is not settled.", codes: [] };
   });
-  return relabelTrust({ ...template, verdict: "undetermined", reportHash: null, mode: null, checks, view: null, sources: null, trust: { anchor: null, source: null, basis: "none" } });
+  return relabelTrust({ ...template, verdict: "undetermined", reportHash: null, mode: null, checks, view: null, sources: null, trust: { anchor: null, source: null, basis: "none", pinned: false, simulated: false, localChain: false } });
 }
 
 /** runs the verifier, turning only a refused trust claim into an undetermined result (everything else, notably `ReaderNotLiveError`, propagates) */
@@ -154,6 +181,15 @@ function labelOfInvoice(i: LedgerView["invoices"][number]): EvidenceLabel {
 /** one sentence under the verdict: which registry was believed and why (constants plus a validated address) */
 export function trustPlain(t: VerifierResult["trust"]): string {
   if (t.anchor === null) return "No registry is trusted for this run, so nothing was read from one.";
+  // the pinned address, read from a local chain: still the pinned address, but not the strongest kind of run
+  const sentence = t.source === "pinned" && !t.pinned && !t.simulated ? `The registry trusted here is ${t.anchor}, the address pinned in this app's code.` : trustSentence(t);
+  // a run on a recorded chain file, or on a chain on this machine, says nothing about QIE mainnet, whichever registry it names
+  if (t.simulated && t.basis !== "fixture-declared") return `${sentence} SIMULATED: this run read a recorded chain file, not QIE mainnet.`;
+  if (t.localChain) return `${sentence} This run was read from a local chain, not QIE mainnet.`;
+  return sentence;
+}
+
+function trustSentence(t: VerifierResult["trust"]): string {
   switch (t.basis) {
     case "pinned":
       return `The registry trusted here is ${t.anchor}, pinned in this app's code.`;
@@ -205,6 +241,7 @@ export function toVerifyReport(
     ...(c.label ? { label: c.label } : {}),
     plain: plainOf(c, r.mode, extra.report),
     ...(c.codes[0] ? { code: c.codes[0], codes: c.codes } : {}),
+    ...(c.notes && c.notes.length > 0 ? { notes: [...c.notes] } : {}),
   }));
   const n = (s: CheckStatus) => r.checks.filter((c) => c.status === s).length;
   const summary =
@@ -225,6 +262,7 @@ export function toVerifyReport(
     sources: r.sources,
     ...(extra.rpc ? { rpc: extra.rpc } : {}),
     ...(extra.tampered ? { tampered: extra.tampered } : {}),
-    trust: { anchor: r.trust.anchor, source: r.trust.source, basis: r.trust.basis, plain: trustPlain(r.trust) },
+    trust: { anchor: r.trust.anchor, source: r.trust.source, basis: r.trust.basis, pinned: r.trust.pinned, simulated: r.trust.simulated, localChain: r.trust.localChain, plain: trustPlain(r.trust) },
+    contractPayers: [...r.contractPayers],
   };
 }
