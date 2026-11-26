@@ -1,8 +1,7 @@
 /**
- * SPEC §6.2 additions: a signature that the payment's own reference displaces, withdrawing it, and a UETR that is
- * unique per ledger. The pure wording is tested directly; the flows that need the engine's new rules (displacement,
- * removeSignedAllocation, duplicate_uetr) switch on by themselves when @remitweft/core has them and are reported as
- * SKIPPED, not passed, until then.
+ * SPEC §6.2: a signature that the payment's own reference displaces (`reference_displaced`), a signature that simply
+ * does not fit (`over_cap`), withdrawing either with `allocate remove`, and a UETR that is unique per ledger
+ * (`duplicate_uetr`). The wording is tested directly and the flows end to end against the real engine.
  */
 import { describe, expect, it } from "vitest";
 import { syntheticFixture, syntheticTx } from "@remitweft/chain";
@@ -10,11 +9,10 @@ import { accounts } from "@remitweft/core/testkit";
 import * as core from "@remitweft/core";
 import { fromReport, getInstructions, parsePain001, type EventView, type Hex, type InvoiceView } from "@remitweft/core";
 import { displacedNotes } from "../src/commands/status.js";
+import { parseAllocationRequest, signedAllocationFrom } from "../src/allocation.js";
+import { serializeWorkspace } from "../src/workspace.js";
 import { explainImportConflict } from "../src/explain.js";
 import { ONE_P, PAYER, SUPPLIER, TWO_EQUAL, UETR_P, makeEnv, painXml, txh, usdc, type Env } from "./helpers.js";
-
-const engine = core as unknown as { removeSignedAllocation?: unknown };
-const hasRemove = typeof engine.removeSignedAllocation === "function";
 
 const signJson = (file: string): Promise<Hex> => {
   const j = JSON.parse(file);
@@ -68,14 +66,14 @@ describe("duplicate_uetr: the words", () => {
     expect(explainImportConflict("instruction_conflict", undefined, {} as core.LedgerState)).toContain("instruction_conflict: same id as an imported instruction but different content; NOT imported");
   });
 
-  it("the import command prints it (needs the engine's duplicate_uetr rule)", async (t) => {
+  it("the import command prints it: a UETR already used by an earlier batch is a conflict, and nothing is imported", async () => {
     const env = makeEnv();
     await env.init();
     env.write("x.xml", painXml({ msgId: "MSG-X", items: [{ e2e: "INV-X", amount: "1.00", uetr: "3f1b6a52-8c0e-4d7a-9b21-5e4c7d0a1f10" }] }));
     env.write("y.xml", painXml({ msgId: "MSG-Y", items: [{ e2e: "INV-Y", amount: "1.00", uetr: "3f1b6a52-8c0e-4d7a-9b21-5e4c7d0a1f10" }] }));
     await env.run(["import", "x.xml", "--source", "sample"]);
     const r = await env.run(["import", "y.xml", "--source", "sample"]);
-    if (r.code === 0) return t.skip(); // this engine does not reject a duplicate UETR yet
+    expect(r.code).toBe(1);
     expect(r.out).toContain("! INV-Y");
     expect(r.out).toContain("duplicate_uetr: its UETR 3f1b6a52-8c0e-4d7a-9b21-5e4c7d0a1f10 already belongs to INV-X");
     const j = (await env.run(["import", "y.xml", "--source", "sample", "--json"])).json();
@@ -120,7 +118,7 @@ describe("allocate remove", () => {
     expect(r.err).toContain("is not in this workspace");
   });
 
-  it.skipIf(!hasRemove)("the whole story: import AFTER signing displaces the signature; status says so; remove cleans it", async () => {
+  it("the whole story: import AFTER signing displaces the signature; status says so; remove cleans it", async () => {
     const env = await ledgerWithSignature();
     expect((await env.run(["status", "--offline"])).out).toContain("ISSUES  none");
 
@@ -135,7 +133,12 @@ describe("allocate remove", () => {
     expect(refused.code).toBe(1);
     expect(refused.err).toContain("reference_displaced");
 
-    const rm = await env.run(["allocate", "remove", "--invoice", "INV-A", "--event", `${txh("ref1")}:0`]);
+    // each problem is listed once, although the engine reports reference_displaced both as an issue and as a rule failure
+    expect(st.out.match(/- reference_displaced:/g)).toHaveLength(1);
+    // run exactly what status printed (the invoice key, never the free-text id)
+    const printed = /`(remitweft allocate remove [^`]+)`/.exec(st.out)?.[1] as string;
+    expect(printed).toMatch(/^remitweft allocate remove --invoice-key 0x[0-9a-f]{64} --event 0x[0-9a-f]{64}:0$/);
+    const rm = await env.run(printed.split(" ").slice(1));
     expect(rm.code, rm.err).toBe(0);
     expect(rm.out).toContain("Withdrawn: the signed allocation of 2.50 QUSDC");
     expect(rm.out).toContain("already anchored is unaffected");
@@ -149,10 +152,64 @@ describe("allocate remove", () => {
     expect(again.err).toContain("there is no signed allocation");
   });
 
-  it.skipIf(!hasRemove)("--json reports the withdrawal", async () => {
+  it("after the withdrawal the report builds (no displaced signature, nothing to block it)", async () => {
+    const env = await ledgerWithSignature();
+    await env.run(["import", "p.xml", "--source", "sample"]);
+    expect((await env.run(["report", "build", "--seq", "1", "--out", "r.json"])).code).toBe(1);
+    expect((await env.run(["allocate", "remove", "--invoice", "INV-A", "--event", `${txh("ref1")}:0`])).code).toBe(0);
+    const built = await env.run(["report", "build", "--seq", "1", "--out", "r.json"]);
+    expect(built.code, built.err).toBe(0);
+    expect(built.out).toContain("0 signed allocations, 1 chain reference");
+  });
+
+  it("--json reports the withdrawal", async () => {
     const env = await ledgerWithSignature();
     const j = (await env.run(["allocate", "remove", "--invoice", "INV-A", "--event", txh("ref1"), "--json"])).json();
     expect(j).toMatchObject({ ok: true, status: "withdrawn", invoice: "INV-A", amount: "2500000", changed: true });
   });
 });
 
+describe("over_cap: a signature that does not fit and has no reference behind it", () => {
+  const fixture = () => syntheticFixture({ headBlock: 1000, transactions: [syntheticTx({ txHash: txh("plain"), from: PAYER, to: SUPPLIER, value: usdc(5), blockNumber: 100 })] });
+
+  /** The CLI refuses to record a second signature on a fully allocated transfer, so build the state by hand (the way a hand-edited workspace would arrive). */
+  async function handEditedLedger(): Promise<Env> {
+    const env = makeEnv({ fixture: fixture() });
+    await env.init();
+    env.write("two.xml", TWO_EQUAL);
+    await env.run(["import", "two.xml", "--source", "sample"]);
+    await env.run(["event", "add", txh("plain")]);
+    // two valid signatures, each for the whole 5.00 transfer, to two different invoices
+    for (const [inv, out] of [["INV-A", "a.json"], ["INV-B", "b.json"]] as const) {
+      await env.run(["allocate", "request", "--invoice", inv, "--event", `${txh("plain")}:0`, "--amount", "5.00", "--out", out]);
+    }
+    const sigA = await signJson(env.read("a.json"));
+    const sigB = await signJson(env.read("b.json"));
+    expect((await env.run(["allocate", "add", "--request", "a.json", "--signature", sigA])).code).toBe(0);
+    const refused = await env.run(["allocate", "add", "--request", "b.json", "--signature", sigB]);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("event_overallocated"); // the CLI never records it ...
+    // ... so write it into the workspace file directly, in the engine's own canonical form
+    const state = fromReport(JSON.parse(env.read("remitweft.ledger.json")).report);
+    const second = signedAllocationFrom(state, parseAllocationRequest(JSON.parse(env.read("b.json")), state), sigB, accounts.treasury.address);
+    env.write("remitweft.ledger.json", serializeWorkspace({ ...state, signed: [...state.signed, second] }));
+    return env;
+  }
+
+  it("status says plainly that it does not fit, that no reference is involved, and prints the withdraw command (by key)", async () => {
+    const env = await handEditedLedger();
+    const st = await env.run(["status", "--offline"]);
+    expect(st.code).toBe(1);
+    expect(st.out).toMatch(/Signature for INV-[AB] does not fit: it asks for 5\.00 QUSDC, more than 0x[0-9a-f]+….*#0 has left or INV-[AB] is still owed\. No payment reference is involved; it counts for nothing\. Withdraw it with `remitweft allocate remove --invoice-key 0x[0-9a-f]{64} --event 0x[0-9a-f]{64}:0`\./);
+    expect(st.out).not.toContain("is displaced"); // that is the other case
+    expect(st.out).not.toContain("reference_displaced");
+    expect(st.out).toMatch(/event_overallocated|invoice_overallocated/); // the engine's cap code is in the issue list
+    // the printed command withdraws it and the ledger is clean again
+    const printed = /`(remitweft allocate remove [^`]+)`/.exec(st.out)?.[1] as string;
+    const rm = await env.run(printed.split(" ").slice(1));
+    expect(rm.code, rm.err).toBe(0);
+    const after = await env.run(["status", "--offline"]);
+    expect(after.code).toBe(0);
+    expect(after.out).toContain("ISSUES  none");
+  });
+});

@@ -81,7 +81,7 @@ export async function status(args: string[], ctx: Ctx): Promise<number> {
       ctx.say(lines[n + 1] as string);
       const note = invoiceNote(i, view.events);
       if (note) ctx.say(`      ${note}`);
-      for (const d of displacedNotes(i, view.events, label)) ctx.say(`      ${d}`);
+      for (const d of [...displacedNotes(i, view.events, label), ...overCapNotes(i, view.events, label)]) ctx.say(`      ${d}`);
     });
   }
   ctx.say();
@@ -106,13 +106,31 @@ export async function status(args: string[], ctx: Ctx): Promise<number> {
 
   const t = view.totals;
   ctx.say(`TOTALS  due ${formatQusdc(t.due)} · allocated ${formatQusdc(t.allocated)} · outstanding ${formatQusdc(t.outstanding)} · transferred ${formatQusdc(t.transferred)} · unallocated on chain ${formatQusdc(t.unallocatedOnChain)}`);
-  const problems = [...view.issues.map((i) => `${i.code}: ${clean(i.message)}`), ...rules.failures.map((f) => `${f.code}: ${clean(f.message)}`)];
+  // the engine reports some problems both as view issues and as rule failures (e.g. reference_displaced): say each once
+  const problems = [...new Set([...view.issues.map((i) => `${i.code}: ${clean(i.message)}`), ...rules.failures.map((f) => `${f.code}: ${clean(f.message)}`)])];
   ctx.say(problems.length === 0 ? "ISSUES  none" : `ISSUES  ${plural(problems.length, "issue")}`);
   for (const p of problems) ctx.say(`  - ${p}`);
   if (view.events.some((e) => e.ambiguous)) {
     ctx.say("To resolve an ambiguous transfer a signer must choose the invoice: remitweft allocate request --invoice-key <invoiceKey> --event <txHash>:<logIndex> --amount <QUSDC>");
   }
   return rules.ok ? 0 : 1;
+}
+
+/**
+ * SPEC §6.2: a signature that does not fit and has NO payment reference behind it (`over_cap`): signed against signed,
+ * or against the invoice. The CLI refuses to record such a signature, so it can only appear in a hand-edited
+ * workspace; it is shown, counted nowhere, and blocks the report just like a displaced one.
+ */
+export function overCapNotes(i: InvoiceView, events: EventView[], label: (k: string) => string): string[] {
+  return i.allocations
+    .filter((a) => a.conflict === "over_cap")
+    .map((a) => {
+      const e = events.find((x) => x.eventKey === a.eventKey);
+      const mine = label(i.invoiceKey);
+      const where = e ? `${hex(e.txHash, 32)}:${uint(e.logIndex)}` : "<txHash>:<logIndex>";
+      const on = e ? shortTx(e.txHash, e.logIndex) : "the transfer";
+      return `Signature for ${mine} does not fit: it asks for ${formatQusdc(a.amount)} QUSDC, more than ${on} has left or ${mine} is still owed. No payment reference is involved; it counts for nothing. Withdraw it with \`remitweft allocate remove --invoice-key ${hex(i.invoiceKey, 32)} --event ${where}\`.`;
+    });
 }
 
 /**

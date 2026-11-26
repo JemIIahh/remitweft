@@ -1,7 +1,10 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { syntheticFixture, syntheticTx } from "@remitweft/chain";
 import { checkReportRules, fromReport, ledgerIdOf, parseReport } from "@remitweft/core";
-import { PAYER, TEST_VERIFIER, TREASURY, TWO_EQUAL, ONE_P, makeEnv } from "./helpers.js";
+import { accounts } from "@remitweft/core/testkit";
+import { serializeWorkspace } from "../src/workspace.js";
+import { PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, TWO_EQUAL, ONE_P, makeEnv, txh, usdc } from "./helpers.js";
 
 describe("init", () => {
   it("writes a workspace holding a draft remitweft.report/v1 and prints the ledgerId", async () => {
@@ -116,7 +119,7 @@ describe("workspace file", () => {
     expect(r.err).toContain("damaged");
   });
 
-  it("any way of damaging the report ends in one plain 'damaged' line, never a stack trace (the engine refuses by throwing)", async () => {
+  it("the engine's strict fromReport refuses every kind of damage, and the CLI says so in one plain line with the engine's code", async () => {
     const edits: Array<[string, (f: any) => void]> = [ // eslint-disable-line @typescript-eslint/no-explicit-any
       ["report is null", (f) => void (f.report = null)],
       ["report is a string", (f) => void (f.report = "x")],
@@ -125,30 +128,71 @@ describe("workspace file", () => {
       ["payers is not a list", (f) => void (f.report.ledger.payers = "nope")],
       ["schema inside the report is wrong", (f) => void (f.report.schema = "remitweft.report/v0")],
       ["a stray field in the report", (f) => void (f.report.surprise = { a: 1 })],
+      ["a stray field inside an instruction", (f) => void (f.report.batches[0].instructions[0].surprise = 1)],
+      ["upper-case hex (not canonical)", (f) => void (f.report.batches[0].instructions[0].creditorWallet = f.report.batches[0].instructions[0].creditorWallet.toUpperCase().replace("0X", "0x"))],
+      ["a ledger list out of order (not canonical)", (f) => void f.report.ledger.payers.reverse()],
+      ["a duplicated instruction", (f) => void f.report.batches[0].instructions.push(structuredClone(f.report.batches[0].instructions[0]))],
     ];
     for (const [name, edit] of edits) {
       const env = makeEnv();
-      await env.init();
+      await env.init(["--payer", "0x00000000000000000000000000000000000000b2"]); // two payers, so the list order can be damaged
       env.write("a.xml", TWO_EQUAL);
       await env.run(["import", "a.xml", "--source", "sample"]);
       const f = JSON.parse(env.read("remitweft.ledger.json"));
       edit(f);
       env.write("remitweft.ledger.json", JSON.stringify(f));
-      for (const args of [["status"], ["status", "--offline", "--json"], ["pay", "INV-A"], ["report", "build", "--seq", "1"]]) {
+      for (const args of [["status"], ["status", "--offline", "--json"], ["pay", "INV-A"], ["report", "build", "--seq", "1"], ["import", "a.xml", "--source", "sample"]]) {
         const r = await env.run(args);
-        // today the engine may accept a harmless edit (a stray field); what must never happen is a crash dressed as an error
-        expect(r.err, `${name}: ${args.join(" ")}`).not.toMatch(/\n\s+at |unexpected failure|TypeError|RangeError|Cannot read/);
-        if (r.code !== 0 && args.includes("--json")) {
+        const where = `${name}: ${args.join(" ")}`;
+        expect(r.err, where).not.toMatch(/\n\s+at |unexpected failure|TypeError|RangeError|Cannot read/);
+        expect(r.code, where).toBe(1); // refused: never silently accepted
+        if (args.includes("--json")) {
           // --json reports the same plain message as JSON on stdout
           const j = r.json();
-          expect(j.ok, `${name}: ${args.join(" ")}`).toBe(false);
-          expect(j.error.message, `${name}: ${args.join(" ")}`).toMatch(/(damaged|not a RemitWeft workspace)/);
-        } else if (r.code !== 0) {
-          expect(r.err.trim().split("\n"), `${name}: ${args.join(" ")}`).toHaveLength(1);
-          expect(r.err, `${name}: ${args.join(" ")}`).toMatch(/^error: .*(damaged|not a RemitWeft workspace)/);
+          expect(j.ok, where).toBe(false);
+          expect(j.error.message, where).toMatch(/(damaged|not a RemitWeft workspace)/);
+        } else {
+          expect(r.err.trim().split("\n"), where).toHaveLength(1);
+          expect(r.err, where).toMatch(/^error: .*(damaged|not a RemitWeft workspace)/);
         }
       }
     }
+  });
+
+  it("the engine's code is shown: a malformed report is [report_invalid]", async () => {
+    const env = makeEnv();
+    await env.init();
+    const f = JSON.parse(env.read("remitweft.ledger.json"));
+    f.report.surprise = 1;
+    env.write("remitweft.ledger.json", JSON.stringify(f));
+    const r = await env.run(["status", "--offline"]);
+    expect(r.err).toMatch(/damaged: .*\[report_invalid\]/);
+  });
+
+  it("every file the CLI writes is in the engine's canonical form: it reads its own files back and re-serialising is a fixed point", async () => {
+    const env = makeEnv({ fixture: syntheticFixture({ headBlock: 1000, transactions: [syntheticTx({ txHash: txh("plain"), from: PAYER, to: SUPPLIER, value: usdc(5), blockNumber: 100 })] }) });
+    const canonical = () => {
+      const text = env.read("remitweft.ledger.json");
+      const state = fromReport(JSON.parse(text).report); // strict: throws on anything that is not canonical
+      expect(serializeWorkspace(state), "re-serialising the file changes it").toBe(text);
+    };
+    await env.init();
+    canonical();
+    env.write("two.xml", TWO_EQUAL);
+    env.write("p.xml", ONE_P);
+    await env.run(["import", "two.xml", "--source", "sample"]);
+    canonical();
+    await env.run(["import", "p.xml", "--source", "sample"]);
+    canonical();
+    await env.run(["event", "add", txh("plain")]);
+    canonical();
+    await env.run(["allocate", "request", "--invoice", "INV-A", "--event", `${txh("plain")}:0`, "--amount", "5.00", "--out", "a.json"]);
+    const j = JSON.parse(env.read("a.json"));
+    const sig = await accounts.treasury.signTypedData({ domain: j.domain, types: j.types, primaryType: j.primaryType, message: { ...j.message, amount: BigInt(j.message.amount) } });
+    expect((await env.run(["allocate", "add", "--request", "a.json", "--signature", sig])).code).toBe(0);
+    canonical();
+    expect((await env.run(["allocate", "remove", "--invoice", "INV-A", "--event", `${txh("plain")}:0`])).code).toBe(0);
+    canonical();
   });
 
   it("imports and re-imports leave the file byte-identical (idempotent, no timestamps in the draft)", async () => {

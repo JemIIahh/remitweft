@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { addSignedAllocation, allocationDigest, getSignedAllocations, precheckAllocation, recoverAllocationSigner, getInstructions, summarize, type Address, type Hex, type Hex32, type Instruction } from "@remitweft/core";
+import { addSignedAllocation, allocationDigest, getSignedAllocations, precheckAllocation, removeSignedAllocation, recoverAllocationSigner, getInstructions, summarize, type Address, type Hex, type Hex32, type Instruction } from "@remitweft/core";
 import { CAST_OPTIONS, parse } from "../args.js";
 import { castSignTypedData, signerFlags } from "../castcmd.js";
 import { CliError, UsageError, type Ctx } from "../context.js";
 import { AmountError, formatQusdc, parseQusdc } from "../amount.js";
-import { allocationMessageFor, engineRemoveSignedAllocation, parseAllocationRequest, signedAllocationFrom, typedDataFor } from "../allocation.js";
+import { allocationMessageFor, parseAllocationRequest, signedAllocationFrom, typedDataFor } from "../allocation.js";
 import { explainReject } from "../explain.js";
 import { checksum, shortAddr, shortTx } from "../format.js";
 import { invoiceLabels, pickInvoice, resolveKnownEvent } from "../resolve.js";
@@ -168,8 +168,7 @@ async function remove(args: string[], ctx: Ctx): Promise<number> {
       { code: "no_such_allocation" },
     );
   }
-  const removeFn = engineRemoveSignedAllocation();
-  const res = removeFn(state, target.digest);
+  const res = removeSignedAllocation(state, target.digest);
   if (!res.removed) throw new CliError("the engine did not remove that allocation; nothing was changed.", { code: "not_removed" });
   writeWorkspace(ctx.ledgerFile, res.state);
   const iv = summarize(res.state).invoices.find((i) => i.invoiceKey === ins.invoiceKey);

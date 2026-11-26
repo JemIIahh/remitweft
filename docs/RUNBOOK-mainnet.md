@@ -15,7 +15,7 @@ This is the owner's step-by-step for the real end-to-end run (docs/EVIDENCE.md Â
 TRANSCRIPT=scripts/rehearsal/LAST_RUN.txt scripts/rehearsal/run.sh
 ```
 
-It picks a free local port itself (8545 if nothing is there; `REHEARSAL_PORT=N` insists on one), starts its own anvil and proves that node is its own before sending anything. It ends with `REHEARSAL PASS`. It includes the payer binding (step 5 below) and a short negative act where a signature is displaced by a payment's own reference and then withdrawn (see "If a signature is displaced"). If it does not pass, do not start the real run. See `scripts/rehearsal/LAST_RUN.txt` for what a passing run looks like.
+It picks a free local port itself (8545 if nothing is there; `REHEARSAL_PORT=N` insists on one), starts its own anvil and proves that node is its own before sending anything. It ends with `REHEARSAL PASS`. It includes the payer binding (step 5 below) and a negative act, on a second ledger with its own bound payer wallet, where a signature is displaced by a payment's own reference and then withdrawn (see "If a signature is displaced"). If it does not pass, do not start the real run. See `scripts/rehearsal/LAST_RUN.txt` for what a passing run looks like.
 
 ## What you need
 
@@ -251,6 +251,8 @@ Signature for INV-A is displaced: this payment carries INV-B's reference. Withdr
 ```
 
 Until you withdraw it, `report build` refuses (`reference_displaced`). Run the printed `allocate remove` command: it withdraws only a signed allocation from your draft (never a chain reference), and a report you already anchored is unaffected. The rehearsal does exactly this.
+
+A signature can also fail to fit with no reference involved at all (it asks for more than the transfer has left, or than the invoice is still owed). `status` then says `Signature for INV-A does not fit: ... No payment reference is involved; it counts for nothing.` with the same kind of `allocate remove` command, and the report is blocked in the same way. The CLI itself never records such a signature (`allocate add` refuses it), so you only meet this one if the workspace file was edited by hand.
 
 The command names the invoice by its key, not its free-text id: ids come from the file you imported and may contain characters a shell treats as code, so no printed command contains one. The key is `0x` plus 64 hex digits (`remitweft status --json` shows each invoice's `invoiceKey`); the printed line already has the right one.
 

@@ -18,11 +18,12 @@
 #   - S1 (two equal invoices + one plain transfer = unresolved/ambiguous), S2 (second allocation of the same transfer
 #     is rejected event_overallocated), S3 (one signed allocation), S4 (two referenced 2.50 transfers settle INV-P with
 #     zero signatures), and `cast call anchorOf` equals the report hash;
-#   - a negative act (SPEC §6.2): a signature to INV-A on a payment that carries INV-P's reference, then INV-P is imported:
-#     the signature is DISPLACED, `status` says so, `allocate remove` withdraws it, the ledger is clean again;
-#   - the REAL verifier (`pnpm verify`, a separate read-only program) checks the anchored report against this node and
+#   - a negative act (SPEC §6.2), on a second ledger with its own payer wallet (bound on chain): a signature to INV-A on a
+#     payment that carries INV-P's reference, then INV-P is imported: the signature is DISPLACED, `status` says so, the
+#     report build is refused (`reference_displaced`), the printed `allocate remove --invoice-key ...` withdraws it, the
+#     ledger is clean again, and its report builds, is anchored and the verifier prints VALID;
+#   - the REAL verifier (`pnpm verify`, a separate read-only program) checks the anchored reports against this node and
 #     prints VALID; a tampered copy is INVALID (exit 1).
-# Two parts switch on by themselves when the engine / verifier support them and are reported as PENDING until then.
 #
 # NO FUNDS, NO REAL NETWORK, NO SECRET: the only keys are anvil's PUBLIC, well-known test accounts (derived below from
 # the public default mnemonic; never use them anywhere real). Everything that would spend money is run against the
@@ -142,6 +143,14 @@ CLI="$ROOT/packages/cli/dist/remitweft.mjs"
 [[ -x "$CLI" ]] || fail "bundle not found at $CLI"
 head -1 "$CLI" | grep -q '^#!/usr/bin/env node' || fail "bundle has no shebang"
 ok "single-file bundle with shebang: $(wc -c <"$CLI" | tr -d ' ') bytes, runs on bare Node $(node -v)"
+
+step "build the verifier bundle (packages/verify/dist/cli.mjs): a separate read-only program that re-checks a report"
+run "pnpm --filter remitweft-verify build"
+(cd "$ROOT" && pnpm --silent --filter remitweft-verify build >/dev/null) || fail "could not build the verifier (packages/verify)"
+VERIFY_CLI="$ROOT/packages/verify/dist/cli.mjs"
+[[ -f "$VERIFY_CLI" ]] || fail "verifier bundle not found at $VERIFY_CLI"
+node "$VERIFY_CLI" --help 2>&1 | grep -q -- '--anchor' || fail "the verifier has no --anchor flag: it cannot be told to trust this node's ReportAnchor"
+ok "verifier bundle built, and it takes --anchor <the registry to trust>"
 
 LEDGER="$WORK/remitweft.ledger.json"
 rw() { (cd "$WORK" && node "$CLI" "$@" --ledger-file "$LEDGER"); }
@@ -430,51 +439,82 @@ assert_contains "predecessor" "$OUT" "prev      $HASH"
 assert_eq "report2.prevReportHash" "$(jq -er '.prevReportHash' "$WORK/report2.json")" "$HASH"
 
 # --- 5. negative act: a signature displaced by a payment's own reference (SPEC §6.2) --------------------------------
-step "negative act: a second ledger; sign a payment that carries INV-P's reference to INV-A BEFORE INV-P is imported"
+# A second ledger, with its OWN payer wallet (anvil's PUBLIC account #2: the treasury wallet is bound to the first
+# ledger forever), so this act can end the way a real one does: withdrawn, report built, anchored, VERIFIED.
+SALT3="0x$(printf 'ef%.0s' $(seq 1 32))"
+step "a wallet bound to ONE ledger cannot pay for another: a throwaway ledger naming the treasury wallet as payer"
+ELEDGER="$WORK/elsewhere.ledger.json"
+rwe() { (cd "$WORK" && node "$CLI" "$@" --ledger-file "$ELEDGER"); }
+show "init (another ledger, same wallets, another salt)"
+rwe init --owner "$TREASURY" --payer "$TREASURY" --signer "$TREASURY" --verifier "$ANCHOR" --salt "$SALT3" --mode mainnet >/dev/null
+show "payer status --rpc $RPC   (the wallet is already bound to the FIRST ledger, forever)"
+if OUT="$(rwe payer status --rpc "$RPC" --json 2>&1)"; then fail "payer status passed for a wallet bound to another ledger"; fi
+assert_eq "state in the other ledger" "$(printf '%s' "$OUT" | jq -er '.payers[0].state')" "bound_elsewhere"
+assert_eq "bound to the first ledger" "$(printf '%s' "$OUT" | jq -er '.payers[0].boundTo')" "$LEDGER_ID"
+
+step "negative act: a displacement ledger with its own payer wallet; sign a payment that carries INV-P's reference to INV-A BEFORE INV-P is imported"
+PAYER2_KEY="$(cast wallet private-key --mnemonic "$ANVIL_MNEMONIC" --mnemonic-index 2)" # PUBLIC anvil key #2 (never use it anywhere real)
+export PAYER2_KEY
+PAYER2="$(cast wallet address --private-key "$PAYER2_KEY")"
+SIGNER_FLAG2='--private-key $PAYER2_KEY' # printed verbatim by the CLI; expanded by the shell below
+say "    second payer (anvil account #2) $PAYER2"
 DLEDGER="$WORK/displaced.ledger.json"
 rwd() { (cd "$WORK" && node "$CLI" "$@" --ledger-file "$DLEDGER"); }
 SALT2="0x$(printf 'cd%.0s' $(seq 1 32))"
-show "init (a second ledger, same wallets, another salt)"
-rwd init --owner "$TREASURY" --payer "$TREASURY" --signer "$TREASURY" --verifier "$ANCHOR" --salt "$SALT2" --mode mainnet >/dev/null
+show "init (a second ledger: owner and signer the treasury, payer = the second wallet, another salt)"
+rwd init --owner "$TREASURY" --payer "$PAYER2" --signer "$TREASURY" --verifier "$ANCHOR" --salt "$SALT2" --mode mainnet >/dev/null
+DLEDGER_ID="$(rwd status --offline --json | jq -er '.ledger.id')"
 rwd import two-equal-invoices.xml --source sample >/dev/null
-show "payer status --rpc $RPC   (the wallet is already bound to the FIRST ledger, forever)"
-if OUT="$(rwd payer status --rpc "$RPC" --json 2>&1)"; then fail "payer status passed for a wallet bound to another ledger"; fi
-assert_eq "state in the second ledger" "$(printf '%s' "$OUT" | jq -er '.payers[0].state')" "bound_elsewhere"
-assert_eq "bound to the first ledger" "$(printf '%s' "$OUT" | jq -er '.payers[0].boundTo')" "$LEDGER_ID"
-show "event add $TX_REF1 --rpc $RPC   (it carries INV-P's reference, but INV-P is not in this ledger yet)"
-rwd event add "$TX_REF1" --rpc "$RPC" | sed 's/^/        /'
-show "allocate request --invoice INV-A --event $TX_REF1:0 --amount 2.50 --out D-A.json"
-DCMD="$(rwd allocate request --invoice INV-A --event "$TX_REF1:0" --amount 2.50 --out D-A.json --cast-signer="$SIGNER_FLAG" --json | jq -er '.signCommand')"
+run "cast send MockQUSDC mint(address,uint256) $PAYER2 5000000   (the LOCAL mock faucet: funds the second payer)"
+cast send "$QUSDC" "mint(address,uint256)" "$PAYER2" 5000000 --rpc-url "$RPC" --private-key "$TREASURY_KEY" >/dev/null
+show "payer bind --rpc $RPC --cast-signer='$SIGNER_FLAG2'   (the second wallet binds itself to the displacement ledger)"
+OUT="$(rwd payer bind --rpc "$RPC" --cast-signer="$SIGNER_FLAG2")"
+DBIND_CMD="$(printf '%s\n' "$OUT" | sed -n 's/^  \(cast send .*bindPayer.*\)$/\1/p')"
+[[ -n "$DBIND_CMD" ]] || fail "no bindPayer command was printed for the second ledger"
+run "(running the printed line)"
+eval "$DBIND_CMD --json" >/dev/null
+cast rpc anvil_mine 2 --rpc-url "$RPC" >/dev/null
+assert_eq "on chain: ledgerOfPayer(second wallet)" "$(cast call "$ANCHOR" 'ledgerOfPayer(address)(bytes32)' "$PAYER2" --rpc-url "$RPC")" "$DLEDGER_ID"
+assert_eq "second ledger payer state" "$(rwd payer status --rpc "$RPC" --json | jq -er '.payers[0].state')" "bound_here"
+# INV-P's file lives in the first ledger; the calldata it prints (transfer + RWFT + INV-P's UETR) does not depend on the ledger
+show "pay INV-P --amount 2.50 --rpc $RPC --cast-signer='$SIGNER_FLAG2'   (from the first ledger's workspace: only its calldata is used)"
+DPAY_CMD="$(rw pay INV-P --amount 2.50 --rpc "$RPC" --cast-signer="$SIGNER_FLAG2" --json | jq -er '.castCommand')"
+run "(running the printed line, as the second wallet)"
+TX_DREF="$(eval "$DPAY_CMD --json" | jq -er '.transactionHash')"
+say "    sent tx $TX_DREF"
+cast rpc anvil_mine 2 --rpc-url "$RPC" >/dev/null
+show "event add $TX_DREF --rpc $RPC   (it carries INV-P's reference, but INV-P is not in this ledger yet)"
+rwd event add "$TX_DREF" --rpc "$RPC" | sed 's/^/        /'
+show "allocate request --invoice INV-A --event $TX_DREF:0 --amount 2.50 --out D-A.json"
+DCMD="$(rwd allocate request --invoice INV-A --event "$TX_DREF:0" --amount 2.50 --out D-A.json --cast-signer="$SIGNER_FLAG" --json | jq -er '.signCommand')"
 DSIG="$(cd "$WORK" && eval "$DCMD")" || fail "cast wallet sign failed"
 show "allocate add --request D-A.json --signature $DSIG"
 OUT="$(rwd allocate add --request D-A.json --signature "$DSIG")"
 say "$OUT" | sed 's/^/        /'
 assert_contains "the signature is accepted while INV-P is unknown" "$OUT" "allocated to INV-A"
-assert_contains "clean so far" "$(rwd status --offline)" "ISSUES  none"
+assert_contains "clean so far" "$(rwd status --rpc "$RPC")" "ISSUES  none"
 
 step "INV-P arrives: the payment's own reference wins, the signature is DISPLACED, status says so, the report is blocked"
 show "import partial-payments.xml --source sample"
 rwd import partial-payments.xml --source sample | sed 's/^/        /'
-NEG_ACT="done"
-if ! rwd status --offline --json 2>/dev/null | jq -e '.view.issues | any(.code == "reference_displaced")' >/dev/null 2>&1; then
-  NEG_ACT="PENDING"
-  say "    PENDING: this engine (@remitweft/core) does not yet apply chain references first, so the signature is NOT displaced here."
-  say "             The displacement / allocate remove act is skipped; it switches on by itself when the engine has the rule."
-fi
-if [[ "$NEG_ACT" == "done" ]]; then
-show "status --offline"
-if DST="$(rwd status --offline 2>&1)"; then fail "status exited 0 with a displaced signature"; fi
+show "status --rpc $RPC"
+if DST="$(rwd status --rpc "$RPC" 2>&1)"; then fail "status exited 0 with a displaced signature"; fi
 say "$DST" | sed 's/^/        /'
 assert_contains "displaced wording" "$DST" "Signature for INV-A is displaced: this payment carries INV-P's reference. Withdraw it with"
 assert_contains "the issue code" "$DST" "reference_displaced"
+assert_contains "the printed hint names the invoice by its key, not its id" "$DST" "allocate remove --invoice-key 0x"
 DJ="$(rwd status --offline --json || true)"
 assert_eq "INV-P allocated from the chain reference (2.50)" "$(printf '%s' "$DJ" | jq -er '.view.invoices[] | select(.endToEndId=="INV-P") | .allocated')" "2500000"
 assert_eq "INV-A counts nothing" "$(printf '%s' "$DJ" | jq -er '.view.invoices[] | select(.endToEndId=="INV-A") | .allocated')" "0"
-show "report build --seq 1 --allow-unbound --rpc $RPC --out displaced-report.json   (must refuse while the signature is displaced)"
-if OUT="$(rwd report build --seq 1 --allow-unbound --rpc "$RPC" --out displaced-report.json 2>&1)"; then fail "a report was built with a displaced signature"; fi
+assert_eq "the signature is listed on INV-A as a reference_displaced conflict" "$(printf '%s' "$DJ" | jq -er '.view.invoices[] | select(.endToEndId=="INV-A") | .allocations[0].conflict')" "reference_displaced"
+show "report build --rpc $RPC --out displaced-report.json   (must refuse while the signature is displaced)"
+if OUT="$(rwd report build --rpc "$RPC" --out displaced-report.json 2>&1)"; then fail "a report was built with a displaced signature"; fi
+say "$OUT" | sed 's/^/        /'
 assert_contains "report build refuses" "$OUT" "reference_displaced"
+[[ ! -e "$WORK/displaced-report.json" ]] || fail "a report file was written although the build was refused"
+ok "nothing was written by the refused build"
 
-step "allocate remove: run the command status printed; the ledger is clean again"
+step "allocate remove: run the command status printed; the ledger is clean again; the report builds, is anchored, and the real verifier says VALID"
 RM_CMD="$(printf '%s\n' "$DST" | sed -n 's/.*Withdraw it with `\(remitweft allocate remove[^`]*\)`.*/\1/p' | head -1)"
 [[ -n "$RM_CMD" ]] || fail "status printed no allocate remove command"
 show "${RM_CMD#remitweft }"
@@ -482,16 +522,35 @@ show "${RM_CMD#remitweft }"
 OUT="$(rwd ${RM_CMD#remitweft })"
 say "$OUT" | sed 's/^/        /'
 assert_contains "withdrawn" "$OUT" "Withdrawn: the signed allocation of 2.50 QUSDC"
-DST="$(rwd status --offline)"
+DST="$(rwd status --rpc "$RPC")"
 assert_contains "clean again" "$DST" "ISSUES  none"
 assert_eq "signatures left in the second ledger" "$(jq '.report.allocations | length' "$DLEDGER")" "0"
-if OUT="$(rwd allocate remove --invoice INV-A --event "$TX_REF1:0" 2>&1)"; then fail "removing the same allocation twice succeeded"; fi
+if OUT="$(rwd allocate remove --invoice INV-A --event "$TX_DREF:0" 2>&1)"; then fail "removing the same allocation twice succeeded"; fi
 assert_contains "second removal" "$OUT" "there is no signed allocation"
-fi
+show "report build --rpc $RPC --out displaced-final.json --cast-signer='$SIGNER_FLAG'"
+OUT="$(rwd report build --rpc "$RPC" --out displaced-final.json --cast-signer="$SIGNER_FLAG")"
+say "$OUT" | sed 's/^/        /'
+DHASH="$(printf '%s\n' "$OUT" | sed -n 's/^  hash  *\(0x[0-9a-f]\{64\}\).*/\1/p')"
+[[ -n "$DHASH" ]] || fail "no report hash printed for the second ledger"
+DANCHOR_CMD="$(printf '%s\n' "$OUT" | sed -n 's/^  \(cast send .*anchor(bytes32,bytes32,uint64).*\)$/\1/p')"
+[[ -n "$DANCHOR_CMD" ]] || fail "no anchor command printed for the second ledger"
+run "(running the printed anchor line)"
+eval "$DANCHOR_CMD --json" >/dev/null
+cast rpc anvil_mine 2 --rpc-url "$RPC" >/dev/null
+assert_eq "cast call anchorOf(second ledger, 1)" "$(cast call "$ANCHOR" 'anchorOf(bytes32,uint64)(bytes32)' "$DLEDGER_ID" 1 --rpc-url "$RPC")" "$DHASH"
+run "pnpm verify displaced-final.json --rpc $RPC --anchor $ANCHOR"
+set +e
+DVOUT="$(node "$VERIFY_CLI" "$WORK/displaced-final.json" --rpc "$RPC" --anchor "$ANCHOR" --no-color 2>&1)"
+DVRC=$?
+set -e
+say "$DVOUT" | sed 's/^/        /'
+assert_eq "verifier exit code on the displacement ledger's report (0 = VALID)" "$DVRC" "0"
+printf '%s\n' "$DVOUT" | grep -qw 'VALID' || fail "the verifier did not print VALID for the displacement ledger's report"
+ok "the verifier printed VALID after the displaced signature was withdrawn"
 
 step "the CLI sent nothing itself: the treasury account's transactions are exactly the setup plus our printed lines"
-# mint (1) + ReportAnchor deploy (1) + bindPayer (1) + three payments (3) + one anchor (1)
-assert_eq "treasury nonce" "$(cast nonce "$TREASURY" --rpc-url "$RPC")" "7"
+# mint (1) + ReportAnchor deploy (1) + bindPayer (1) + three payments (3) + one anchor (1) + the second payer's mint (1) + the second ledger's anchor (1)
+assert_eq "treasury nonce" "$(cast nonce "$TREASURY" --rpc-url "$RPC")" "9"
 
 # informational only (not a check): gas on anvil with the MOCK token. The real QUSDC contract will use a different amount per transfer.
 say "    gas used on anvil (mock token; use as a rough guide only):"
@@ -500,36 +559,26 @@ say "      referenced transfer (88-byte calldata) $(cast receipt "$TX_REF1" gasU
 say "      bindPayer(ledgerId)                    $(cast receipt "$BIND_TX" gasUsed --rpc-url "$RPC")"
 say "      anchor(salt, hash, seq)                $(cast receipt "$ANCHOR_TX" gasUsed --rpc-url "$RPC")"
 
-step "the REAL verifier (a separate read-only program, packages/verify) checks the anchored report against this node"
-VERIFY_STATUS="done"
-(cd "$ROOT" && pnpm --silent --filter remitweft-verify build >/dev/null) || fail "could not build the verifier (packages/verify)"
-VERIFY_CLI="$ROOT/packages/verify/dist/cli.mjs"
-[[ -f "$VERIFY_CLI" ]] || fail "verifier bundle not found at $VERIFY_CLI"
-if ! node "$VERIFY_CLI" --help 2>&1 | grep -q -- '--anchor'; then
-  VERIFY_STATUS="PENDING"
-  say "    PENDING: the verifier has no --anchor flag yet, so it cannot be told to trust this node's ReportAnchor (the"
-  say "             registry address is not pinned yet). Skipped; it switches on by itself when the flag exists."
-else
-  run "pnpm verify report.json --rpc $RPC --anchor $ANCHOR"
-  set +e
-  VOUT="$(node "$VERIFY_CLI" "$WORK/report.json" --rpc "$RPC" --anchor "$ANCHOR" --no-color 2>&1)"
-  VRC=$?
-  set -e
-  say "$VOUT" | sed 's/^/        /'
-  assert_eq "verifier exit code (0 = VALID)" "$VRC" "0"
-  printf '%s\n' "$VOUT" | grep -qw 'VALID' || fail "the verifier did not print VALID"
-  ok "the verifier printed VALID"
-  jq -c '.batches[0].instructions[0].amount = "1"' "$WORK/report.json" >"$WORK/tampered.json"
-  run "pnpm verify tampered.json --rpc $RPC --anchor $ANCHOR   (one invoice amount changed after anchoring)"
-  set +e
-  TOUT="$(node "$VERIFY_CLI" "$WORK/tampered.json" --rpc "$RPC" --anchor "$ANCHOR" --no-color 2>&1)"
-  TRC=$?
-  set -e
-  say "$TOUT" | sed 's/^/        /'
-  assert_eq "tampered report: verifier exit code (1 = INVALID)" "$TRC" "1"
-  printf '%s\n' "$TOUT" | grep -qw 'INVALID' || fail "the verifier did not print INVALID for the tampered report"
-  ok "the verifier printed INVALID for the tampered copy"
-fi
+step "the REAL verifier checks the anchored report of the first ledger against this node, and a tampered copy"
+run "pnpm verify report.json --rpc $RPC --anchor $ANCHOR"
+set +e
+VOUT="$(node "$VERIFY_CLI" "$WORK/report.json" --rpc "$RPC" --anchor "$ANCHOR" --no-color 2>&1)"
+VRC=$?
+set -e
+say "$VOUT" | sed 's/^/        /'
+assert_eq "verifier exit code (0 = VALID)" "$VRC" "0"
+printf '%s\n' "$VOUT" | grep -qw 'VALID' || fail "the verifier did not print VALID"
+ok "the verifier printed VALID"
+jq -c '.batches[0].instructions[0].amount = "1"' "$WORK/report.json" >"$WORK/tampered.json"
+run "pnpm verify tampered.json --rpc $RPC --anchor $ANCHOR   (one invoice amount changed after anchoring)"
+set +e
+TOUT="$(node "$VERIFY_CLI" "$WORK/tampered.json" --rpc "$RPC" --anchor "$ANCHOR" --no-color 2>&1)"
+TRC=$?
+set -e
+say "$TOUT" | sed 's/^/        /'
+assert_eq "tampered report: verifier exit code (1 = INVALID)" "$TRC" "1"
+printf '%s\n' "$TOUT" | grep -qw 'INVALID' || fail "the verifier did not print INVALID for the tampered report"
+ok "the verifier printed INVALID for the tampered copy"
 
 say ""
 say "================================================================================"
@@ -542,15 +591,7 @@ say "  referenced x2     $TX_REF1  $TX_REF2   (88-byte calldata, UETR of INV-P)"
 say "  INV-A / INV-B     unresolved + ambiguous, then INV-A settled by SIGNER, 2nd allocation rejected event_overallocated"
 say "  INV-P             settled by CHAIN reference, zero signatures"
 say "  payer binding     report build refused while unbound; bindPayer ($BIND_TX) then bound_here; a 2nd bind refused; bound_elsewhere in a 2nd ledger"
-if [[ "$NEG_ACT" == "done" ]]; then
-  say "  negative act      signature to INV-A displaced by INV-P's reference, reported by status, blocked the report, withdrawn by allocate remove"
-else
-  say "  negative act      PENDING (the engine does not apply chain references first yet): NOT exercised in this run"
-fi
-if [[ "$VERIFY_STATUS" == "done" ]]; then
-  say "  real verifier     VALID (exit 0) on the anchored report; INVALID (exit 1) on a tampered copy"
-else
-  say "  real verifier     PENDING (no --anchor flag yet): NOT exercised in this run"
-fi
+say "  negative act      second ledger, own payer (bound on chain): signature to INV-A displaced by INV-P's reference, reported by status, blocked the report, withdrawn by the printed allocate remove --invoice-key; report built, anchored (anchorOf == hash), real verifier VALID"
+say "  real verifier     VALID (exit 0) on both anchored reports; INVALID (exit 1) on a tampered copy"
 say "  anchored report   $HASH (seq 1), anchorOf == report hash, keccak256(report.json) == hash"
 say "================================================================================"

@@ -23,7 +23,7 @@ pnpm --filter remitweft dev -- --help    # run from source with vite-node
 | `status [--rpc URL...] [--offline]` | invoices, transfers, totals, issues; unresolved reads "5.00 received, 5.00 still owed, allocation unresolved"; warns loudly when a payer is not bound to this ledger (`--offline` skips that chain read) and shows a displaced signature with the command that withdraws it |
 | `allocate request (--invoice I \| --invoice-key 0x…) --event T:N --amount Q [--out req.json]` | pre-checks with the engine, writes the EIP-712 typed data, prints the sign command |
 | `allocate add --request req.json --signature 0x... [--signer A]` | records a SIGNER allocation, or prints the plain rejection code |
-| `allocate remove (--invoice I \| --invoice-key 0x…) --event T[:N]` | withdraws a signed allocation from the draft (e.g. one the payment's own reference displaced); chain references cannot be removed |
+| `allocate remove (--invoice I \| --invoice-key 0x…) --event T[:N]` | withdraws a signed allocation from the draft: one the payment's own reference displaced (`reference_displaced`) or one that simply does not fit (`over_cap`); chain references cannot be removed |
 | `report build [--out report.json] [--rpc URL...] [--seq N --prev H] [--allow-unbound]` | refuses unless every payer is bound to this ledger (`payer_not_bound`) and the ledger has no displaced signature; reads `latestSeq` from the ReportAnchor, writes the report, prints its hash and the `anchor` command |
 
 Every command takes `--ledger-file <path>`, `--json` and `--help`. Printed `cast` lines use
