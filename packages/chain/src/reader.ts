@@ -3,7 +3,7 @@ import { decodeAnchorOf, decodeLatestSeq, decodeLedgerOfPayer, encodeAnchorOf, e
 import { evaluateTransfer, normalizeReceipt, normalizeTx, parseQuantity } from "./decode.js";
 import { ChainError } from "./errors.js";
 import { RpcTransport, type TransportStats } from "./rpc.js";
-import type { AnchorRead, ChainReader, NormReceipt, NormTx, PayerLedgerRead, RawFetchResult, ReadTransferResult } from "./types.js";
+import type { AnchorRead, ChainReader, NormReceipt, NormTx, LatestSeqRead, PayerLedgerRead, RawFetchResult, ReadTransferResult } from "./types.js";
 
 export interface ChainReaderOptions {
   /** default: the two pinned QIE mainnet RPCs. Cross-checked when more than one is configured. */
@@ -242,6 +242,8 @@ export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainRea
   }
 
   return {
+    kind: "live",
+
     async chainId() {
       await requireChain();
       return CHAIN_ID;
@@ -287,6 +289,19 @@ export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainRea
         ],
       });
       return { hasCode: read.hasCode, hash: read.hash as Hex32 | null, latestSeq: read.latestSeq as number, sources, atBlock };
+    },
+
+    /** latestSeq alone, under the same pinned-block, every-RPC trust model (see readPinned). */
+    async readLatestSeq(verifier: Address, ledgerId: Hex32): Promise<LatestSeqRead> {
+      if (!ADDRESS.test(verifier)) throw new RangeError("verifier must be a 20-byte hex address");
+      if (!HASH32.test(ledgerId)) throw new RangeError("ledgerId must be 32 bytes");
+      const { read, sources, atBlock } = await readPinned({
+        contract: verifier,
+        abiName: "ReportAnchor",
+        absent: { latestSeq: 0 },
+        calls: [{ field: "latestSeq", data: encodeLatestSeq(ledgerId), decode: decodeLatestSeq }],
+      });
+      return { hasCode: read.hasCode, latestSeq: read.latestSeq as number, sources, atBlock };
     },
 
     /** ledgerOfPayer on the ReportAnchor, under the same trust model as readAnchor (see readPinned). */

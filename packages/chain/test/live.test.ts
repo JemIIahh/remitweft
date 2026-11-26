@@ -48,6 +48,14 @@ describe.skipIf(!process.env.RUN_NET)("live QIE mainnet", () => {
     await expect(reader.readAnchor(QUSDC, ledger, 1)).rejects.toMatchObject({ code: "bad_anchor_response" });
   }, 60_000);
 
+  it("kind is 'live'; readLatestSeq: an address with no code -> hasCode false; QUSDC (code, wrong ABI) -> bad_anchor_response", async () => {
+    expect(reader.kind).toBe("live");
+    expect(offline.kind).toBe("fixture");
+    const ledger = ("0x" + "bb".repeat(32)) as Hex32;
+    expect(await reader.readLatestSeq("0x000000000000000000000000000000000000dead" as Address, ledger)).toMatchObject({ hasCode: false, latestSeq: 0, sources: 2 });
+    await expect(reader.readLatestSeq(QUSDC, ledger)).rejects.toMatchObject({ code: "bad_anchor_response" });
+  }, 60_000);
+
   it("readPayerLedger: an address with no code -> hasCode false; QUSDC (code, wrong ABI) -> bad_anchor_response", async () => {
     const payer = ("0x" + "11".repeat(20)) as Address;
     expect(await reader.readPayerLedger("0x000000000000000000000000000000000000dead" as Address, payer)).toMatchObject({ hasCode: false, ledgerId: null, sources: 2 });

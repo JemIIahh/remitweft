@@ -1,7 +1,7 @@
 import { CHAIN_ID, MIN_CONFIRMATIONS, type Address, type Hex32, type TransferEvent } from "@remitweft/core";
 import { evaluateTransfer, normalizeReceipt, normalizeTx } from "./decode.js";
 import { ChainError } from "./errors.js";
-import type { AnchorRead, CallKind, ChainReader, NormReceipt, NormTx, PayerLedgerRead, ReadTransferResult, RpcReceipt, RpcTx } from "./types.js";
+import type { AnchorRead, CallKind, ChainReader, NormReceipt, LatestSeqRead, NormTx, PayerLedgerRead, ReadTransferResult, RpcReceipt, RpcTx } from "./types.js";
 
 export const FIXTURE_SCHEMA = "remitweft.chain-fixture/v1" as const;
 
@@ -103,6 +103,8 @@ export function fixtureReader(fixture: ChainFixture, opts: FixtureReaderOptions 
     (fixture.payerBindings ?? []).some((x) => x.verifier.toLowerCase() === verifier.toLowerCase());
 
   return {
+    kind: "fixture",
+
     async chainId() {
       requireChain();
       return fixture.chainId;
@@ -141,6 +143,12 @@ export function fixtureReader(fixture: ChainFixture, opts: FixtureReaderOptions 
       }
       // an anchor or binding entry for the same verifier means the contract exists, the ledger is just empty
       return { hasCode: verifierExists(verifier), hash: null, latestSeq: 0, sources: 1, atBlock };
+    },
+    async readLatestSeq(verifier: Address, ledgerId: Hex32): Promise<LatestSeqRead> {
+      requireChain();
+      const atBlock = Math.max(fixture.headBlock - (minConfirmations - 1), 0);
+      const a = fixture.anchors?.find((x) => x.verifier.toLowerCase() === verifier.toLowerCase() && x.ledgerId.toLowerCase() === ledgerId.toLowerCase());
+      return { hasCode: verifierExists(verifier), latestSeq: a ? a.latestSeq : 0, sources: 1, atBlock };
     },
     async readPayerLedger(verifier: Address, payer: Address): Promise<PayerLedgerRead> {
       requireChain();

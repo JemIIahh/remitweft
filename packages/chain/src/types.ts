@@ -35,7 +35,23 @@ export interface PayerLedgerRead {
   atBlock: number;
 }
 
+export interface LatestSeqRead {
+  /** false when there is no contract code at the verifier address */
+  hasCode: boolean;
+  /** latestSeq(ledgerId); 0 when the ledger has no anchors (or no code) */
+  latestSeq: number;
+  /** how many RPCs returned this identical answer (1 = no cross-check was possible) */
+  sources: number;
+  /** the pinned block the contract was read at (same rule as AnchorRead.atBlock) */
+  atBlock: number;
+}
+
 export interface ChainReader {
+  /**
+   * Where the answers come from: "live" = QIE RPCs, "fixture" = recorded/synthetic data. A verifier uses this to refuse
+   * checking a mode:"mainnet" report against recorded data.
+   */
+  readonly kind: "live" | "fixture";
   /** The chain id the RPC(s) report. Throws ChainError `wrong_chain` unless it is 1990, `rpc_unavailable` when nobody answers. */
   chainId(): Promise<number>;
   /** The conservative head: the minimum block number across all healthy RPCs. */
@@ -47,6 +63,11 @@ export interface ChainReader {
    * code present? anchorOf(ledgerId, seq), latestSeq(ledgerId). Disagreement throws ChainError `rpc_unavailable`.
    */
   readAnchor(verifier: Address, ledgerId: Hex32, seq: number): Promise<AnchorRead>;
+  /**
+   * latestSeq(ledgerId) alone, under the same trust model as readAnchor (every healthy RPC, one pinned confirmed block,
+   * identical answers required). Saves callers from probing with anchorOf just to learn the latest sequence number.
+   */
+  readLatestSeq(verifier: Address, ledgerId: Hex32): Promise<LatestSeqRead>;
   /**
    * Which ledger has `payer` bound itself to on the ReportAnchor (`ledgerOfPayer`)? Exactly the readAnchor trust model:
    * every healthy RPC, one pinned confirmed block, identical answers required (else ChainError `rpc_unavailable`
