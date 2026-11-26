@@ -104,10 +104,10 @@ describe("fixtureReader", () => {
 
   it("serves anchors: present, missing seq, other ledger on a known verifier, unknown verifier", async () => {
     const rd = fixtureReader(fx);
-    expect(await rd.readAnchor(verifier, ledgerId, 2)).toEqual({ hasCode: true, hash: hash2, latestSeq: 2 });
-    expect(await rd.readAnchor(verifier, ledgerId, 3)).toEqual({ hasCode: true, hash: null, latestSeq: 2 });
-    expect(await rd.readAnchor(verifier, ("0x" + "cc".repeat(32)) as Hex32, 1)).toEqual({ hasCode: true, hash: null, latestSeq: 0 });
-    expect(await rd.readAnchor(("0x" + "dd".repeat(20)) as Address, ledgerId, 1)).toEqual({ hasCode: false, hash: null, latestSeq: 0 });
+    expect(await rd.readAnchor(verifier, ledgerId, 2)).toEqual({ hasCode: true, hash: hash2, latestSeq: 2, sources: 1, atBlock: 49 });
+    expect(await rd.readAnchor(verifier, ledgerId, 3)).toEqual({ hasCode: true, hash: null, latestSeq: 2, sources: 1, atBlock: 49 });
+    expect(await rd.readAnchor(verifier, ("0x" + "cc".repeat(32)) as Hex32, 1)).toEqual({ hasCode: true, hash: null, latestSeq: 0, sources: 1, atBlock: 49 });
+    expect(await rd.readAnchor(("0x" + "dd".repeat(20)) as Address, ledgerId, 1)).toEqual({ hasCode: false, hash: null, latestSeq: 0, sources: 1, atBlock: 49 });
   });
 
   it("anchors are matched case-insensitively", async () => {
@@ -116,7 +116,11 @@ describe("fixtureReader", () => {
   });
 
   it("a fixture without anchors says the verifier has no code", async () => {
-    expect(await fixtureReader(syntheticFixture({ headBlock: 1, transactions: [] })).readAnchor(verifier, ledgerId, 1)).toEqual({ hasCode: false, hash: null, latestSeq: 0 });
+    expect(await fixtureReader(syntheticFixture({ headBlock: 1, transactions: [] })).readAnchor(verifier, ledgerId, 1)).toEqual({ hasCode: false, hash: null, latestSeq: 0, sources: 1, atBlock: 0 });
+  });
+
+  it("readAnchor atBlock follows minConfirmations: head - (min - 1)", async () => {
+    expect((await fixtureReader(fx, { minConfirmations: 6 }).readAnchor(verifier, ledgerId, 1)).atBlock).toBe(45);
   });
 
   it("minConfirmations option is honoured", async () => {

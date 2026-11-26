@@ -3,7 +3,7 @@
  * Requests are spaced 800 ms apart per RPC host; the QIE RPCs refuse bursts.
  */
 import { describe, expect, it } from "vitest";
-import { QUSDC, type Address, type Hex32 } from "@remitweft/core";
+import { QUSDC, RPC_URLS, type Address, type Hex32 } from "@remitweft/core";
 import { createChainReader, fixtureReader } from "../src/index.js";
 import { loadRecorded } from "./helpers.js";
 
@@ -44,8 +44,28 @@ describe.skipIf(!process.env.RUN_NET)("live QIE mainnet", () => {
 
   it("readAnchor: an address with no code -> hasCode false; QUSDC (code, but not a ReportAnchor) -> bad_anchor_response", async () => {
     const ledger = ("0x" + "bb".repeat(32)) as Hex32;
-    expect(await reader.readAnchor("0x000000000000000000000000000000000000dead" as Address, ledger, 1)).toEqual({ hasCode: false, hash: null, latestSeq: 0 });
+    expect(await reader.readAnchor("0x000000000000000000000000000000000000dead" as Address, ledger, 1)).toMatchObject({ hasCode: false, hash: null, latestSeq: 0, sources: 2 });
     await expect(reader.readAnchor(QUSDC, ledger, 1)).rejects.toMatchObject({ code: "bad_anchor_response" });
+  }, 60_000);
+
+  it("both RPCs serve historical state at a pinned block (head - 1): eth_getCode and eth_call QUSDC.decimals()", async () => {
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const rpc = async (url: string, method: string, params: unknown[]) => {
+      await sleep(800);
+      const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+      return (await res.json()) as { result?: string; error?: { code: number; message: string } };
+    };
+    for (const url of RPC_URLS) {
+      const head = Number(BigInt((await rpc(url, "eth_blockNumber", [])).result!));
+      const tag = "0x" + (head - 1).toString(16);
+      const code = await rpc(url, "eth_getCode", [QUSDC, tag]);
+      const dec = await rpc(url, "eth_call", [{ to: QUSDC, data: "0x313ce567" }, tag]);
+      console.log(`${url} @${head - 1}: getCode ${code.error ? JSON.stringify(code.error) : `${code.result!.length / 2 - 1} bytes`}; decimals() ${dec.error ? JSON.stringify(dec.error) : dec.result}`);
+      expect(code.error).toBeUndefined();
+      expect(code.result!.length).toBeGreaterThan(2);
+      expect(dec.error).toBeUndefined();
+      expect(BigInt(dec.result!)).toBe(6n);
+    }
   }, 60_000);
 
   it("reports how the RPCs behaved", () => {

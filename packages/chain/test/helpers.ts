@@ -24,7 +24,7 @@ export interface MockNode {
   /** `${to}:${data}` -> result hex | { error } */
   calls?: Record<string, string | { error: { code: number; message: string } }>;
   /** called before normal handling with the 0-based request number to this node; return a Response/Error to override */
-  intercept?: (method: string, n: number) => Response | Error | undefined;
+  intercept?: (method: string, n: number, params: unknown[]) => Response | Error | undefined;
 }
 
 export const json = (body: unknown, status = 200) =>
@@ -41,7 +41,7 @@ export function mockNetwork(nodes: Record<string, MockNode>) {
     const { id, method, params } = JSON.parse(String(init?.body)) as { id: number; method: string; params: unknown[] };
     calls.push({ url, method, params });
     const n = (counters[url] = (counters[url] ?? -1) + 1);
-    const over = node.intercept?.(method, n);
+    const over = node.intercept?.(method, n, params);
     if (over instanceof Error) throw over;
     if (over) return over;
     const ok = (result: unknown) => json({ jsonrpc: "2.0", id, result });

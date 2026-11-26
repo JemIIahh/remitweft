@@ -148,17 +148,17 @@ describe("two RPCs: cross-check and failover", () => {
 });
 
 describe("rate-limit hygiene", () => {
-  it("keeps requests per event small: 7 for the first event on two RPCs, 4 for each further one", async () => {
+  it("keeps requests per event small: 8 for the first event on two RPCs, 4 for each further one", async () => {
     const a = tx("budget-a");
     const b = tx("budget-b");
     const f = fixtureOf(a, b);
     const net = mockNetwork({ [RPC_A]: nodeFromFixture(f), [RPC_B]: nodeFromFixture(f) });
     const rd = createChainReader({ rpcUrls: [RPC_A, RPC_B], fetch: net.fetch, now: () => 0, ...fastOptions() });
     await rd.readTransferEvent(a.txHash, 0);
-    expect(net.count()).toBe(7); // 2 chainId + 2 receipt + 2 tx + 1 head
+    expect(net.count()).toBe(8); // 2 chainId + 2 receipt + 2 tx + 2 head (min across RPCs)
     await rd.readTransferEvent(b.txHash, 0);
-    expect(net.count()).toBe(11); // chain ids and head are remembered
-    expect(net.count("eth_blockNumber")).toBe(1);
+    expect(net.count()).toBe(12); // chain ids and the cached minimum head are remembered
+    expect(net.count("eth_blockNumber")).toBe(2);
     expect(net.count("eth_chainId")).toBe(2);
   });
 
@@ -241,78 +241,182 @@ describe("chainId() and headBlock()", () => {
   });
 });
 
-describe("readAnchor", () => {
+describe("head height: minimum across sources (finding 1)", () => {
+  const nodesWithHeads = (t: ReturnType<typeof tx>, headA: number, headB: number) => ({
+    [RPC_A]: nodeFromFixture(fixtureOf(t), { head: headA }),
+    [RPC_B]: nodeFromFixture(fixtureOf(t), { head: headB }),
+  });
+
+  it.each([[1000, 994], [994, 1000]])("heads %i / %i: an event with 7 confirmations on the high head but 1 on the low head fails", async (headA, headB) => {
+    const t = tx("heads", 994);
+    const net = mockNetwork(nodesWithHeads(t, headA, headB));
+    const r = await createChainReader({ rpcUrls: [RPC_A, RPC_B], fetch: net.fetch, ...fastOptions() }).readTransferEvent(t.txHash, 0);
+    expect(r).toMatchObject({ ok: false, code: "not_enough_confirmations" });
+    if (!r.ok) expect(r.detail).toContain("head 994");
+  });
+
+  it("a far-ahead node cannot inflate confirmations: the minimum head is what counts", async () => {
+    const t = tx("far-ahead", BLOCK);
+    const net = mockNetwork(nodesWithHeads(t, 9_000_000, 1000));
+    const r = await createChainReader({ rpcUrls: [RPC_A, RPC_B], fetch: net.fetch, ...fastOptions() }).readTransferEvent(t.txHash, 0);
+    expect(r).toMatchObject({ ok: true, confirmations: 1000 - BLOCK + 1, sources: 2 });
+  });
+
+  it("every healthy source is asked for its head", async () => {
+    const t = tx("ask-all");
+    const net = mockNetwork(nodesWithHeads(t, 1000, 1000));
+    await createChainReader({ rpcUrls: [RPC_A, RPC_B], fetch: net.fetch, ...fastOptions() }).readTransferEvent(t.txHash, 0);
+    expect(net.count("eth_blockNumber", RPC_A)).toBe(1);
+    expect(net.count("eth_blockNumber", RPC_B)).toBe(1);
+  });
+
+  it("only the minimum is cached: headBlock() returns it, and a later event is judged against it", async () => {
+    const t = tx("cached-min", 996);
+    const net = mockNetwork(nodesWithHeads(t, 1000, 996));
+    const rd = createChainReader({ rpcUrls: [RPC_A, RPC_B], fetch: net.fetch, now: () => 0, ...fastOptions() });
+    expect(await rd.headBlock()).toBe(996);
+    expect(await rd.readTransferEvent(t.txHash, 0)).toMatchObject({ ok: false, code: "not_enough_confirmations" }); // 1 confirmation on the min head
+  });
+
+  it("head seen by only one source: proceeds, but sources is 1 even though both RPCs served the receipt", async () => {
+    const t = tx("one-head");
+    const net = mockNetwork({
+      [RPC_A]: nodeFromFixture(fixtureOf(t)),
+      [RPC_B]: nodeFromFixture(fixtureOf(t), { intercept: (m) => (m === "eth_blockNumber" ? alwaysThrow() : undefined) }),
+    });
+    const r = await createChainReader({ rpcUrls: [RPC_A, RPC_B], fetch: net.fetch, retries: 0, ...fastOptions() }).readTransferEvent(t.txHash, 0);
+    expect(r).toMatchObject({ ok: true, sources: 1 });
+  });
+
+  it("no source can supply a head -> rpc_unavailable", async () => {
+    const t = tx("no-head");
+    const net = mockNetwork({ [RPC_A]: nodeFromFixture(fixtureOf(t), { intercept: (m) => (m === "eth_blockNumber" ? alwaysThrow() : undefined) }) });
+    const r = await createChainReader({ rpcUrls: [RPC_A], fetch: net.fetch, retries: 0, ...fastOptions() }).readTransferEvent(t.txHash, 0);
+    expect(r).toMatchObject({ ok: false, code: "rpc_unavailable" });
+  });
+});
+
+describe("readAnchor: pinned block on every healthy RPC (finding 2)", () => {
   const verifier = ("0x" + "aa".repeat(20)) as Address;
   const ledgerId = ("0x" + "bb".repeat(32)) as Hex32;
   const word = (n: bigint) => "0x" + n.toString(16).padStart(64, "0");
   const HASH = ("0x" + "cd".repeat(32)) as Hex32;
+  const HASH2 = ("0x" + "ef".repeat(32)) as Hex32;
   const key = (data: string) => `${verifier}:${data}`;
-  const reader = (nodes: Record<string, MockNode>, extra: Parameters<typeof createChainReader>[0] = {}) =>
-    createChainReader({ rpcUrls: Object.keys(nodes), fetch: mockNetwork(nodes).fetch, retries: 1, ...fastOptions(), ...extra });
+  const anchored = (hash: Hex32, latest: bigint, seq = 3): MockNode => ({
+    head: 100,
+    code: { [verifier]: "0x6080" },
+    calls: { [key(encodeAnchorOf(ledgerId, seq))]: hash, [key(encodeLatestSeq(ledgerId))]: word(latest) },
+  });
+  const make = (nodes: Record<string, MockNode>, extra: Parameters<typeof createChainReader>[0] = {}) => {
+    const net = mockNetwork(nodes);
+    return { net, rd: createChainReader({ rpcUrls: Object.keys(nodes), fetch: net.fetch, retries: 1, ...fastOptions(), ...extra }) };
+  };
+  const blockTags = (net: ReturnType<typeof mockNetwork>) =>
+    net.calls.filter((c) => c.method === "eth_getCode" || c.method === "eth_call").map((c) => c.params[1]);
 
-  it("no code at the address -> hasCode false, no eth_call made", async () => {
-    const net = mockNetwork({ [RPC_A]: {} });
-    const rd = createChainReader({ rpcUrls: [RPC_A], fetch: net.fetch, ...fastOptions() });
-    expect(await rd.readAnchor(verifier, ledgerId, 1)).toEqual({ hasCode: false, hash: null, latestSeq: 0 });
+  it("no code at the address -> hasCode false at the pinned block, no eth_call made", async () => {
+    const { net, rd } = make({ [RPC_A]: { head: 100 } });
+    expect(await rd.readAnchor(verifier, ledgerId, 1)).toEqual({ hasCode: false, hash: null, latestSeq: 0, sources: 1, atBlock: 99 });
     expect(net.count("eth_call")).toBe(0);
+    expect(blockTags(net)).toEqual(["0x63"]);
   });
 
   it("empty anchor: zero hash -> null, latestSeq 0", async () => {
-    const rd = reader({
-      [RPC_A]: { code: { [verifier]: "0x6080" }, calls: { [key(encodeAnchorOf(ledgerId, 1))]: word(0n), [key(encodeLatestSeq(ledgerId))]: word(0n) } },
-    });
-    expect(await rd.readAnchor(verifier, ledgerId, 1)).toEqual({ hasCode: true, hash: null, latestSeq: 0 });
+    const { rd } = make({ [RPC_A]: anchored(word(0n) as Hex32, 0n, 1) });
+    expect(await rd.readAnchor(verifier, ledgerId, 1)).toEqual({ hasCode: true, hash: null, latestSeq: 0, sources: 1, atBlock: 99 });
   });
 
-  it("anchored: returns the lower-case hash and latestSeq, and sends the right calldata", async () => {
-    const net = mockNetwork({
-      [RPC_A]: {
-        code: { [verifier]: "0x6080" },
-        calls: { [key(encodeAnchorOf(ledgerId, 3))]: HASH.toUpperCase().replace("0X", "0x"), [key(encodeLatestSeq(ledgerId))]: word(5n) },
-      },
-    });
-    const rd = createChainReader({ rpcUrls: [RPC_A], fetch: net.fetch, ...fastOptions() });
-    expect(await rd.readAnchor(verifier, ledgerId, 3)).toEqual({ hasCode: true, hash: HASH, latestSeq: 5 });
-    const calls = net.calls.filter((c) => c.method === "eth_call").map((c) => (c.params[0] as { data: string }).data);
-    expect(calls[0]!.startsWith("0x")).toBe(true);
-    expect(calls[0]!.length).toBe(2 + 8 + 64 + 64); // selector + bytes32 + uint64 word
-    expect(calls[1]!.length).toBe(2 + 8 + 64); // selector + bytes32
+  it("both RPCs agree -> sources 2 and atBlock = min head - 1; every call carries the explicit block tag, never 'latest'", async () => {
+    const a = anchored(HASH, 5n);
+    const b = { ...anchored(HASH, 5n), head: 105 };
+    const { net, rd } = make({ [RPC_A]: a, [RPC_B]: b });
+    expect(await rd.readAnchor(verifier, ledgerId, 3)).toEqual({ hasCode: true, hash: HASH, latestSeq: 5, sources: 2, atBlock: 99 });
+    const tags = blockTags(net);
+    expect(tags).toHaveLength(6); // (getCode + 2 eth_call) x 2 RPCs
+    expect(tags.every((x) => x === "0x63")).toBe(true);
+    expect(tags).not.toContain("latest");
+    const data = net.calls.filter((c) => c.method === "eth_call").map((c) => (c.params[0] as { data: string }).data);
+    expect(data.filter((d) => d.length === 2 + 8 + 64 + 64)).toHaveLength(2); // anchorOf(bytes32,uint64)
+    expect(data.filter((d) => d.length === 2 + 8 + 64)).toHaveLength(2); // latestSeq(bytes32)
   });
 
-  it("the contract reverts (not a ReportAnchor) -> bad_anchor_response, no failover", async () => {
-    const net = mockNetwork({ [RPC_A]: { code: { [verifier]: "0x6080" } }, [RPC_B]: { code: { [verifier]: "0x6080" } } });
-    const rd = createChainReader({ rpcUrls: [RPC_A, RPC_B], fetch: net.fetch, ...fastOptions() });
+  it("the pinned block follows minConfirmations: head - (min - 1)", async () => {
+    const { net, rd } = make({ [RPC_A]: anchored(HASH, 5n) }, { minConfirmations: 5 });
+    expect((await rd.readAnchor(verifier, ledgerId, 3)).atBlock).toBe(96);
+    expect(new Set(blockTags(net))).toEqual(new Set(["0x60"]));
+  });
+
+  it("the pinned block is derived from the MINIMUM head across RPCs", async () => {
+    const { rd } = make({ [RPC_A]: { ...anchored(HASH, 5n), head: 5000 }, [RPC_B]: { ...anchored(HASH, 5n), head: 100 } });
+    expect((await rd.readAnchor(verifier, ledgerId, 3)).atBlock).toBe(99);
+  });
+
+  it.each([
+    ["hash", anchored(HASH, 5n), anchored(HASH2, 5n)],
+    ["latestSeq", anchored(HASH, 5n), anchored(HASH, 6n)],
+    ["hasCode", anchored(HASH, 5n), { head: 100 } as MockNode],
+  ])("RPCs differ on %s -> rpc_unavailable naming the field", async (field, a, b) => {
+    const { rd } = make({ [RPC_A]: a, [RPC_B]: b });
+    const err = await rd.readAnchor(verifier, ledgerId, 3).then(() => null, (e: unknown) => e as ChainError);
+    expect(err).toBeInstanceOf(ChainError);
+    expect(err!.code).toBe("rpc_unavailable");
+    expect(err!.detail).toContain("sources disagree");
+    expect(err!.detail).toContain(field);
+    expect(err!.detail).toContain("block 99");
+  });
+
+  it("one RPC down -> answers from the other with sources 1", async () => {
+    const { rd } = make({ [RPC_A]: anchored(HASH, 5n), [RPC_B]: { head: 100, intercept: alwaysThrow } });
+    expect(await rd.readAnchor(verifier, ledgerId, 3)).toEqual({ hasCode: true, hash: HASH, latestSeq: 5, sources: 1, atBlock: 99 });
+  });
+
+  it("a node that refuses the pinned block is counted out and its exact message is reported when nobody can answer", async () => {
+    const refuses = (n: MockNode): MockNode => ({
+      ...n,
+      intercept: (m) => (m === "eth_getCode" ? json({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "header not found" } }) : undefined),
+    });
+    const one = make({ [RPC_A]: anchored(HASH, 5n), [RPC_B]: refuses(anchored(HASH, 5n)) });
+    expect(await one.rd.readAnchor(verifier, ledgerId, 3)).toMatchObject({ sources: 1, hash: HASH });
+    const none = make({ [RPC_A]: refuses(anchored(HASH, 5n)) });
+    const err = await none.rd.readAnchor(verifier, ledgerId, 3).then(() => null, (e: unknown) => e as ChainError);
+    expect(err!.code).toBe("rpc_unavailable");
+    expect(err!.detail).toContain("header not found");
+    expect(err!.detail).toContain("cannot answer at block 99");
+  });
+
+  it("every RPC reverts (not a ReportAnchor) -> bad_anchor_response", async () => {
+    const { rd } = make({ [RPC_A]: { head: 100, code: { [verifier]: "0x6080" } }, [RPC_B]: { head: 100, code: { [verifier]: "0x6080" } } });
     await expect(rd.readAnchor(verifier, ledgerId, 1)).rejects.toMatchObject({ code: "bad_anchor_response" });
-    expect(net.count("eth_call", RPC_B)).toBe(0);
+  });
+
+  it("one RPC reverts, the other answers -> rpc_unavailable 'sources disagree'", async () => {
+    const { rd } = make({ [RPC_A]: anchored(HASH, 5n), [RPC_B]: { head: 100, code: { [verifier]: "0x6080" } } });
+    await expect(rd.readAnchor(verifier, ledgerId, 3)).rejects.toMatchObject({ code: "rpc_unavailable", detail: expect.stringContaining("sources disagree") });
+  });
+
+  it("one RPC reverts, the other is down -> bad_anchor_response from the reachable one", async () => {
+    const { rd } = make({ [RPC_A]: { head: 100, code: { [verifier]: "0x6080" } }, [RPC_B]: { head: 100, intercept: alwaysThrow } });
+    await expect(rd.readAnchor(verifier, ledgerId, 1)).rejects.toMatchObject({ code: "bad_anchor_response" });
   });
 
   it.each([["empty return", "0x"], ["short return", "0x1234"], ["non-hex", "nope"]])("garbage anchorOf result (%s) -> bad_anchor_response", async (_n, result) => {
-    const rd = reader({ [RPC_A]: { code: { [verifier]: "0x6080" }, calls: { [key(encodeAnchorOf(ledgerId, 1))]: result } } });
+    const { rd } = make({ [RPC_A]: { head: 100, code: { [verifier]: "0x6080" }, calls: { [key(encodeAnchorOf(ledgerId, 1))]: result } } });
     await expect(rd.readAnchor(verifier, ledgerId, 1)).rejects.toMatchObject({ code: "bad_anchor_response" });
   });
 
   it("latestSeq above 2^64-1 -> bad_anchor_response", async () => {
-    const rd = reader({
-      [RPC_A]: { code: { [verifier]: "0x6080" }, calls: { [key(encodeAnchorOf(ledgerId, 1))]: word(0n), [key(encodeLatestSeq(ledgerId))]: word(1n << 64n) } },
-    });
+    const { rd } = make({ [RPC_A]: anchored(word(0n) as Hex32, 1n << 64n, 1) });
     await expect(rd.readAnchor(verifier, ledgerId, 1)).rejects.toMatchObject({ code: "bad_anchor_response" });
   });
 
-  it("first RPC down -> fails over to the second", async () => {
-    const rd = reader({
-      [RPC_A]: { intercept: alwaysThrow },
-      [RPC_B]: { code: { [verifier]: "0x6080" }, calls: { [key(encodeAnchorOf(ledgerId, 2))]: HASH, [key(encodeLatestSeq(ledgerId))]: word(2n) } },
-    });
-    expect(await rd.readAnchor(verifier, ledgerId, 2)).toEqual({ hasCode: true, hash: HASH, latestSeq: 2 });
-  });
-
   it("wrong chain -> wrong_chain; all RPCs down -> rpc_unavailable", async () => {
-    await expect(reader({ [RPC_A]: { chainId: 1 } }).readAnchor(verifier, ledgerId, 1)).rejects.toMatchObject({ code: "wrong_chain" });
-    await expect(reader({ [RPC_A]: { intercept: alwaysThrow } }).readAnchor(verifier, ledgerId, 1)).rejects.toMatchObject({ code: "rpc_unavailable" });
+    await expect(make({ [RPC_A]: { chainId: 1 } }).rd.readAnchor(verifier, ledgerId, 1)).rejects.toMatchObject({ code: "wrong_chain" });
+    await expect(make({ [RPC_A]: { intercept: alwaysThrow } }).rd.readAnchor(verifier, ledgerId, 1)).rejects.toMatchObject({ code: "rpc_unavailable" });
   });
 
   it("rejects bad arguments with RangeError", async () => {
-    const rd = reader({ [RPC_A]: {} });
+    const { rd } = make({ [RPC_A]: { head: 100 } });
     await expect(rd.readAnchor(verifier, ledgerId, 0)).rejects.toBeInstanceOf(RangeError);
     await expect(rd.readAnchor(verifier, ledgerId, 1.5)).rejects.toBeInstanceOf(RangeError);
     await expect(rd.readAnchor("0x12" as Address, ledgerId, 1)).rejects.toBeInstanceOf(RangeError);

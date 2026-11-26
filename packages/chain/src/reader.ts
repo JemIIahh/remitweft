@@ -41,6 +41,8 @@ export function explorerTxUrl(txHash: string): string {
 
 const HASH32 = /^0x[0-9a-fA-F]{64}$/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+/** JSON-RPC messages that mean "the contract executed and rejected the call" (as opposed to "the node cannot serve this block"). */
+const REVERT_MESSAGE = /revert|vm execution error|invalid opcode/i;
 const errMsg = (e: unknown) => (e instanceof ChainError ? e.detail : e instanceof Error ? e.message : String(e));
 
 export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainReader {
@@ -62,7 +64,7 @@ export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainRea
 
   /** chain id each URL reported (remembered; a URL is only asked once) */
   const chainByUrl = new Map<string, number>();
-  let headCache: { value: number; at: number } | null = null;
+  let headCache: { value: number; sources: number; at: number } | null = null;
 
   async function verifyChains(candidates: string[]) {
     const reported = new Map<string, number>();
@@ -95,19 +97,29 @@ export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainRea
     return ok;
   }
 
-  async function getHead(candidates: string[], fresh: boolean): Promise<{ value: number; cached: boolean }> {
-    if (!fresh && headCache && now() - headCache.at < headCacheMs) return { value: headCache.value, cached: true };
-    const errors: string[] = [];
-    for (const url of candidates) {
-      try {
-        const value = parseQuantity(await transport.call(url, "eth_blockNumber", []), "eth_blockNumber");
-        headCache = { value, at: now() };
-        return { value, cached: false };
-      } catch (e) {
-        errors.push(errMsg(e));
-      }
+  /**
+   * The CONSERVATIVE head: eth_blockNumber from every candidate, minimum taken. A node that lies high or is far
+   * ahead cannot inflate confirmations; a node that lies low only makes us stricter. Only the minimum is cached.
+   * `sources` = how many RPCs answered; `urls` = which ones.
+   */
+  async function getHead(candidates: string[], fresh: boolean): Promise<{ value: number; sources: number; urls: string[]; cached: boolean }> {
+    if (!fresh && headCache && now() - headCache.at < headCacheMs) {
+      return { value: headCache.value, sources: Math.min(headCache.sources, candidates.length), urls: candidates, cached: true };
     }
-    throw new ChainError("rpc_unavailable", `head block unavailable: ${errors.join("; ")}`);
+    const settled = await Promise.allSettled(candidates.map(async (url) => parseQuantity(await transport.call(url, "eth_blockNumber", []), "eth_blockNumber")));
+    const heads: number[] = [];
+    const urls: string[] = [];
+    const errors: string[] = [];
+    settled.forEach((r, i) => {
+      if (r.status === "fulfilled") {
+        heads.push(r.value);
+        urls.push(candidates[i]!);
+      } else errors.push(errMsg(r.reason));
+    });
+    if (heads.length === 0) throw new ChainError("rpc_unavailable", `head block unavailable: ${errors.join("; ")}`);
+    const value = Math.min(...heads);
+    headCache = { value, sources: heads.length, at: now() };
+    return { value, sources: heads.length, urls, cached: false };
   }
 
   async function fetchFromUrl(url: string, txHash: Hex32): Promise<{ receipt: NormReceipt | null; tx: NormTx | null }> {
@@ -150,7 +162,8 @@ export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainRea
     try {
       let head = await getHead(healthy, false);
       if (head.cached && head.value - first.receipt.blockNumber + 1 < minConfirmations) head = await getHead(healthy, true);
-      return { ok: true, receipt: first.receipt, tx: first.tx, head: head.value, sources: good.length };
+      // `sources` is the weakest link: receipts/tx bodies AND the head must each have been seen by that many RPCs
+      return { ok: true, receipt: first.receipt, tx: first.tx, head: head.value, sources: Math.min(good.length, head.sources) };
     } catch (e) {
       return { ok: false, code: "rpc_unavailable", detail: errMsg(e) };
     }
@@ -162,6 +175,7 @@ export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainRea
       return CHAIN_ID;
     },
 
+    /** The conservative head: the minimum eth_blockNumber across all healthy RPCs (always fresh). */
     async headBlock() {
       const ok = await requireChain();
       return (await getHead(ok, true)).value;
@@ -185,31 +199,67 @@ export function createChainReader(opts: ChainReaderOptions = {}): RemoteChainRea
       });
     },
 
+    /**
+     * Reads the ReportAnchor at ONE pinned, already-confirmed block on EVERY healthy RPC and requires them to agree:
+     *   atBlock = conservativeHead - (minConfirmations - 1)      (the min head across RPCs, see getHead)
+     * Pinning (instead of "latest") means a node that is a block behind cannot cause a false disagreement, and no single
+     * RPC can decide on its own whether the report hash is anchored. Consequence: an anchor becomes visible to this
+     * reader only once it has `minConfirmations` confirmations. If only one RPC is reachable its answer is returned
+     * with `sources: 1`. A node that refuses the pinned block is reported (its exact message) and counted out, never
+     * silently answered from "latest".
+     */
     async readAnchor(verifier: Address, ledgerId: Hex32, seq: number): Promise<AnchorRead> {
       if (!ADDRESS.test(verifier)) throw new RangeError("verifier must be a 20-byte hex address");
       if (!HASH32.test(ledgerId)) throw new RangeError("ledgerId must be 32 bytes");
       const anchorData = encodeAnchorOf(ledgerId, seq); // validates seq
       const latestData = encodeLatestSeq(ledgerId);
       const candidates = await requireChain();
+      const head = await getHead(candidates, true);
+      const atBlock = Math.max(head.value - (minConfirmations - 1), 0);
+      const tag = "0x" + atBlock.toString(16);
 
-      let last: ChainError | undefined;
-      for (const url of candidates) {
+      type Outcome =
+        | { kind: "ok"; url: string; read: Omit<AnchorRead, "sources" | "atBlock"> }
+        | { kind: "bad"; url: string; err: ChainError }
+        | { kind: "fail"; url: string; err: ChainError };
+      const readFrom = async (url: string): Promise<Outcome> => {
         try {
-          const code = await transport.call(url, "eth_getCode", [verifier, "latest"]);
+          const code = await transport.call(url, "eth_getCode", [verifier, tag]);
           if (typeof code !== "string" || !/^0x([0-9a-fA-F]{2})*$/.test(code)) throw new ChainError("rpc_unavailable", "malformed eth_getCode response");
-          if (code === "0x") return { hasCode: false, hash: null, latestSeq: 0 };
-          const hash = decodeAnchorOf(await transport.call(url, "eth_call", [{ to: verifier, data: anchorData }, "latest"]));
-          const latestSeq = decodeLatestSeq(await transport.call(url, "eth_call", [{ to: verifier, data: latestData }, "latest"]));
-          return { hasCode: true, hash, latestSeq };
+          if (code === "0x") return { kind: "ok", url, read: { hasCode: false, hash: null, latestSeq: 0 } };
+          const hash = decodeAnchorOf(await transport.call(url, "eth_call", [{ to: verifier, data: anchorData }, tag]));
+          const latestSeq = decodeLatestSeq(await transport.call(url, "eth_call", [{ to: verifier, data: latestData }, tag]));
+          return { kind: "ok", url, read: { hasCode: true, hash, latestSeq } };
         } catch (e) {
           if (!(e instanceof ChainError)) throw e;
-          // a node answered "execution reverted": the contract at this address is not a ReportAnchor. Not a reason to fail over.
-          if (e.rpc) throw new ChainError("bad_anchor_response", `node rejected the ReportAnchor call: ${e.rpc.message}`, e.rpc);
-          if (e.code === "bad_anchor_response") throw e;
-          last = e;
+          if (e.code === "bad_anchor_response") return { kind: "bad", url, err: e };
+          if (e.rpc) {
+            // the contract rejected the call: it is not a ReportAnchor. Anything else (e.g. "header not found") is the
+            // node refusing the pinned block: that source is out, and we say what it said.
+            if (REVERT_MESSAGE.test(e.rpc.message)) return { kind: "bad", url, err: new ChainError("bad_anchor_response", `node rejected the ReportAnchor call: ${e.rpc.message}`, e.rpc) };
+            return { kind: "fail", url, err: new ChainError("rpc_unavailable", `${url} cannot answer at block ${atBlock} (${tag}): rpc error ${e.rpc.code}: ${e.rpc.message}`, e.rpc) };
+          }
+          return { kind: "fail", url, err: e };
         }
+      };
+
+      const outcomes = await Promise.all(head.urls.map(readFrom));
+      const oks = outcomes.filter((o): o is Extract<Outcome, { kind: "ok" }> => o.kind === "ok");
+      const bads = outcomes.filter((o): o is Extract<Outcome, { kind: "bad" }> => o.kind === "bad");
+      const fails = outcomes.filter((o): o is Extract<Outcome, { kind: "fail" }> => o.kind === "fail");
+
+      if (oks.length === 0 && bads.length > 0) throw bads[0]!.err; // a reachable node says: not a ReportAnchor
+      if (oks.length > 0 && bads.length > 0) {
+        throw new ChainError("rpc_unavailable", `sources disagree on whether ${verifier} answers the ReportAnchor ABI at block ${atBlock} (${bads[0]!.url}: ${bads[0]!.err.detail})`);
       }
-      throw last ?? new ChainError("rpc_unavailable", "no RPC answered");
+      if (oks.length === 0) throw new ChainError("rpc_unavailable", fails.map((f) => f.err.detail).join("; ") || "no RPC answered");
+
+      const differing = (["hasCode", "hash", "latestSeq"] as const).filter((f) => new Set(oks.map((o) => JSON.stringify(o.read[f]))).size > 1);
+      if (differing.length > 0) {
+        const shown = oks.map((o) => `${o.url}: ${differing.map((f) => `${f}=${JSON.stringify(o.read[f])}`).join(" ")}`).join("; ");
+        throw new ChainError("rpc_unavailable", `sources disagree on ${differing.join(", ")} at block ${atBlock} (${shown})`);
+      }
+      return { ...oks[0]!.read, sources: oks.length, atBlock };
     },
   };
 }

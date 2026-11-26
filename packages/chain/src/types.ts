@@ -15,16 +15,26 @@ export interface AnchorRead {
   hash: Hex32 | null;
   /** latestSeq(ledgerId); 0 when the ledger has no anchors */
   latestSeq: number;
+  /** how many RPCs returned this identical answer (1 = no cross-check was possible) */
+  sources: number;
+  /**
+   * The pinned block the contract was read at: conservative head - (minConfirmations - 1).
+   * An anchor is therefore visible only after it has minConfirmations confirmations.
+   */
+  atBlock: number;
 }
 
 export interface ChainReader {
   /** The chain id the RPC(s) report. Throws ChainError `wrong_chain` unless it is 1990, `rpc_unavailable` when nobody answers. */
   chainId(): Promise<number>;
-  /** Latest block number. */
+  /** The conservative head: the minimum block number across all healthy RPCs. */
   headBlock(): Promise<number>;
   /** Re-read one QUSDC Transfer log by transaction hash (never a log scan). */
   readTransferEvent(txHash: Hex32, logIndex: number): Promise<ReadTransferResult>;
-  /** Read the ReportAnchor contract: code present? anchorOf(ledgerId, seq), latestSeq(ledgerId). */
+  /**
+   * Read the ReportAnchor contract at one pinned, confirmed block, on every healthy RPC, and require agreement:
+   * code present? anchorOf(ledgerId, seq), latestSeq(ledgerId). Disagreement throws ChainError `rpc_unavailable`.
+   */
   readAnchor(verifier: Address, ledgerId: Hex32, seq: number): Promise<AnchorRead>;
 }
 
@@ -87,7 +97,7 @@ export interface RawTransaction {
   receipt: NormReceipt;
   tx: NormTx;
   head: number;
-  /** how many RPCs served identical receipt + tx */
+  /** weakest link: how many RPCs served identical receipt + tx AND a head block */
   sources: number;
 }
 

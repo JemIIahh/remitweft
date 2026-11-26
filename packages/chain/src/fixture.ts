@@ -97,14 +97,15 @@ export function fixtureReader(fixture: ChainFixture, opts: FixtureReaderOptions 
     },
     async readAnchor(verifier: Address, ledgerId: Hex32, seq: number): Promise<AnchorRead> {
       requireChain();
+      const atBlock = Math.max(fixture.headBlock - (minConfirmations - 1), 0);
       const a = fixture.anchors?.find((x) => x.verifier.toLowerCase() === verifier.toLowerCase() && x.ledgerId.toLowerCase() === ledgerId.toLowerCase());
       if (a) {
         const h = a.hashes[String(seq)];
-        return { hasCode: true, hash: h ? (h.toLowerCase() as Hex32) : null, latestSeq: a.latestSeq };
+        return { hasCode: true, hash: h ? (h.toLowerCase() as Hex32) : null, latestSeq: a.latestSeq, sources: 1, atBlock };
       }
       // an anchor entry for a different ledger on the same verifier means the contract exists, the ledger is just empty
       const exists = fixture.anchors?.some((x) => x.verifier.toLowerCase() === verifier.toLowerCase());
-      return { hasCode: exists ?? false, hash: null, latestSeq: 0 };
+      return { hasCode: exists ?? false, hash: null, latestSeq: 0, sources: 1, atBlock };
     },
   };
 }
