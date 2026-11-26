@@ -6,13 +6,15 @@ import { CliError, UsageError, type Ctx } from "../context.js";
 import { checksum } from "../format.js";
 import { workspaceExists, writeWorkspace } from "../workspace.js";
 
-export const INIT_USAGE = `remitweft init --owner <addr> --payer <addr>... --signer <addr>... --verifier <ReportAnchor addr> [--salt <hex32>] [--mode mainnet|local-fixture] [--force]
+export const INIT_USAGE = `remitweft init --owner <addr> --payer <addr>... --signer <addr>... [--verifier <ReportAnchor addr>] [--salt <hex32>] [--mode mainnet|local-fixture] [--force]
 
 Creates the ledger workspace (default ./remitweft.ledger.json).
   --owner     the address that will anchor reports (the ledger id is keccak256(owner, salt))
   --payer     an address whose QUSDC transfers count as payments (repeat or comma-separate)
   --signer    an address allowed to sign allocations (repeat or comma-separate)
-  --verifier  the deployed ReportAnchor contract (also the EIP-712 verifyingContract)
+  --verifier  the deployed ReportAnchor contract (also the EIP-712 verifyingContract). Defaults to the address pinned
+              in this build (REPORT_ANCHOR in @remitweft/core) once that exists; until then it is required, and a
+              mainnet report naming it is checked by the verifier only with --anchor <address>
   --salt      32-byte hex; a random one is used if omitted (it is saved in the workspace)
   --mode      mainnet (default) or local-fixture (rehearsals; every output is labeled)
   --force     overwrite an existing workspace`;
@@ -42,7 +44,11 @@ export async function init(args: string[], ctx: Ctx): Promise<number> {
     ctx.say(INIT_USAGE);
     return 0;
   }
-  for (const k of ["owner", "verifier"] as const) if (values[k] === undefined) throw new UsageError(`--${k} is required`);
+  if (values.owner === undefined) throw new UsageError("--owner is required");
+  const pinned = ctx.deps.reportAnchor;
+  if (values.verifier === undefined && pinned === null) {
+    throw new UsageError("--verifier is required: the ReportAnchor address is not pinned in this build yet (it is pinned in @remitweft/core once the contract is deployed). Give the address you deployed.");
+  }
   const payersRaw = listOption(values.payer);
   const signersRaw = listOption(values.signer);
   if (payersRaw.length === 0) throw new UsageError("at least one --payer is required (the address(es) that send the QUSDC payments)");
@@ -53,7 +59,18 @@ export async function init(args: string[], ctx: Ctx): Promise<number> {
   const salt = (values.salt ?? ctx.deps.randomHex32()) as string;
   if (!HEX32.test(salt)) throw new CliError(`--salt must be 32 bytes of hex (0x + 64 hex digits)`, { code: "bad_salt" });
   const owner = addr(values.owner, "--owner");
-  const verifier = addr(values.verifier, "--verifier");
+  const verifier = values.verifier === undefined ? (pinned as Address) : addr(values.verifier, "--verifier");
+  if (mode === "mainnet" && pinned !== null && verifier.toLowerCase() !== pinned.toLowerCase()) {
+    throw new CliError(`--verifier ${checksum(verifier)} is not the ReportAnchor pinned in this build (${checksum(pinned)}). A mainnet report naming any other contract is rejected by the verifier (wrong_verifier). Leave --verifier out to use the pinned one, or use --mode local-fixture for a rehearsal.`, { code: "verifier_not_pinned" });
+  }
+  const isPinned = pinned !== null && verifier.toLowerCase() === pinned.toLowerCase();
+  const verifierNote = isPinned
+    ? values.verifier === undefined
+      ? "the ReportAnchor pinned in this build (REPORT_ANCHOR)"
+      : "matches the ReportAnchor pinned in this build"
+    : mode === "local-fixture"
+      ? "a local rehearsal contract, not the pinned mainnet ReportAnchor"
+      : "not pinned in this build yet: a verifier will check a mainnet report against it only with --anchor <address>, until REPORT_ANCHOR is set in @remitweft/core";
   const payers = payersRaw.map((p) => addr(p, "--payer"));
   const signers = signersRaw.map((s) => addr(s, "--signer"));
 
@@ -71,7 +88,7 @@ export async function init(args: string[], ctx: Ctx): Promise<number> {
 
   const cfg = state.cfg;
   if (ctx.json) {
-    ctx.emit({ ok: true, file: ctx.ledgerFile, ledgerId: cfg.ledger.id, salt: cfg.ledger.salt, owner: cfg.ledger.owner, payers: cfg.ledger.payers, signers: cfg.ledger.signers, verifier: cfg.verifier, mode: cfg.mode });
+    ctx.emit({ ok: true, file: ctx.ledgerFile, ledgerId: cfg.ledger.id, salt: cfg.ledger.salt, owner: cfg.ledger.owner, payers: cfg.ledger.payers, signers: cfg.ledger.signers, verifier: cfg.verifier, verifierPinned: isPinned, verifierNote, mode: cfg.mode });
     return 0;
   }
   const rel = relative(ctx.deps.cwd, ctx.ledgerFile);
@@ -81,9 +98,10 @@ export async function init(args: string[], ctx: Ctx): Promise<number> {
   ctx.say(`  owner     ${checksum(cfg.ledger.owner)}   (only this address can anchor reports for this ledger)`);
   ctx.say(`  payers    ${cfg.ledger.payers.map(checksum).join(", ")}`);
   ctx.say(`  signers   ${cfg.ledger.signers.map(checksum).join(", ")}`);
-  ctx.say(`  verifier  ${checksum(cfg.verifier)}   (ReportAnchor, also the EIP-712 verifyingContract)`);
+  ctx.say(`  verifier  ${checksum(cfg.verifier)}   (ReportAnchor, also the EIP-712 verifyingContract; ${verifierNote})`);
   ctx.say(`  mode      ${cfg.mode}`);
   if (cfg.mode === "local-fixture") ctx.say("LOCAL FIXTURE MODE: nothing in this ledger is mainnet evidence; reports say so and verifiers print a banner.");
   ctx.say("Next: remitweft import <pain001.xml> --source sample|uploaded");
+  ctx.say(`Then, before any payment: remitweft payer bind   (each payer wallet binds itself to this ledger on the ReportAnchor; permanent)`);
   return 0;
 }

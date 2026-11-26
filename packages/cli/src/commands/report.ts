@@ -7,16 +7,20 @@ import { castCall, castSendCall, printedRpc, signerFlags } from "../castcmd.js";
 import { CliError, UsageError, type Ctx } from "../context.js";
 import { explainChainFailure } from "../explain.js";
 import { checksum, plural } from "../format.js";
+import { allBoundHere, bindingWarnings, readPayerBindings } from "../payers.js";
 import { invoiceLabels } from "../resolve.js";
 import { ZERO_HASH, readWorkspace, writeTextAtomic } from "../workspace.js";
 
-export const REPORT_USAGE = `remitweft report build [--out report.json] [--rpc <url>...] [--seq <n> --prev <hash>] [--nonce <hex32>] [--force]
+export const REPORT_USAGE = `remitweft report build [--out report.json] [--rpc <url>...] [--seq <n> --prev <hash>] [--nonce <hex32>] [--force] [--allow-unbound]
                       [--account <keystore> | --cast-signer "<cast flags>"] [--legacy]
 
 Builds the disclosed report from the ledger and prints its hash and the \`cast send\` that anchors it. It never sends.
 seq and the previous hash are read from the ReportAnchor contract (latestSeq + 1, and the hash anchored at
 latestSeq); if the chain cannot be read the command refuses unless you pass --seq (and --prev when seq > 1) yourself.
-report.json holds exactly the bytes whose keccak256 is the hash (canonical JSON, no trailing newline).`;
+report.json holds exactly the bytes whose keccak256 is the hash (canonical JSON, no trailing newline).
+It refuses unless every payer wallet has bound itself to this ledger on the ReportAnchor (\`remitweft payer bind\`):
+the verifier rejects a report with an unbound payer (payer_not_bound). --allow-unbound builds it anyway, with a loud
+warning (for a rehearsal you will not anchor).`;
 
 const HEX32 = /^0x[0-9a-fA-F]{64}$/;
 
@@ -29,7 +33,7 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
   if (sub !== "build") throw new UsageError(`unknown report command "${sub}" (try: report build)`);
   const { values } = parse(
     args.slice(1),
-    { ...CAST_OPTIONS, out: { type: "string" }, seq: { type: "string" }, prev: { type: "string" }, nonce: { type: "string" }, force: { type: "boolean" } },
+    { ...CAST_OPTIONS, out: { type: "string" }, seq: { type: "string" }, prev: { type: "string" }, nonce: { type: "string" }, force: { type: "boolean" }, "allow-unbound": { type: "boolean" } },
     { min: 0, max: 0, names: "" },
   );
   if (values.help) {
@@ -47,7 +51,19 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
     throw new CliError(`this ledger fails its own consistency rules, so it will not be anchored:\n${rules.failures.map((f) => `  - ${f.code}: ${f.message}`).join("\n")}`, { code: "rules_failed" });
   }
 
-  // 2. where in the anchor chain does this report go?
+  // 2. every payer wallet must have bound itself to this ledger on the contract, or the verifier will reject the report
+  const rpcs = listOption(values.rpc);
+  const reader = ctx.deps.makeReader(rpcs.length > 0 ? rpcs : undefined);
+  const bindings = await readPayerBindings(reader, cfg);
+  const unboundWarnings = allBoundHere(bindings) ? [] : bindingWarnings(bindings);
+  if (unboundWarnings.length > 0 && values["allow-unbound"] !== true) {
+    throw new CliError(
+      `the verifier will reject this report: payer_not_bound. Nothing was written.\n${unboundWarnings.map((w) => `  - ${w}`).join("\n")}\nBind each payer (remitweft payer bind), wait for 2 confirmations, and build again. To build it anyway pass --allow-unbound.`,
+      { code: "payer_not_bound" },
+    );
+  }
+
+  // 3. where in the anchor chain does this report go?
   let seq: number;
   let prev: Hex32 | null;
   let seqSource: string;
@@ -65,17 +81,15 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
     }
     seqSource = "given on the command line (NOT checked against the chain)";
   } else {
-    const rpcs = listOption(values.rpc);
-    const reader = ctx.deps.makeReader(rpcs.length > 0 ? rpcs : undefined);
     try {
-      const head = await reader.readAnchor(cfg.verifier, cfg.ledger.id, 1);
+      const head = await reader.readLatestSeq(cfg.verifier, cfg.ledger.id);
       if (!head.hasCode) {
         throw new CliError(`there is no contract at ${checksum(cfg.verifier)} on this chain (at block ${head.atBlock}). Deploy ReportAnchor first, or check the --verifier given to \`init\`.`, { code: "no_contract" });
       }
       seq = head.latestSeq + 1;
       if (head.latestSeq === 0) prev = null;
       else {
-        const last = head.latestSeq === 1 ? head : await reader.readAnchor(cfg.verifier, cfg.ledger.id, head.latestSeq);
+        const last = await reader.readAnchor(cfg.verifier, cfg.ledger.id, head.latestSeq);
         if (last.hash === null) throw new CliError(`the contract reports latestSeq ${head.latestSeq} but no hash at that sequence number; refusing to guess.`, { code: "bad_anchor_response" });
         prev = last.hash;
       }
@@ -88,7 +102,7 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
     }
   }
 
-  // 3. build, hash, write
+  // 4. build, hash, write
   const nonce = ((values.nonce as string | undefined) ?? ctx.deps.randomHex32()).toLowerCase() as Hex32;
   if (!HEX32.test(nonce)) throw new UsageError("--nonce must be 32 bytes of hex");
   const built = toReport(state, { seq, prevReportHash: prev, nonce, createdAt: ctx.deps.now().toISOString() });
@@ -111,7 +125,7 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
   if (ctx.json) {
     ctx.emit({
       ok: true, file: outPath, hash, seq, prevReportHash: prev, nonce, mode: cfg.mode, ledgerId: cfg.ledger.id, salt: cfg.ledger.salt, verifier: cfg.verifier, owner: cfg.ledger.owner,
-      seqSource, invoices: statuses, anchorCommand: anchorCmd, readBackCommand: readBack, verifyCommand: `pnpm verify ${out}`,
+      seqSource, payerBindings: bindings, payerWarnings: unboundWarnings, invoices: statuses, anchorCommand: anchorCmd, readBackCommand: readBack, verifyCommand: `pnpm verify ${out}`,
     });
     return 0;
   }
@@ -122,6 +136,10 @@ export async function report(args: string[], ctx: Ctx): Promise<number> {
   ctx.say(`  contents  ${plural(view.invoices.length, "invoice")}, ${plural(view.events.length, "transfer")}, ${plural(built.allocations.length, "signed allocation")}, ${plural(built.references.length, "chain reference")}`);
   ctx.say(`  invoices  ${statuses.join(", ") || "none"}`);
   if (cfg.mode === "local-fixture") ctx.say("LOCAL FIXTURE MODE: this report is a rehearsal and is labeled so.");
+  if (unboundWarnings.length > 0) {
+    ctx.say("WARNING (--allow-unbound): the verifier will reject this report: payer_not_bound.");
+    for (const w of unboundWarnings) ctx.say(`  - ${w}`);
+  }
   ctx.say(`Anchor it from the ledger owner ${checksum(cfg.ledger.owner)} (the ledger id is derived from the sender, so any other account writes to a different ledger). This spends gas:`);
   ctx.say(`  ${anchorCmd}`);
   ctx.say(`After 2 confirmations, read it back (must print ${hash}):`);

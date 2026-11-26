@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { LedgerInputError, Pain001Error, getConfig, importBatch, parsePain001, type InstructionSource } from "@remitweft/core";
+import { explainImportConflict } from "../explain.js";
 import { parse } from "../args.js";
 import { CliError, UsageError, type Ctx } from "../context.js";
 import { formatQusdc } from "../amount.js";
@@ -63,7 +64,7 @@ export async function importCmd(args: string[], ctx: Ctx): Promise<number> {
       source,
       added: result.added.map((k) => byKey.get(k)?.endToEndId ?? k),
       ignored: result.ignored.map((k) => byKey.get(k)?.endToEndId ?? k),
-      conflicts: result.conflicts.map((c) => ({ endToEndId: byKey.get(c.invoiceKey)?.endToEndId ?? c.invoiceKey, code: c.code })),
+      conflicts: result.conflicts.map((c) => ({ endToEndId: byKey.get(c.invoiceKey)?.endToEndId ?? c.invoiceKey, code: c.code, message: explainImportConflict(c.code as string, byKey.get(c.invoiceKey), result.state) })),
       warnings: parsed.warnings,
       changed,
     });
@@ -72,7 +73,7 @@ export async function importCmd(args: string[], ctx: Ctx): Promise<number> {
   ctx.say(`Imported ${parsed.batch.msgId} (${source}, pain.001.001.09): ${result.added.length} added, ${result.ignored.length} already imported (ignored), ${conflicts} ${conflicts === 1 ? "conflict" : "conflicts"}`);
   for (const k of result.added) ctx.say(`  + ${rowOf(k)}`);
   for (const k of result.ignored) ctx.say(`  = ${rowOf(k)}   (already imported, unchanged)`);
-  for (const c of result.conflicts) ctx.say(`  ! ${rowOf(c.invoiceKey)}   instruction_conflict: same id as an imported instruction but different content; NOT imported`);
+  for (const c of result.conflicts) ctx.say(`  ! ${rowOf(c.invoiceKey)}   ${explainImportConflict(c.code as string, byKey.get(c.invoiceKey), result.state)}`);
   for (const w of parsed.warnings) ctx.say(`  note: ${w}`);
   if (result.added.length === 0 && conflicts === 0) ctx.say("Nothing changed.");
   ctx.say("These amounts and parties are IMPORTED data from the file; they are not checked against the chain.");

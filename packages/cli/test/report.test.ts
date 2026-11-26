@@ -132,7 +132,7 @@ describe("report build", () => {
   it("refuses when the chain cannot be read, unless --seq (and --prev) are given", async () => {
     const { env } = await built();
     const base = cliReader(syntheticFixture({ headBlock: 1000, transactions: [] }));
-    env.setReader({ ...base, readAnchor: async () => { throw new ChainError("rpc_unavailable", "both RPCs timed out"); } });
+    env.setReader({ ...base, readLatestSeq: async () => { throw new ChainError("rpc_unavailable", "both RPCs timed out"); } });
     const r = await env.run(["report", "build", "--out", "r.json"]);
     expect(r.code).toBe(1);
     expect(r.err).toContain("cannot read the anchor chain");
@@ -275,7 +275,7 @@ describe("RemitWeft never sends and never holds a key", () => {
   it("the chain reader the CLI is given has no way to write: reads only", async () => {
     const env = makeEnv();
     const reader = env.deps.makeReader(undefined);
-    expect(Object.keys(reader).sort()).toEqual(["chainId", "fetchRaw", "headBlock", "readAnchor", "readTransferEvent"]);
+    expect(Object.keys(reader).sort()).toEqual(["chainId", "fetchRaw", "headBlock", "kind", "readAnchor", "readLatestSeq", "readPayerLedger", "readTransferEvent"]);
   });
 });
 

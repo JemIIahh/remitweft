@@ -7,6 +7,7 @@ import { event, EVENT_USAGE } from "./commands/event.js";
 import { status, STATUS_USAGE } from "./commands/status.js";
 import { allocate, ALLOCATE_USAGE } from "./commands/allocate.js";
 import { report, REPORT_USAGE } from "./commands/report.js";
+import { payer, PAYER_USAGE } from "./commands/payer.js";
 
 export const HELP = `remitweft ${VERSION}: reconcile pain.001 payment instructions against QUSDC transfers on QIE mainnet.
 It never sends a transaction and never holds a key: every command that spends funds or writes to a chain is
@@ -16,11 +17,12 @@ Usage: remitweft <command> [options]
 
 Commands:
   init       create the ledger workspace (owner, payers, signers, ReportAnchor address)
+  payer      bind the paying wallet(s) to this ledger on the ReportAnchor (permanent), and check the bindings
   import     import a pain.001.001.09 file (--source sample|uploaded)
   pay        print the calldata + \`cast send\` for paying an invoice (with its on-chain reference)
   event add  read a QUSDC transfer from QIE by tx hash and record it
   status     invoices, transfers, totals, issues
-  allocate   request / add a signed allocation (a signer decides which invoice a plain transfer settles)
+  allocate   request / add / remove a signed allocation (a signer decides which invoice a plain transfer settles)
   report     build the report and print the anchor command
 
 Every command takes --ledger-file <path> (default ./remitweft.ledger.json), --json and --help.
@@ -28,6 +30,7 @@ Run \`remitweft <command> --help\` for details.`;
 
 const USAGES: Record<string, string> = {
   init: INIT_USAGE,
+  payer: PAYER_USAGE,
   import: IMPORT_USAGE,
   pay: PAY_USAGE,
   event: EVENT_USAGE,
@@ -37,7 +40,7 @@ const USAGES: Record<string, string> = {
 };
 
 type Command = (args: string[], ctx: Ctx) => Promise<number>;
-const COMMANDS: Record<string, Command> = { init, import: importCmd, pay, event, status, allocate, report };
+const COMMANDS: Record<string, Command> = { init, payer, import: importCmd, pay, event, status, allocate, report };
 
 /** Run one command line (argv WITHOUT the node and script entries). Returns the process exit code. */
 export async function run(argv: string[], deps: Deps): Promise<number> {

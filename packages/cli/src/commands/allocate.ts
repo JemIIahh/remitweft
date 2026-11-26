@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { addSignedAllocation, allocationDigest, precheckAllocation, recoverAllocationSigner, getInstructions, summarize, type Address, type Hex, type Hex32, type Instruction } from "@remitweft/core";
+import { addSignedAllocation, allocationDigest, getSignedAllocations, precheckAllocation, recoverAllocationSigner, getInstructions, summarize, type Address, type Hex, type Hex32, type Instruction } from "@remitweft/core";
 import { CAST_OPTIONS, parse } from "../args.js";
 import { castSignTypedData, signerFlags } from "../castcmd.js";
 import { CliError, UsageError, type Ctx } from "../context.js";
 import { AmountError, formatQusdc, parseQusdc } from "../amount.js";
-import { allocationMessageFor, parseAllocationRequest, signedAllocationFrom, typedDataFor } from "../allocation.js";
+import { allocationMessageFor, engineRemoveSignedAllocation, parseAllocationRequest, signedAllocationFrom, typedDataFor } from "../allocation.js";
 import { explainReject } from "../explain.js";
 import { checksum, shortAddr, shortTx } from "../format.js";
 import { findInvoice, invoiceLabels, resolveKnownEvent } from "../resolve.js";
@@ -14,11 +14,15 @@ import { readWorkspace, writeTextAtomic, writeWorkspace } from "../workspace.js"
 export const ALLOCATE_USAGE = `remitweft allocate request --invoice <endToEndId> --event <txHash>:<logIndex> --amount <QUSDC> [--out req.json]
                            [--msg-id <id>] [--pmt-inf-id <id>] [--account <keystore> | --cast-signer "<cast flags>"]
 remitweft allocate add --request req.json --signature <0x 65-byte hex> [--signer <addr>]
+remitweft allocate remove --invoice <endToEndId> --event <txHash>[:<logIndex>] [--msg-id <id>] [--pmt-inf-id <id>]
 
 A transfer with no reference can only settle an invoice if an authorized signer says so. \`request\` checks the
 caps first (plain rejection if it cannot work), then writes the EIP-712 typed data (exactly what eth_signTypedData_v4
 and \`cast wallet sign --data\` take) and prints the signing command. Signing moves no money and costs no gas.
-\`add\` turns the returned signature into a SIGNER allocation, re-checked by the engine.`;
+\`add\` turns the returned signature into a SIGNER allocation, re-checked by the engine.
+\`remove\` withdraws a signed allocation from the draft (for example one that status shows as displaced because the
+payment carries another invoice's reference). Only signed allocations can be withdrawn: a CHAIN reference is derived
+from the payment's own calldata. A report that is already anchored is unaffected; the next one will not contain it.`;
 
 const SIGNATURE = /^0x[0-9a-fA-F]{130}$/;
 
@@ -30,7 +34,8 @@ export async function allocate(args: string[], ctx: Ctx): Promise<number> {
   }
   if (sub === "request") return request(args.slice(1), ctx);
   if (sub === "add") return add(args.slice(1), ctx);
-  throw new UsageError(`unknown allocate command "${sub}" (try: allocate request, allocate add)`);
+  if (sub === "remove") return remove(args.slice(1), ctx);
+  throw new UsageError(`unknown allocate command "${sub}" (try: allocate request, allocate add, allocate remove)`);
 }
 
 async function request(args: string[], ctx: Ctx): Promise<number> {
@@ -139,5 +144,38 @@ async function add(args: string[], ctx: Ctx): Promise<number> {
   }
   ctx.say(`Accepted: ${formatQusdc(m.amount)} QUSDC of ${shortTx(m.txHash, m.logIndex)} allocated to ${label}, signed by ${checksum(signer)} (SIGNER).`);
   ctx.say(`${label} is now ${iv?.status ?? "updated"} (${formatQusdc(iv?.allocated ?? "0")} of ${formatQusdc(iv?.amount ?? "0")} allocated).`);
+  return 0;
+}
+
+async function remove(args: string[], ctx: Ctx): Promise<number> {
+  const { values } = parse(args, { invoice: { type: "string" }, event: { type: "string" }, "msg-id": { type: "string" }, "pmt-inf-id": { type: "string" } }, { min: 0, max: 0, names: "" });
+  if (values.help) {
+    ctx.say(ALLOCATE_USAGE);
+    return 0;
+  }
+  for (const k of ["invoice", "event"] as const) if (values[k] === undefined) throw new UsageError(`--${k} is required`);
+  const state = readWorkspace(ctx.ledgerFile);
+  const ins = findInvoice(state, values.invoice, { msgId: values["msg-id"], pmtInfId: values["pmt-inf-id"] });
+  const ev = resolveKnownEvent(state, values.event);
+  const label = invoiceLabels(state).get(ins.invoiceKey) ?? ins.endToEndId;
+  const target = getSignedAllocations(state).find((a) => a.invoiceKey.toLowerCase() === ins.invoiceKey.toLowerCase() && a.txHash.toLowerCase() === ev.txHash.toLowerCase() && a.logIndex === ev.logIndex);
+  if (!target) {
+    throw new CliError(
+      `there is no signed allocation of ${label} on ${shortTx(ev.txHash, ev.logIndex)}, so there is nothing to withdraw. Only signed allocations can be withdrawn: an allocation that comes from a reference in the payment's own calldata is derived from the chain.`,
+      { code: "no_such_allocation" },
+    );
+  }
+  const removeFn = engineRemoveSignedAllocation();
+  const res = removeFn(state, target.digest);
+  if (!res.removed) throw new CliError("the engine did not remove that allocation; nothing was changed.", { code: "not_removed" });
+  writeWorkspace(ctx.ledgerFile, res.state);
+  const iv = summarize(res.state).invoices.find((i) => i.invoiceKey === ins.invoiceKey);
+  if (ctx.json) {
+    ctx.emit({ ok: true, status: "withdrawn", invoice: label, event: `${ev.txHash}:${ev.logIndex}`, amount: target.amount, signer: target.signer, digest: target.digest, invoiceStatus: iv?.status, changed: true });
+    return 0;
+  }
+  ctx.say(`Withdrawn: the signed allocation of ${formatQusdc(target.amount)} QUSDC from ${shortTx(ev.txHash, ev.logIndex)} to ${label} (signed by ${checksum(target.signer)}).`);
+  ctx.say(`${label} is now ${iv?.status ?? "updated"} (${formatQusdc(iv?.allocated ?? "0")} of ${formatQusdc(iv?.amount ?? "0")} allocated).`);
+  ctx.say("A report that was already anchored is unaffected; the next report will not contain this signature.");
   return 0;
 }

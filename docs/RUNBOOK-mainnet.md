@@ -15,7 +15,7 @@ This is the owner's step-by-step for the real end-to-end run (docs/EVIDENCE.md �
 TRANSCRIPT=scripts/rehearsal/LAST_RUN.txt scripts/rehearsal/run.sh
 ```
 
-It ends with `REHEARSAL PASS`. If it does not, do not start the real run. See `scripts/rehearsal/LAST_RUN.txt` for what a passing run looks like.
+It ends with `REHEARSAL PASS`. It includes the payer binding (step 5 below) and a short negative act where a signature is displaced by a payment's own reference and then withdrawn (see "If a signature is displaced"). If it does not pass, do not start the real run. See `scripts/rehearsal/LAST_RUN.txt` for what a passing run looks like.
 
 ## What you need
 
@@ -23,7 +23,7 @@ It ends with `REHEARSAL PASS`. If it does not, do not start the real run. See `s
 |---|---|
 | Tools | Foundry (`cast`, `forge`), Node 22+, pnpm, `jq`. This repo checked out and `pnpm install` done. |
 | Treasury wallet | An address you control. It is the ledger **owner**, the **payer** and the allocation **signer**. |
-| Gas | QIE for gas: **about 0.5 QIE** is a generous margin. The whole run is 1 deploy + 3 QUSDC transfers + 1 anchor. Check each cost before you send: `forge script ...` without `--broadcast` prints the deploy gas, and `cast estimate` works for the others. (The rehearsal transcript lists the gas used on anvil with the mock token; the real QUSDC will differ.) |
+| Gas | QIE for gas: **about 0.5 QIE** is a generous margin. The whole run is 1 deploy + 1 payer binding + 3 QUSDC transfers + 1 anchor. Check each cost before you send: `forge script ...` without `--broadcast` prints the deploy gas, and `cast estimate` works for the others. (The rehearsal transcript lists the gas used on anvil with the mock token; the real QUSDC will differ.) |
 | QUSDC | **About 15 QUSDC** in the treasury (the scenarios move 5.00 + 2.50 + 2.50 = 10.00; the rest is margin). |
 | Supplier address | A **second address you control**, so the money stays yours. It receives the payments. It must differ from the treasury. |
 
@@ -109,16 +109,35 @@ remitweft import two-equal-invoices.xml --source sample     # INV-A 5.00, INV-B 
 remitweft import partial-payments.xml   --source sample     # INV-P 5.00
 ```
 
-`init` prints the **ledgerId** and the random **salt** (kept in `remitweft.ledger.json`). The owner must be the account that will anchor: the ledger id is derived from the sender, so anchoring from any other account writes to a different ledger. Importing the same file again changes nothing.
+`init` prints the **ledgerId** and a random **salt** (kept in `remitweft.ledger.json`). **Write the salt down, and keep `remitweft.ledger.json` safe**: step 5 binds your payer wallet to this ledger id *permanently*, and the ledger id is `keccak256(owner, salt)`. If you ever lose the workspace, `remitweft init ... --salt <the salt you wrote down>` gives the same ledger id; a different salt is a different ledger and the bound wallet could not be used with it. The owner must be the account that will anchor: the ledger id is derived from the sender, so anchoring from any other account writes to a different ledger. Importing the same file again changes nothing.
 
-## Pending: two things the updated SPEC adds that this runbook cannot do yet
+`--verifier` is the ReportAnchor you deployed in step 2. It is required until the contract address is pinned in this build (`REPORT_ANCHOR` in `packages/core/src/constants.ts`, see the last step); once it is pinned, leave `--verifier` out and `init` uses the pinned address, and refuses a different one for a mainnet ledger. The output says which case you are in.
 
-Written from `docs/SPEC.md` after commit b5bf698; **neither is verified**, because the code they need is not on main yet. Do not run them from this note: re-check the contract and the rehearsal first.
+## 5. Bind the paying wallet to this ledger. **[SPENDS FUNDS: gas]  PERMANENT**
 
-1. **Payer binding (SPEC §7).** The spec makes each paying wallet bind itself to exactly one ledger, permanently, by calling `bindPayer(bytes32 ledgerId)` from that wallet, and the verifier will reject a report whose `ledger.payers` are not bound (`payer_not_bound`). `contracts/src/ReportAnchor.sol` on main has no `bindPayer` yet, so there is no command to run. When it lands, this would be one more **[SPENDS FUNDS: gas]** transaction from the treasury (the payer) between steps 4 and 5, along the lines of `cast send $ANCHOR "bindPayer(bytes32)" <ledgerId> --rpc-url $RPC --account $KS`. It is **permanent**: that wallet can never belong to another ledger, so use the wallet you really mean to pay from. `scripts/rehearsal/run.sh` must get the same step and be re-run first.
-2. **Pinned ReportAnchor (SPEC §1).** `REPORT_ANCHOR` in `@remitweft/core` is `null` until the contract is deployed; a `mainnet` report naming any other address is rejected. After step 2, the deployed address has to be committed into that constant (not a CLI job), or `pnpm verify` will want `--anchor <address>`.
+The verifier only believes a payer if the wallet itself said, on chain, which ledger it pays for (the rehearsal runs this step against the real contract on anvil). This is one transaction from the paying wallet (here the treasury) that calls `bindPayer(ledgerId)` on your ReportAnchor. **It cannot be undone: one wallet belongs to exactly one ledger, forever, and only that wallet can make the call.** So bind the wallet you really mean to pay from, with the ledger you really mean to use, and do not run this twice for different ledgers (the second would revert, and that wallet could never serve the new ledger).
 
-## 5. Scenario A: one plain 5.00 payment against two equal 5.00 invoices. **[SPENDS FUNDS: 5.00 QUSDC + gas]**
+```sh
+remitweft payer status                        # now: NOT bound (and `status` / `report build` will warn or refuse until it is)
+remitweft payer bind --account $KS            # prints the exact command; sends nothing
+```
+
+`payer bind` prints one line per payer of the ledger, of this shape (run it from that payer's own wallet):
+
+```text
+cast send <ANCHOR> "bindPayer(bytes32)" <ledgerId> --rpc-url https://rpc1mainnet.qie.digital --account qie-treasury
+```
+
+**Run the printed line.** Note the transaction hash. After 2 confirmations:
+
+```sh
+remitweft payer status                        # must say: bound to this ledger
+cast call $ANCHOR "ledgerOfPayer(address)(bytes32)" $TREASURY --rpc-url $RPC    # must print the ledgerId
+```
+
+If `payer status` says the wallet is bound to a **different** ledger, that wallet can never be used for this ledger: start again (new `init`) with another wallet as `--payer`.
+
+## 6. Scenario A: one plain 5.00 payment against two equal 5.00 invoices. **[SPENDS FUNDS: 5.00 QUSDC + gas]**
 
 ```sh
 remitweft pay INV-A --plain --amount 5.00 --account $KS
@@ -126,7 +145,7 @@ remitweft pay INV-A --plain --amount 5.00 --account $KS
 
 It prints the calldata (68 bytes) and a `cast send ... --rpc-url ... --account qie-treasury` line. **Run that printed line.** Note the transaction hash. This payment carries no reference, so it is genuinely ambiguous between INV-A and INV-B.
 
-## 6. Scenario B: two 2.50 payments carrying INV-P's reference. **[SPENDS FUNDS: 5.00 QUSDC + gas]**
+## 7. Scenario B: two 2.50 payments carrying INV-P's reference. **[SPENDS FUNDS: 5.00 QUSDC + gas]**
 
 ```sh
 remitweft pay INV-P --amount 2.50 --account $KS      # run the printed cast send
@@ -135,7 +154,7 @@ remitweft pay INV-P --amount 2.50 --account $KS      # run the printed cast send
 
 Each prints 88 bytes of calldata (`transfer` + `RWFT` + INV-P's UETR). **Run each printed line** and note both hashes.
 
-## 7. Read the payments back from the chain. **[READ ONLY]**
+## 8. Read the payments back from the chain. **[READ ONLY]**
 
 Wait until each transaction has **2 confirmations** (the reader refuses earlier and says so; just run it again), then, with no `--rpc` so both QIE RPCs are used and cross-checked:
 
@@ -146,7 +165,7 @@ remitweft event add <hash of the second 2.50 payment>
 remitweft status
 ```
 
-You should see (this is the point of the whole demo):
+`status` also reads the payer binding from the chain and prints `payer binding: every payer is bound to this ledger`, or a loud `WARNING ... payer_not_bound` if not (`--offline` skips that read). You should see (this is the point of the whole demo):
 
 - the plain 5.00 transfer: `reference none`, `AMBIGUOUS: could settle INV-A or INV-B`;
 - INV-A and INV-B: `5.00 received, 5.00 still owed, allocation unresolved`;
@@ -154,7 +173,7 @@ You should see (this is the point of the whole demo):
 
 `event add` shows `read from 2 RPCs, which agree`. If it shows 1, one RPC was unreachable; that is not an error, but run it again later for the stronger check.
 
-## 8. Allocate the plain transfer to INV-A. **[SIGN ONLY, free]**
+## 9. Allocate the plain transfer to INV-A. **[SIGN ONLY, free]**
 
 ```sh
 remitweft allocate request --invoice INV-A --event <plain hash> --amount 5.00 --out inv-a.json --account $KS
@@ -170,13 +189,13 @@ remitweft allocate add --request inv-b.json --signature <INV-B signature>    # R
 
 The second is rejected on purpose: one 5.00 transfer cannot settle two 5.00 invoices. (`--event <hash>` is enough because the ledger holds exactly one transfer from that transaction; write `<hash>:<logIndex>` to be explicit.) Then `remitweft status` shows INV-A `settled` by `SIGNER`, INV-B untouched.
 
-## 9. Build the report and anchor it. **[SPENDS FUNDS: gas]**
+## 10. Build the report and anchor it. **[SPENDS FUNDS: gas]**
 
 ```sh
 remitweft report build --out report.json --account $KS
 ```
 
-It reads `latestSeq` from your ReportAnchor (0 on a new ledger, so seq 1) and prints the report hash and the exact anchor command:
+It first checks that every payer is bound to this ledger and **refuses if not** ("the verifier will reject this report: payer_not_bound"; `--allow-unbound` overrides, only for a report you will not anchor). It also refuses while the ledger has a displaced signature (see "If a signature is displaced"). It reads `latestSeq` from your ReportAnchor (0 on a new ledger, so seq 1) and prints the report hash and the exact anchor command:
 
 ```text
 cast send <ANCHOR> "anchor(bytes32,bytes32,uint64)" <salt> <hash> 1 --rpc-url https://rpc1mainnet.qie.digital --account qie-treasury
@@ -193,13 +212,17 @@ cast keccak "$(cat report.json)"                                          # also
 
 `report.json` holds exactly the bytes that were hashed (canonical JSON, no trailing newline), so the last command, the printed hash and `anchorOf` all agree. Keep `report.json` unchanged from here on.
 
-## 10. Verify as an outsider. **[READ ONLY]**
+## 11. Verify as an outsider. **[READ ONLY]**
 
 ```sh
-pnpm verify report.json
+pnpm verify report.json --anchor $ANCHOR
 ```
 
-(The verifier package is built in a parallel lane; this runbook only names the command. It needs no wallet, key or gas.)
+`--anchor` names the ReportAnchor you trust; it is needed until your deployed address is pinned in the build (next step). After that, plain `pnpm verify report.json` is enough, and a report naming any other contract is rejected. (The verifier is a separate package; this runbook only names the command and I have not run it. It needs no wallet, key or gas.)
+
+## 12. Send the deployed ReportAnchor address back. **[READ ONLY]**
+
+Send the ReportAnchor address from step 2 to the project lead so it can be committed as `REPORT_ANCHOR` in `packages/core/src/constants.ts` (the same commit that records the deployment). Until that is done, `remitweft init` needs `--verifier`, and anyone verifying your report needs `--anchor <address>`.
 
 ## What to record for the submission
 
@@ -209,14 +232,25 @@ pnpm verify report.json
 | ReportAnchor deploy tx hash | step 2 (`run-latest.json`) |
 | Treasury address, supplier address | step 1 |
 | Ledger id and salt | step 4 (`init` output, `remitweft.ledger.json`) |
-| Plain 5.00 payment tx hash | step 5 |
-| Two 2.50 payment tx hashes (88-byte calldata) | step 6 |
-| Anchor tx hash and the anchored report hash | step 9 |
-| `report.json` (unchanged) | step 9 |
-| Output of `remitweft status` (the unresolved, ambiguous and settled cases) | steps 7 and 8 |
-| Output of `pnpm verify report.json` | step 10 |
+| `bindPayer` tx hash, and `payer status` saying "bound to this ledger" | step 5 |
+| Plain 5.00 payment tx hash | step 6 |
+| Two 2.50 payment tx hashes (88-byte calldata) | step 7 |
+| Anchor tx hash and the anchored report hash | step 10 |
+| `report.json` (unchanged) | step 10 |
+| Output of `remitweft status` (the unresolved, ambiguous and settled cases) | steps 8 and 9 |
+| Output of `pnpm verify report.json --anchor $ANCHOR` | step 11 |
 
 Explorer pages: `https://mainnet.qie.digital/tx/<hash>` for each transaction hash.
+
+## If a signature is displaced
+
+A payment that carries an invoice's reference always counts for that invoice, and a signature can never take it away (SPEC §6.2). If you signed a payment for invoice A *before* invoice B (whose reference the payment carries) was imported, then importing B displaces your signature. `remitweft status` says so in plain words:
+
+```text
+Signature for INV-A is displaced: this payment carries INV-B's reference. Withdraw it with `remitweft allocate remove --invoice INV-A --event <tx>:<log>`.
+```
+
+Until you withdraw it, `report build` refuses (`reference_displaced`). Run the printed `allocate remove` command: it withdraws only a signed allocation from your draft (never a chain reference), and a report you already anchored is unaffected. The rehearsal does exactly this.
 
 ## What can go wrong
 
@@ -233,6 +267,13 @@ Explorer pages: `https://mainnet.qie.digital/tx/<hash>` for each transaction has
 | the anchor `cast send` reverts with `SeqMismatch(expected, got)` (selector `0x43a65bc8`) | someone anchored since you built the report, or you built it before an earlier anchor was visible | wait 2 confirmations, run `report build` again (new file, new nonce) and anchor that one. |
 | `anchorOf` prints all zeros | not 2 confirmations yet, or you anchored from a different account than the ledger owner | wait; check the sender is `$TREASURY`. Anchoring from another account creates a different ledger and cannot be undone. |
 | `anchor` reverts with `EmptyHash` (selector `0x70df377c`) | a zero hash was passed | use the exact printed line. |
+| `payer status` / `report build` say `payer_not_bound` | a payer wallet has not called `bindPayer` yet (or 2 confirmations have not passed) | step 5; wait for 2 confirmations; `remitweft payer status` |
+| `payer status` says bound to a **different** ledger | that wallet is bound forever to another ledger id (an earlier `init` with another salt) | it cannot be rebound: if the earlier ledger was a mistake, use another wallet as `--payer` with a fresh `init`; if you only lost the workspace, `init` again with the original `--salt` |
+| the `bindPayer` `cast send` reverts with `PayerAlreadyBound(bytes32)` (selector `0x7aabfdf0`) or `EmptyLedger()` (selector `0x574e9696`) | the wallet is already bound, or a zero ledger id was passed | `remitweft payer status`; use the exact printed line. (Both selectors were seen in the anvil rehearsal: a second bind fails with `PayerAlreadyBound`.) |
+| `import` shows `duplicate_uetr` for an invoice | its UETR already belongs to another invoice in this ledger (a UETR must be unique per ledger) | fix the file so each invoice has its own UETR, or leave the duplicate out; nothing was imported for it |
+| `status` shows `Signature for ... is displaced` / `report build` says `reference_displaced` | a payment's own reference now claims what you had signed | see "If a signature is displaced" above |
+| `init` says `--verifier is required` | the ReportAnchor address is not pinned in this build yet | pass `--verifier $ANCHOR` |
+| `init` says the verifier "is not the ReportAnchor pinned in this build" | a mainnet ledger must name the pinned contract | leave `--verifier` out; use `--mode local-fixture` only for rehearsals |
 | `init` says the address is not valid | mixed-case address with a wrong checksum | paste it exactly as `cast` printed it, or use all lowercase. |
 | `Keystore file ... does not exist` | wrong `KS` name | `ls ~/.foundry/keystores`; use `--account <that name>`. |
 | `insufficient funds` | not enough QIE for gas, or not enough QUSDC | top up; check step 1 balances. |

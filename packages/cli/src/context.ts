@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createChainReader, type ChainReader, type RemoteChainReader } from "@remitweft/chain";
-import type { Hex32 } from "@remitweft/core";
+import { REPORT_ANCHOR, type Address, type Hex32 } from "@remitweft/core";
 
 export const VERSION = "0.1.0";
 
@@ -37,6 +37,8 @@ export interface Deps {
   makeReader: (rpcUrls: string[] | undefined) => CliReader;
   now: () => Date;
   randomHex32: () => Hex32;
+  /** the ReportAnchor address pinned in @remitweft/core (SPEC §1); null until the contract is deployed */
+  reportAnchor: Address | null;
 }
 
 export function realDeps(): Deps {
@@ -47,6 +49,7 @@ export function realDeps(): Deps {
     makeReader: (rpcUrls) => createChainReader(rpcUrls && rpcUrls.length > 0 ? { rpcUrls } : {}),
     now: () => new Date(),
     randomHex32: () => ("0x" + randomBytes(32).toString("hex")) as Hex32,
+    reportAnchor: REPORT_ANCHOR === null ? null : (REPORT_ANCHOR.toLowerCase() as Address),
   };
 }
 

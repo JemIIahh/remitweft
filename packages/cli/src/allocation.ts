@@ -3,6 +3,7 @@ import {
   BASIS_TREASURY_DECISION, CHAIN_ID, QUSDC, allocationDigest, allocationMessage, allocationTypes, domainFor,
   type Address, type AllocationMessage, type Hex, type Hex32, type Instruction, type LedgerState, type SignedAllocation,
 } from "@remitweft/core";
+import * as core from "@remitweft/core";
 import { CliError } from "./context.js";
 
 /** What `eth_signTypedData_v4` and `cast wallet sign --data` take: the EIP712Domain type is spelled out. */
@@ -116,3 +117,15 @@ export function signedAllocationFrom(state: LedgerState, m: AllocationMessage, s
     digest: allocationDigest(state.cfg.verifier, m),
   };
 }
+
+/**
+ * `removeSignedAllocation(state, digest) -> { state, removed }` is the engine's way to withdraw a signed allocation
+ * (SPEC §6.2). It is read off the namespace so a build whose @remitweft/core predates it still compiles and says so
+ * plainly instead of crashing; it is a plain named import once every lane is merged.
+ */
+export type RemoveSignedAllocation = (state: LedgerState, digest: Hex32) => { state: LedgerState; removed: boolean };
+export const engineRemoveSignedAllocation = (): RemoveSignedAllocation => {
+  const fn = (core as unknown as { removeSignedAllocation?: RemoveSignedAllocation }).removeSignedAllocation;
+  if (typeof fn !== "function") throw new CliError("this build's engine (@remitweft/core) has no removeSignedAllocation yet, so a signed allocation cannot be withdrawn here.", { code: "engine_too_old" });
+  return fn;
+};

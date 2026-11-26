@@ -2,9 +2,9 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keccak256, toBytes } from "viem";
-import { fixtureReader, normalizeReceipt, normalizeTx, syntheticFixture, type ChainFixture } from "@remitweft/chain";
+import { ChainError, fixtureReader, normalizeReceipt, normalizeTx, syntheticFixture, type ChainFixture, type PayerLedgerRead } from "@remitweft/chain";
 import { PAYER, SUPPLIER, TEST_VERIFIER, TREASURY, usdc } from "@remitweft/core/testkit";
-import type { Address, Hex32 } from "@remitweft/core";
+import { ledgerIdOf, type Address, type Hex32 } from "@remitweft/core";
 import { run } from "../src/cli.js";
 import type { CliReader, Deps } from "../src/context.js";
 import { formatQusdc, parseQusdc } from "../src/amount.js";
@@ -80,12 +80,27 @@ export const UETR_P = "0xc4a7e8156f2d4b90a3c80d1e9f7b6a32" as const;
 
 export const txh = (label: string): Hex32 => keccak256(toBytes(`remitweft-cli-test/tx/${label}`));
 
-/** A fixture reader that also offers `fetchRaw` (as the live reader does) so `event add <txHash>` can find the log. */
-export function cliReader(fx: ChainFixture): CliReader {
+/** The salt `env.init()` uses, and so the ledger id every standard test ledger gets. */
+export const STD_SALT = keccak256(toBytes("salt"));
+export const STD_LEDGER_ID = ledgerIdOf(TREASURY, STD_SALT);
+
+/** What the contract says for one payer: `Hex32` = bound to that ledger, `null` = unbound, "no-code" = no contract. */
+export type PayerAnswer = Hex32 | null | "no-code" | "rpc-down";
+export type PayerLedgerFn = (payer: Address) => PayerAnswer;
+/** By default the standard test payer is bound to the standard test ledger, like a ledger that has done `payer bind`. */
+export const defaultPayerLedger: PayerLedgerFn = (p) => (p.toLowerCase() === PAYER.toLowerCase() ? STD_LEDGER_ID : null);
+
+/** A fixture reader that also offers `fetchRaw` (as the live reader does) so `event add <txHash>` can find the log, and `readPayerLedger`. */
+export function cliReader(fx: ChainFixture, payerLedger: PayerLedgerFn = defaultPayerLedger): CliReader {
   const base = fixtureReader(fx);
   const byHash = new Map(fx.transactions.map((t) => [t.txHash.toLowerCase(), t]));
   return {
     ...base,
+    async readPayerLedger(_verifier, payer): Promise<PayerLedgerRead> {
+      const a = payerLedger(payer);
+      if (a === "rpc-down") throw new ChainError("rpc_unavailable", "every RPC refused");
+      return { hasCode: a !== "no-code", ledgerId: a === "no-code" ? null : a, sources: 2, atBlock: fx.headBlock };
+    },
     async fetchRaw(txHash) {
       const rec = byHash.get(txHash.toLowerCase());
       if (!rec) return { ok: false, code: "tx_not_found", detail: `no recorded receipt for ${txHash}` };
@@ -97,6 +112,8 @@ export function cliReader(fx: ChainFixture): CliReader {
 export interface EnvOptions {
   fixture?: ChainFixture;
   now?: string;
+  /** the ReportAnchor address pinned in the build (default null: not pinned yet, like today's @remitweft/core) */
+  reportAnchor?: Address | null;
 }
 
 export interface Env {
@@ -125,6 +142,7 @@ export function makeEnv(opts: EnvOptions = {}): Env {
     makeReader: () => reader,
     now: () => new Date(opts.now ?? FIXED_NOW),
     randomHex32: () => keccak256(toBytes(`remitweft-cli-test/random/${counter++}`)),
+    reportAnchor: opts.reportAnchor ?? null,
   };
   const env: Env = {
     dir,
@@ -144,7 +162,7 @@ export function makeEnv(opts: EnvOptions = {}): Env {
     },
     read: (name) => readFileSync(join(dir, name), "utf8"),
     init: (extra = []) =>
-      env.run(["init", "--owner", TREASURY, "--payer", PAYER, "--signer", TREASURY, "--verifier", TEST_VERIFIER, "--mode", "local-fixture", "--salt", keccak256(toBytes("salt")), ...extra]),
+      env.run(["init", "--owner", TREASURY, "--payer", PAYER, "--signer", TREASURY, "--verifier", TEST_VERIFIER, "--mode", "local-fixture", "--salt", STD_SALT, ...extra]),
   };
   return env;
 }

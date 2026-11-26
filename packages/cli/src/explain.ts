@@ -1,4 +1,4 @@
-import { eventKeyFor, summarize, type Address, type Hex32, type Instruction, type LedgerState } from "@remitweft/core";
+import { eventKeyFor, getInstructions, hex16ToUuid, summarize, type Address, type Hex32, type Instruction, type LedgerState } from "@remitweft/core";
 import { formatQusdc } from "./amount.js";
 import { checksum, shortTx } from "./format.js";
 import { invoiceLabels } from "./resolve.js";
@@ -78,4 +78,20 @@ export function explainChainFailure(code: string, detail: string): string {
     default:
       return detail;
   }
+}
+
+/**
+ * One plain sentence for an import conflict. `state` is the ledger AFTER the import, which is where the instruction
+ * that already owns a duplicated UETR lives (it may even come from the same file).
+ */
+export function explainImportConflict(code: string, instruction: Instruction | undefined, state: LedgerState): string {
+  if (code === "instruction_conflict") return "instruction_conflict: same id as an imported instruction but different content; NOT imported";
+  if (code === "duplicate_uetr") {
+    const labels = invoiceLabels(state);
+    const holder = instruction ? getInstructions(state).find((i) => i.uetr === instruction.uetr && i.invoiceKey !== instruction.invoiceKey) : undefined;
+    const uetr = instruction ? hex16ToUuid(instruction.uetr) : "this UETR";
+    const owner = holder ? `${labels.get(holder.invoiceKey) ?? holder.endToEndId} (MsgId ${holder.msgId})` : "another invoice";
+    return `duplicate_uetr: its UETR ${uetr} already belongs to ${owner} in this ledger. A UETR must be unique per ledger, otherwise a payment's reference could mean either invoice; NOT imported. Give it its own UETR, or leave it out of the file.`;
+  }
+  return `${code}: NOT imported`;
 }
