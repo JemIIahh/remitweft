@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SAMPLE instruction file for RemitWeft local fixtures. NOT processed by the QIE ISO 20022 gateway. -->
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.09">
+  <CstmrCdtTrfInitn>
+    <GrpHdr>
+      <MsgId>RWFT-SAMPLE-0001</MsgId>
+      <CreDtTm>2026-11-26T09:00:00Z</CreDtTm>
+      <NbOfTxs>2</NbOfTxs>
+      <CtrlSum>100.00</CtrlSum>
+      <InitgPty>
+        <Nm>RemitWeft Sample Treasury</Nm>
+      </InitgPty>
+    </GrpHdr>
+    <PmtInf>
+      <PmtInfId>PMT-SAMPLE-1</PmtInfId>
+      <PmtMtd>TRF</PmtMtd>
+      <NbOfTxs>2</NbOfTxs>
+      <CtrlSum>100.00</CtrlSum>
+      <ReqdExctnDt>
+        <Dt>2026-11-26</Dt>
+      </ReqdExctnDt>
+      <Dbtr>
+        <Nm>RemitWeft Sample Treasury</Nm>
+      </Dbtr>
+      <DbtrAcct>
+        <Id>
+          <Othr>
+            <Id>0x8a2c50c08d5e69a37fe905f605563a409500faaa</Id>
+          </Othr>
+        </Id>
+      </DbtrAcct>
+      <CdtTrfTxInf>
+        <PmtId>
+          <InstrId>INSTR-A</InstrId>
+          <EndToEndId>INV-A</EndToEndId>
+          <UETR>3f1b6a52-8c0e-4d7a-9b21-5e4c7d0a1f10</UETR>
+        </PmtId>
+        <Amt>
+          <InstdAmt Ccy="QUSDC">50.00</InstdAmt>
+        </Amt>
+        <Cdtr>
+          <Nm>Acme Supplies Ltd</Nm>
+        </Cdtr>
+        <CdtrAcct>
+          <Id>
+            <Othr>
+              <Id>0xcbabae49e915abe7449f8469b5668de4c4165e26</Id>
+            </Othr>
+          </Id>
+        </CdtrAcct>
+      </CdtTrfTxInf>
+      <CdtTrfTxInf>
+        <PmtId>
+          <InstrId>INSTR-B</InstrId>
+          <EndToEndId>INV-B</EndToEndId>
+          <UETR>9d2e4c71-1a6b-4f38-8e05-7b3a2c9d4e21</UETR>
+        </PmtId>
+        <Amt>
+          <InstdAmt Ccy="QUSDC">50.00</InstdAmt>
+        </Amt>
+        <Cdtr>
+          <Nm>Acme Supplies Ltd</Nm>
+        </Cdtr>
+        <CdtrAcct>
+          <Id>
+            <Othr>
+              <Id>0xcbabae49e915abe7449f8469b5668de4c4165e26</Id>
+            </Othr>
+          </Id>
+        </CdtrAcct>
+      </CdtTrfTxInf>
+    </PmtInf>
+  </CstmrCdtTrfInitn>
+</Document>

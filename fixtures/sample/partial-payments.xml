@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SAMPLE instruction file for RemitWeft local fixtures. NOT processed by the QIE ISO 20022 gateway. -->
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.09">
+  <CstmrCdtTrfInitn>
+    <GrpHdr>
+      <MsgId>RWFT-SAMPLE-0002</MsgId>
+      <CreDtTm>2026-11-26T09:30:00Z</CreDtTm>
+      <NbOfTxs>1</NbOfTxs>
+      <CtrlSum>50.00</CtrlSum>
+      <InitgPty>
+        <Nm>RemitWeft Sample Treasury</Nm>
+      </InitgPty>
+    </GrpHdr>
+    <PmtInf>
+      <PmtInfId>PMT-SAMPLE-2</PmtInfId>
+      <PmtMtd>TRF</PmtMtd>
+      <NbOfTxs>1</NbOfTxs>
+      <CtrlSum>50.00</CtrlSum>
+      <ReqdExctnDt>
+        <Dt>2026-11-26</Dt>
+      </ReqdExctnDt>
+      <Dbtr>
+        <Nm>RemitWeft Sample Treasury</Nm>
+      </Dbtr>
+      <DbtrAcct>
+        <Id>
+          <Othr>
+            <Id>0x8a2c50c08d5e69a37fe905f605563a409500faaa</Id>
+          </Othr>
+        </Id>
+      </DbtrAcct>
+      <CdtTrfTxInf>
+        <PmtId>
+          <InstrId>INSTR-P</InstrId>
+          <EndToEndId>INV-P</EndToEndId>
+          <UETR>c4a7e815-6f2d-4b90-a3c8-0d1e9f7b6a32</UETR>
+        </PmtId>
+        <Amt>
+          <InstdAmt Ccy="QUSDC">50.00</InstdAmt>
+        </Amt>
+        <Cdtr>
+          <Nm>Acme Supplies Ltd</Nm>
+        </Cdtr>
+        <CdtrAcct>
+          <Id>
+            <Othr>
+              <Id>0xcbabae49e915abe7449f8469b5668de4c4165e26</Id>
+            </Othr>
+          </Id>
+        </CdtrAcct>
+      </CdtTrfTxInf>
+    </PmtInf>
+  </CstmrCdtTrfInitn>
+</Document>
