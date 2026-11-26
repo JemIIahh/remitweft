@@ -13,18 +13,17 @@ const HowItWorks = lazy(() => import("./pages/HowItWorks"));
 const Evidence = lazy(() => import("./pages/Evidence"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
-/** What holds a page's place while its code arrives: a head and a row of cards. */
+/** What holds a page's place while its code arrives: a headline and a row of cards. */
 function PageLoading() {
   return (
     <div className="grid grid-cols-1 gap-8" aria-busy="true" aria-label="Loading the page">
-      <div className="grid grid-cols-1 gap-4 py-6">
-        <Skeleton className="h-3 w-40" />
-        <Skeleton className="h-11 w-[min(34rem,90%)]" />
-        <Skeleton className="h-4 w-[min(26rem,70%)]" />
+      <div className="grid grid-cols-1 gap-4">
+        <Skeleton className="h-12 w-[min(34rem,90%)]" />
+        <Skeleton className="h-6 w-[min(26rem,70%)]" />
       </div>
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
         {[0, 1, 2].map((i) => (
-          <Skeleton key={i} className="h-56 rounded-2xl" />
+          <Skeleton key={i} className="h-56 rounded-3xl" />
         ))}
       </div>
     </div>

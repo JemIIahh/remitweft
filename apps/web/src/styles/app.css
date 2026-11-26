@@ -1,45 +1,41 @@
 @import "tailwindcss";
 
-/* RemitWeft's ground: near-black with a breath of green in it, bone for type and thread, and one
-   accent, jade (verdigris). The values are also in styles/tokens.ts, which tests hold to these. */
+/* RemitWeft's look: a black void with a few very soft, very large glows; glass panels on it
+   (a translucent dark surface, a blur behind, a thin light edge, a big radius); one typeface;
+   and white as the only accent. The values are also in styles/tokens.ts, which tests hold to these. */
 @theme {
-  --color-ink: #090b0b;
-  --color-panel: #101312;
-  --color-raised: #171b1a;
-  --color-line: #232927;
-  --color-bone: #ece9e0;
-  --color-paper: #e4e2d9;
-  --color-muted: #9b9c93;
-  --color-dim: #666962;
-  --color-jade: #5fd4b1;
+  --color-ink: #000000;
+  --color-panel: #0a0a0a;
+  --color-bone: #ffffff;
+  --color-muted: #a3a3a3;
+  --color-dim: #666666;
+  --color-button-end: #a3a3a3;
 
-  --font-sans: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "Space Grotesk Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* only for what is copied character by character: a hash, an address, a command */
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
   --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --shadow-glass: 0 8px 32px 0 rgb(0 0 0 / 0.5);
+  --shadow-glow: 0 0 5px rgb(255 255 255 / 0.5), 0 0 20px rgb(255 255 255 / 0.3);
+  --shadow-glow-soft: 0 0 20px rgb(255 255 255 / 0.15);
 }
 
-/* The evidence colours. Each names one kind of fact, everywhere, and is never decoration:
-   CHAIN jade, SIGNER periwinkle, IMPORTED bone-grey, a hint amber, a rejection red.
-   On the one light card (`.on-paper`) the same five turn deep enough to read on paper. */
+/* The evidence colours. Each names one kind of fact, everywhere, and is never decoration and never
+   a fill: a dot, a thin stroke, a chip's text. CHAIN mint, SIGNER periwinkle, IMPORTED warm grey,
+   a hint amber, a refusal red. */
 :root {
-  --ev-chain: #5fd4b1;
-  --ev-signer: #9aa8ff;
-  --ev-imported: #b9b5aa;
-  --ev-hint: #f0b34a;
-  --ev-bad: #ff7566;
-  --soft: #9b9c93;
-  --rule: #232927;
-}
-.on-paper {
-  --ev-chain: #0f5b49;
-  --ev-signer: #3b47b5;
-  --ev-imported: #55534c;
-  --ev-hint: #7d5200;
-  --ev-bad: #ad2418;
-  --soft: #55534c;
-  --rule: rgb(9 11 11 / 0.18);
-  color-scheme: light;
+  --ev-chain: #7fd6b6;
+  --ev-signer: #9ea8fa;
+  --ev-imported: #c2beb4;
+  --ev-hint: #e9b872;
+  --ev-bad: #f28b82;
+  --soft: #a3a3a3;
+  --rule: rgb(255 255 255 / 0.08);
+  /* the edges of glass */
+  --glass-border: rgb(255 255 255 / 0.15);
+  --glass-border-hover: rgb(255 255 255 / 0.3);
 }
 @theme inline {
   --color-chain: var(--ev-chain);
@@ -49,10 +45,42 @@
   --color-bad: var(--ev-bad);
   --color-soft: var(--soft);
   --color-rule: var(--rule);
+  --color-glass-border: var(--glass-border);
 }
 
-/* The sidebar as a narrow rail of icons: `rail:` styles a part while <html data-sidebar="rail">. */
-@custom-variant rail (&:where([data-sidebar="rail"] *));
+/* ---- Glass --------------------------------------------------------------------------------------
+   Three depths, and no more. `glass` is a card on the void. `glass-heavy` is the one card a screen
+   is about. `glass-inner` is the darker panel a card keeps its rows in: the only thing that may sit
+   inside a card. */
+@utility glass {
+  background-color: rgb(10 10 10 / 0.6);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-glass);
+  backdrop-filter: blur(24px);
+}
+@utility glass-heavy {
+  background-color: rgb(2 4 10 / 0.8);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.7);
+  backdrop-filter: blur(40px);
+}
+@utility glass-inner {
+  background-color: rgb(0 0 0 / 0.3);
+  border: 1px solid rgb(255 255 255 / 0.06);
+}
+/* The primary button's face: white running to grey, with dark words. */
+@utility face-primary {
+  background-image: linear-gradient(to right, #ffffff, var(--color-button-end));
+  color: #000000;
+}
+/* A headline's quieter half: white running out to grey. */
+@utility text-fade {
+  background-image: linear-gradient(to right, #ffffff, #737373);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
 /* How the ledger board is drawn: with room, compact, or as on a phone (set on the board, by its width and its columns). */
 @custom-variant roomy (&:where([data-density="roomy"] *));
 @custom-variant dense (&:where([data-density="compact"] *, [data-density="phone"] *));
@@ -64,30 +92,40 @@
     color: var(--color-bone);
     color-scheme: dark;
     -webkit-text-size-adjust: 100%;
-    scroll-padding-top: 5rem;
+    scroll-padding-top: 7rem;
   }
   body {
     margin: 0;
     min-height: 100svh;
     background: var(--color-ink);
     font-family: var(--font-sans);
-    font-size: 15px;
-    line-height: 1.55;
+    font-size: 16px;
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    overflow-x: hidden;
+  }
+  /* The void's light: three large, soft glows that stay put while the page scrolls. */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-image:
+      radial-gradient(circle at 10% 40%, rgb(255 255 255 / 0.05), transparent 50%),
+      radial-gradient(circle at 90% 20%, rgb(100 100 100 / 0.1), transparent 50%),
+      radial-gradient(circle at 50% 10%, rgb(255 255 255 / 0.02), transparent 70%);
   }
   ::selection {
-    background: color-mix(in srgb, var(--color-jade) 35%, transparent);
-    color: var(--color-bone);
+    background: rgb(255 255 255 / 0.2);
+    color: #ffffff;
   }
-  /* A ring that shows on the ground and on a filled button alike: bone on the dark, ink on paper. */
+  /* One ring for everything: white, clear of the edge it circles. On a white button it still shows, as a second edge. */
   :focus-visible {
-    outline: 2px solid var(--color-bone);
+    outline: 2px solid #ffffff;
     outline-offset: 3px;
-  }
-  .on-paper :focus-visible {
-    outline-color: var(--color-ink);
   }
   button,
   [role="button"],
@@ -107,31 +145,25 @@
   dialog {
     color: inherit;
   }
-}
-
-/* A figure. The display type keeps its own spacing (its tabular figures would space the decimal
-   point like a digit); the mono type lines figures up by itself. */
-.num {
-  font-variant-numeric: lining-nums;
-}
-
-/* Fine scanlines over the art. */
-.scanlines {
-  background: repeating-linear-gradient(to bottom, transparent 0, transparent 2px, rgb(0 0 0 / 0.38) 2px, rgb(0 0 0 / 0.38) 3px);
-}
-
-/* The ticker: two copies of the same items side by side, moved left by one copy's width. */
-@keyframes ticker {
-  to {
-    transform: translateX(-50%);
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--color-panel);
+  }
+  ::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.12);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgb(255 255 255 / 0.3);
   }
 }
-.ticker-rail {
-  animation: ticker var(--ticker-duration, 70s) linear infinite;
-}
-.ticker:hover .ticker-rail,
-.ticker:focus-within .ticker-rail {
-  animation-play-state: paused;
+
+/* A figure: digits that line up under each other. */
+.num {
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
 /* The caret of typed text. */
@@ -144,7 +176,7 @@
   animation: caret 1s steps(1) infinite;
 }
 
-/* The bar under the playing stage chip. */
+/* The bar under the playing stage. */
 @keyframes stage-fill {
   from {
     transform: scaleX(0);
@@ -158,10 +190,10 @@
   animation: stage-fill var(--stage-ms, 4200ms) linear forwards;
 }
 
-/* What holds the place of something still loading: the raised grey, with a slow light across it. */
+/* What holds the place of something still loading: a faint block, with a slow light across it. */
 .skeleton {
-  background-color: var(--color-raised);
-  border-radius: 0.5rem;
+  background-color: rgb(255 255 255 / 0.05);
+  border-radius: 0.75rem;
 }
 @keyframes skeleton {
   from {
@@ -173,7 +205,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .skeleton {
-    background-image: linear-gradient(90deg, transparent 33%, color-mix(in srgb, var(--color-bone) 5%, transparent) 50%, transparent 67%);
+    background-image: linear-gradient(90deg, transparent 33%, rgb(255 255 255 / 0.06) 50%, transparent 67%);
     background-size: 300% 100%;
     background-repeat: no-repeat;
     animation: skeleton 1.8s ease-in-out infinite;
@@ -216,55 +248,15 @@
   animation: shake 0.36s ease-in-out both;
 }
 
-/* The sidebar's tooltips: a link's name beside its icon on the rail, and what the toggle does under
-   it. Each arrives from the side it points to, with a small caret at that side. */
-@keyframes tip-right {
-  from {
-    opacity: 0;
-    transform: translate(-4px, -50%);
-  }
-}
-@keyframes tip-below {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-}
-.tip {
-  animation: tip-below 0.14s var(--ease-out-quint) both;
-}
-.tip[data-side="right"] {
-  transform: translateY(-50%);
-  animation-name: tip-right;
-}
-.tip::before {
-  content: "";
-  position: absolute;
-  width: 8px;
-  height: 8px;
-  background: var(--color-raised);
-  border-left: 1px solid var(--color-line);
-  border-bottom: 1px solid var(--color-line);
-}
-.tip[data-side="right"]::before {
-  left: -5px;
-  top: calc(50% - 4px);
-  transform: rotate(45deg);
-}
-.tip[data-side="below"]::before {
-  left: 14px;
-  top: -5px;
-  transform: rotate(135deg);
-}
-
 /* A page arrives quietly when it is chosen. */
 @keyframes page-in {
   from {
     opacity: 0;
+    transform: translateY(8px);
   }
 }
 .page-in {
-  animation: page-in 0.18s ease-out both;
+  animation: page-in 0.4s ease-out both;
 }
 
 /* Native <dialog>: the drawer slides from the right, a window rises in the middle. */
@@ -279,8 +271,8 @@ dialog.window {
 }
 dialog.drawer::backdrop,
 dialog.window::backdrop {
-  background: rgb(4 6 6 / 0.72);
-  backdrop-filter: blur(3px);
+  background: rgb(0 0 0 / 0.7);
+  backdrop-filter: blur(6px);
 }
 dialog.drawer {
   position: fixed;
@@ -324,7 +316,7 @@ dialog[open]::backdrop {
   animation: fade-in 0.2s ease-out both;
 }
 
-/* The what-if slider: a hairline track with a bone thumb. */
+/* The what-if slider: a hairline track with a white thumb. */
 input[type="range"].slider {
   appearance: none;
   -webkit-appearance: none;
@@ -336,12 +328,12 @@ input[type="range"].slider {
 input[type="range"].slider::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 999px;
-  background: linear-gradient(to right, var(--slider-ink, var(--ev-signer)) var(--fill, 0%), var(--color-line) var(--fill, 0%));
+  background: linear-gradient(to right, var(--slider-ink, #ffffff) var(--fill, 0%), rgb(255 255 255 / 0.15) var(--fill, 0%));
 }
 input[type="range"].slider::-moz-range-track {
   height: 4px;
   border-radius: 999px;
-  background: linear-gradient(to right, var(--slider-ink, var(--ev-signer)) var(--fill, 0%), var(--color-line) var(--fill, 0%));
+  background: linear-gradient(to right, var(--slider-ink, #ffffff) var(--fill, 0%), rgb(255 255 255 / 0.15) var(--fill, 0%));
 }
 input[type="range"].slider::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -349,17 +341,17 @@ input[type="range"].slider::-webkit-slider-thumb {
   height: 20px;
   margin-top: -8px;
   border-radius: 999px;
-  background: var(--color-bone);
-  border: 4px solid var(--color-ink);
-  box-shadow: 0 0 0 1px var(--color-bone);
+  background: #ffffff;
+  border: 4px solid #000000;
+  box-shadow: 0 0 0 1px #ffffff, var(--shadow-glow-soft);
 }
 input[type="range"].slider::-moz-range-thumb {
   width: 12px;
   height: 12px;
   border-radius: 999px;
-  background: var(--color-bone);
-  border: 4px solid var(--color-ink);
-  box-shadow: 0 0 0 1px var(--color-bone);
+  background: #ffffff;
+  border: 4px solid #000000;
+  box-shadow: 0 0 0 1px #ffffff;
 }
 
 /* A row that scrolls sideways fades at its right edge while there is more to come. */
@@ -377,14 +369,12 @@ input[type="range"].slider::-moz-range-thumb {
   display: none;
 }
 
-/* Reduced motion: nothing moves on its own. The ticker can be scrolled by hand. */
+/* Reduced motion: nothing moves on its own. */
 @media (prefers-reduced-motion: reduce) {
-  .ticker-rail,
   .caret,
   .rise,
   .pop,
   .shake,
-  .tip,
   .page-in,
   .stage-fill,
   dialog.drawer[open] > *,
@@ -394,8 +384,5 @@ input[type="range"].slider::-moz-range-thumb {
   }
   .stage-fill {
     transform: scaleX(1);
-  }
-  .ticker-viewport {
-    overflow-x: auto;
   }
 }

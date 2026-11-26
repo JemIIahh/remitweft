@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useShellMode } from "../components/shell/ShellContext";
-import { StillWeave } from "../components/StillWeave";
 import { TrustChip } from "../components/TrustChip";
-import { CARD, DotChip, ErrorState, Hash, Icon, MICRO, Micro, PageHead, SECONDARY, SECONDARY_SM, SectionRule, Skeleton } from "../components/ui";
+import { CARD, CARD_HEAVY, DotChip, ErrorState, Hash, INNER, Icon, MICRO, PANEL_TITLE, PageHead, SECONDARY, SECONDARY_SM, SectionRule, Skeleton } from "../components/ui";
 import { CliCard, VerifyChecks, type VerifyState } from "../components/VerifyChecks";
-import { prefersReducedMotion } from "../components/WeaveCanvas";
+import { prefersReducedMotion } from "../lib/motion";
 import { engine, type FixtureEntry, type VerifyReport } from "../engine";
 import { TRUST_MEANING, trustedAnchor } from "../lib/anchor";
 import { checksum, plural } from "../lib/format";
@@ -38,14 +37,14 @@ function FixtureButton({ id, title, text, on, onPick, attack = false }: { id: st
       data-testid={`fixture-${id}`}
       aria-pressed={on}
       onClick={onPick}
-      className={`group flex w-full items-center justify-between gap-3 rounded-xl border p-3.5 text-left transition-colors aria-pressed:border-bone/70 aria-pressed:bg-raised motion-reduce:transition-none ${attack ? "border-bone/30 bg-raised/60 hover:border-bone/60" : "border-line bg-ink hover:border-bone/40"}`}
+      className={`${INNER} group flex w-full items-center justify-between gap-4 p-4 text-left transition-colors duration-300 hover:border-white/30 aria-pressed:border-white aria-pressed:bg-white/[0.06] motion-reduce:transition-none ${attack ? "border-white/20!" : ""}`}
     >
-      <span className="grid min-w-0 grid-cols-1 gap-0.5">
-        <span className="flex items-center gap-2 text-[14.5px] leading-snug font-medium text-bone">
-          {attack ? <Icon name="shield" size={14} className="text-bone/70" /> : null}
+      <span className="grid min-w-0 grid-cols-1 gap-1">
+        <span className="flex items-center gap-2 text-[15px] leading-snug font-bold text-bone">
+          {attack ? <Icon name="shield" size={14} /> : null}
           {title}
         </span>
-        <span className="text-[12.5px] leading-snug text-muted">{text}</span>
+        <span className="text-[13px] leading-snug text-muted">{text}</span>
       </span>
       <Icon name="arrow" size={14} className="text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-bone motion-reduce:transition-none" />
     </button>
@@ -166,13 +165,13 @@ export default function Verify() {
   const fails = (fixtures ?? []).filter((f) => !ATTACKS[f.id] && f.expect === "invalid");
 
   return (
-    <div className="grid grid-cols-1 gap-6" data-testid="verify-page">
-      <PageHead label="Verify · Read-only" title="Verify a report." muted="No wallet, no key, no gas." art={<StillWeave name="verify" className="size-full" />}>
+    <div className="grid grid-cols-1 gap-8" data-testid="verify-page">
+      <PageHead title="Verify a report." muted="No wallet, no key, no gas.">
         Drop a report.json, or pick one of the bundled fixtures. Every transfer is read again, every signature recovered, and the report compared with the hash its owner anchored.
       </PageHead>
 
-      <div className="grid grid-cols-1 items-start gap-x-6 gap-y-4 xl:grid-cols-[23rem_minmax(0,1fr)]">
-        <div className="grid min-w-0 grid-cols-1 gap-4">
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[24rem_minmax(0,1fr)]">
+        <div className="grid min-w-0 grid-cols-1 gap-6">
           <div
             data-drag={drag}
             data-testid="report-drop"
@@ -186,16 +185,16 @@ export default function Verify() {
               setDrag(false);
               void runFiles([...e.dataTransfer.files]);
             }}
-            className="grid grid-cols-1 justify-items-start gap-5 rounded-2xl border border-dashed border-dim/80 p-6 transition-colors data-[drag=true]:border-bone data-[drag=true]:bg-raised motion-reduce:transition-none"
+            className="grid grid-cols-1 gap-6 rounded-3xl border border-dashed border-dim p-6 transition-colors duration-300 data-[drag=true]:border-white data-[drag=true]:bg-white/[0.04] motion-reduce:transition-none"
           >
-            <span className="grid size-11 grid-cols-1 place-items-center rounded-full border border-line text-muted">
+            <span className="grid size-11 grid-cols-1 place-items-center rounded-full border border-white/15 text-muted">
               <Icon name="upload" size={16} />
             </span>
-            <div className="grid grid-cols-1 gap-1.5">
-              <p className="text-xl leading-snug font-medium tracking-[-0.02em] text-bone">Drop a report.json</p>
-              <p className="text-[14px] leading-relaxed text-muted">And, for a local fixture, the chain.json that goes with it. Both are read in this browser and sent nowhere.</p>
+            <div className="grid grid-cols-1 gap-2">
+              <p className={PANEL_TITLE}>Drop a report.json</p>
+              <p className="text-[15px] leading-relaxed text-muted">And, for a local fixture, the chain.json that goes with it. Both are read in this browser and sent nowhere.</p>
             </div>
-            <button type="button" className={SECONDARY} onClick={() => input.current?.click()}>
+            <button type="button" className={`${SECONDARY} w-full`} onClick={() => input.current?.click()}>
               Choose files
             </button>
             <input
@@ -223,10 +222,10 @@ export default function Verify() {
             />
           </div>
 
-          <div className={`${CARD} grid grid-cols-1 gap-4 p-4 sm:p-5`} data-testid="fixture-list">
+          <div className={`${CARD} grid grid-cols-1 gap-6 p-6`} data-testid="fixture-list">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <Micro marker>Or pick a bundled report</Micro>
-              <span className="flex items-center gap-1.5 font-mono text-[10px] tracking-[0.12em] text-hint uppercase">
+              <h2 className={PANEL_TITLE}>Or pick a bundled report</h2>
+              <span className="flex items-center gap-2 text-xs font-bold text-hint">
                 <span aria-hidden="true" className="size-1.5 rounded-full bg-hint" />
                 Local fixtures
               </span>
@@ -234,18 +233,18 @@ export default function Verify() {
             {fixtures === null ? (
               <div className="grid grid-cols-1 gap-2" aria-label="Loading the bundled reports">
                 {[0, 1, 2, 3].map((i) => (
-                  <Skeleton key={i} className="h-[4.25rem] rounded-xl" />
+                  <Skeleton key={i} className="h-20 rounded-2xl" />
                 ))}
               </div>
             ) : fixtures.length === 0 ? (
-              <p data-testid="no-fixtures" className="rounded-xl border border-dashed border-line p-3.5 text-[13.5px] leading-relaxed text-muted">
+              <p data-testid="no-fixtures" className="rounded-2xl border border-dashed border-white/20 p-4 text-sm leading-relaxed text-muted">
                 {listError ? "The bundled reports could not be loaded. A dropped file still works." : "No reports are bundled with this build. Drop one of your own."}
               </p>
             ) : (
               <>
                 {attacks.length > 0 ? (
-                  <div className="grid grid-cols-1 gap-2" data-testid="attack-fixtures">
-                    <p className={`${MICRO} text-bone/90`}>Two attacks it stops</p>
+                  <div className="grid grid-cols-1 gap-3" data-testid="attack-fixtures">
+                    <p className={MICRO}>Two attacks it stops</p>
                     <ul className="grid grid-cols-1 gap-2">
                       {attacks.map((f) => (
                         <li key={f.id}>
@@ -262,7 +261,7 @@ export default function Verify() {
                   ] as const
                 ).map(([label, list]) =>
                   list.length > 0 ? (
-                    <div key={label} className="grid grid-cols-1 gap-2">
+                    <div key={label} className="grid grid-cols-1 gap-3">
                       <p className={MICRO}>{label}</p>
                       <ul className="grid grid-cols-1 gap-2">
                         {list.map((f) => (
@@ -278,18 +277,17 @@ export default function Verify() {
             )}
           </div>
 
-          <div className={`${CARD} grid grid-cols-1 gap-3 p-4 sm:p-5`} data-testid="verify-trust">
-            <Micro marker>The registry this build trusts</Micro>
+          <div className={`${CARD} grid grid-cols-1 justify-items-start gap-4 p-6`} data-testid="verify-trust">
+            <h2 className={PANEL_TITLE}>The registry this build trusts</h2>
             <TrustChip trust={trusted.trust} />
             {trusted.address ? <Hash value={checksum(trusted.address)} label="the trusted ReportAnchor" /> : null}
-            <p className="text-[13px] leading-relaxed text-muted">{TRUST_MEANING[trusted.trust]} The address written inside a report is never trusted. A local fixture's registry is simulated in its chain file.</p>
+            <p className="text-sm leading-relaxed text-muted">{TRUST_MEANING[trusted.trust]} The address written inside a report is never trusted. A local fixture's registry is simulated in its chain file.</p>
           </div>
           <CliCard fixture={report ? report.mode === "local-fixture" : true} />
         </div>
 
-        <div ref={result} className="grid min-w-0 scroll-mt-24 grid-cols-1 gap-4">
+        <div ref={result} className="grid min-w-0 scroll-mt-28 grid-cols-1 gap-6">
           <SectionRule
-            n={1}
             title={source === null ? "Checks" : source.kind === "fixture" ? (ATTACKS[source.fixture.id]?.title ?? source.fixture.title) : source.name}
             aside={
               report ? (
@@ -299,16 +297,16 @@ export default function Verify() {
               ) : null
             }
           />
-          <div className={`${CARD} grid min-w-0 grid-cols-1 gap-4 p-4 sm:p-6`}>
+          <div className={`${CARD_HEAVY} grid min-w-0 grid-cols-1 gap-4 p-6 sm:p-8`}>
             {outcome.phase === "bad-file" ? (
               <div className="grid grid-cols-1 gap-4" data-testid="verify-bad-file">
                 <ErrorState message={outcome.error} />
-                <p className="text-[13.5px] leading-relaxed text-muted">A report is written by "Download report.json" in the app, or by the command line. Nothing was verified.</p>
+                <p className="text-sm leading-relaxed text-muted">A report is written by "Download report.json" in the app, or by the command line. Nothing was verified.</p>
               </div>
             ) : null}
 
             {file && outcome.phase !== "bad-file" ? (
-              <dl data-testid="report-facts" className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-xl border border-line bg-raised p-4 sm:grid-cols-4">
+              <dl data-testid="report-facts" className={`${INNER} grid grid-cols-2 gap-x-6 gap-y-4 p-6 sm:grid-cols-4`}>
                 {(
                   [
                     ["Mode", file.facts?.mode ?? "not read"],
@@ -317,22 +315,22 @@ export default function Verify() {
                     ["Chain file", file.chainName ?? (needsChain ? "missing" : "not needed")],
                   ] as const
                 ).map(([k, v]) => (
-                  <div key={k} className="grid min-w-0 grid-cols-1 gap-1.5">
+                  <div key={k} className="grid min-w-0 grid-cols-1 gap-2">
                     <dt className={MICRO}>{k}</dt>
-                    <dd className="truncate text-[14px] text-bone" title={v}>
+                    <dd className="truncate text-[15px] font-medium text-bone" title={v}>
                       {v}
                     </dd>
                   </div>
                 ))}
-                {file.facts ? <p className="col-span-full border-t border-line pt-3 text-[12.5px] text-muted">{`${file.facts.allocations} signed ${file.facts.allocations === 1 ? "allocation" : "allocations"}, ${plural(file.facts.references, "chain reference")}. Read from the file for display only: the verifier reads the raw text itself.`}</p> : null}
+                {file.facts ? <p className="col-span-full border-t border-rule pt-4 text-[13px] text-muted">{`${file.facts.allocations} signed ${file.facts.allocations === 1 ? "allocation" : "allocations"}, ${plural(file.facts.references, "chain reference")}. Read from the file for display only: the verifier reads the raw text itself.`}</p> : null}
               </dl>
             ) : null}
 
             {needsChain && outcome.phase === "done" ? (
-              <div data-testid="needs-chain" className="grid grid-cols-1 gap-3 rounded-xl border border-hint/45 bg-hint/[0.06] p-4 sm:flex sm:items-center sm:justify-between sm:gap-6">
+              <div data-testid="needs-chain" className="grid grid-cols-1 gap-4 rounded-2xl border border-hint/50 bg-white/[0.03] p-4 sm:flex sm:items-center sm:justify-between sm:gap-6 sm:pl-6">
                 <div className="grid grid-cols-1 gap-1">
-                  <p className="font-mono text-[10.5px] tracking-[0.14em] text-hint uppercase">A local-fixture report needs its chain file</p>
-                  <p className="text-[14px] leading-relaxed text-bone">Its transfers live in the recorded chain that goes with it, not on QIE. Add that file, or run the command line with --fixture.</p>
+                  <p className="text-[15px] font-bold text-hint">A local-fixture report needs its chain file</p>
+                  <p className="text-sm leading-relaxed text-muted">Its transfers live in the recorded chain that goes with it, not on QIE. Add that file, or run the command line with --fixture.</p>
                 </div>
                 <button type="button" className={`${SECONDARY_SM} shrink-0`} onClick={() => chainInput.current?.click()} data-testid="add-chain">
                   Add its chain file
@@ -341,13 +339,13 @@ export default function Verify() {
             ) : null}
 
             {attack && outcome.phase === "done" ? (
-              <div role="alert" data-testid="attack" className="grid grid-cols-1 gap-2.5 rounded-xl border border-bad/55 bg-bad/[0.07] p-5">
-                <p className="flex items-center gap-2 font-mono text-[10.5px] tracking-[0.14em] text-bad uppercase">
+              <div role="alert" data-testid="attack" className="grid grid-cols-1 gap-3 rounded-2xl border border-bad/55 bg-black/40 p-6">
+                <p className={`${MICRO} flex items-center gap-2 text-bad!`}>
                   <Icon name="shield" size={14} />
                   The attack this check exists for
                 </p>
-                <p className="text-[1.45rem] leading-[1.1] font-semibold tracking-[-0.03em] text-bone">{attack.title}</p>
-                <p className="max-w-2xl text-[14.5px] leading-relaxed text-bone/85">{attack.text}</p>
+                <p className="text-2xl leading-[1.1] font-bold tracking-tight text-bone">{attack.title}</p>
+                <p className="max-w-2xl text-[15px] leading-relaxed text-muted">{attack.text}</p>
               </div>
             ) : null}
 

@@ -1,12 +1,12 @@
 # @remitweft/web
 
-Static Vite + React + TypeScript app. No backend: everything runs in the browser. The pages and the drawing are the design layer (`src/components`, `src/pages`, `src/art`, `src/styles`, `src/state`, `src/judge`, `src/lib`); the functional layer is `src/engine`, `src/wallet` and `src/workspace`.
+Static Vite + React + TypeScript app. No backend: everything runs in the browser. The pages and the drawing are the design layer (`src/components`, `src/pages`, `src/styles`, `src/state`, `src/judge`, `src/lib`); the functional layer is `src/engine`, `src/wallet` and `src/workspace`.
 
 ```
 pnpm --filter @remitweft/web dev        # http://localhost:5173
 pnpm --filter @remitweft/web build      # tsc --noEmit + vite build -> dist/, then check:dist
 pnpm --filter @remitweft/web check:dist # fails if dist/ holds the development preview or test support
-pnpm --filter @remitweft/web test       # vitest: tokens and contrast, the cloth, verdict logic, the judge path's words, engine adapter, messages, live workspace (fake wallet + chain), wallet, formatting
+pnpm --filter @remitweft/web test       # vitest: tokens and contrast, the board's cells and sizes, verdict logic, the judge path's words, engine adapter, messages, live workspace (fake wallet + chain), wallet, formatting
 pnpm --filter @remitweft/web typecheck
 ```
 
@@ -14,7 +14,7 @@ pnpm --filter @remitweft/web typecheck
 
 | Path | What it is |
 |---|---|
-| `/` | Landing: headline, the interactive woven hero (five stage chips, a what-if for the signer), the three kinds of fact, the calldata reference, a real verifier run, the limits |
+| `/` | Landing: headline, the interactive hero (a small ledger drawn as threads, five stages on a stepper, a what-if for the signer), the three kinds of fact, the calldata reference, a real verifier run, the limits, the pinned facts |
 | `/app/demo` | The judge path: six steps (`#step-1` … `#step-6` deep-link a step). The last one saves the pair, `report.json` and `chain.json` (`session.chainFixtureText()`), and prints the one command that checks them |
 | `/app/board` | The ledger board on its own, with any fixture scenario |
 | `/app/ledger` | Your ledger, live on QIE mainnet, drawn from `useWorkspace()`: connect, create, import, bind the paying wallet, pay, add a transfer by hash, sign, withdraw, build, anchor, verify, download |
@@ -31,14 +31,14 @@ Every unknown path is rewritten to `index.html` (`vercel.json`), and the app is 
 
 ## How it is put together
 
-- `src/styles/app.css`: Tailwind v4 with the tokens in `@theme` (near-black ground, bone type, one accent: jade). `src/styles/tokens.ts` holds the same values; `tokens.test.ts` keeps the two in step and checks every text pairing against WCAG AA.
-- Evidence colours mean one thing each, everywhere, and always come with an icon and the word: CHAIN jade, SIGNER periwinkle, IMPORTED bone-grey, a hint amber, a refusal red. `.on-paper` (the one light card on a page) turns them deep enough to read on paper.
-- `src/art/`: the woven cloth, drawn in code and dithered (`dither.ts`, `weave.ts`), and what it shows where (`scenes.ts`). `components/WeaveCanvas.tsx` plays it at 24 fps while on screen, and draws one settled frame under `prefers-reduced-motion`.
-- `src/components/board/`: the ledger board. Buttons for invoices, transfers and crossings on top; the cloth on a canvas behind them, built from the real `LedgerView` (`boardModel.ts`).
-- `src/components/shell/`: the app's frame: sidebar (collapsible to a rail, `⌘B`), top bar with the mode pill (LOCAL FIXTURE / MAINNET), "Import pain.001" and the wallet.
-- `src/components/ui.tsx`: buttons, chips, labels, cards, dialogs, empty and error states. Pages take their parts from here.
+- `src/styles/app.css`: Tailwind v4 with the tokens in `@theme`. The look is a black void with a few large, soft glows; glass panels on it (`glass`, `glass-heavy` for the one card a screen is about, `glass-inner` for the panel a card keeps its rows in: the only thing that may sit inside a card); one typeface (Space Grotesk, self-hosted); and white as the only accent, with a white-to-grey primary button. `src/styles/tokens.ts` holds the same values; `tokens.test.ts` keeps the two in step and checks every text pairing against WCAG AA.
+- Evidence colours mean one thing each, everywhere, and always come with an icon and the word: CHAIN mint, SIGNER periwinkle, IMPORTED warm grey, a hint amber, a refusal red. They are small and muted, and only ever a dot, a thin edge or a stamp's text: never a fill.
+- Capitals are kept for three things: a field's or a row's label, a step's name, and the CHAIN / SIGNER / IMPORTED stamps. Mono is kept for what is copied character by character: a hash, an address, a command.
+- `src/components/board/`: the ledger board. Buttons for invoices, transfers and crossings; behind them the threads as thin lines (each crossing draws the piece of each thread that passes through it, so nothing is measured and nothing can drift), and on each crossing a knot that says what ties the two (`Knot.tsx`: a white disc with a soft glow for evidence, ringed in the colour of CHAIN or SIGNER; a dashed amber ring for a hint; a red ring for a refusal). What each crossing shows comes from the real `LedgerView` (`boardCells` in `boardModel.ts`).
+- `src/components/shell/`: the app's frame: a bar that floats over the page (the mark, the pages in one pill of glass, the mode pill LOCAL FIXTURE / MAINNET, "Import pain.001" and the wallet), the pinned facts at each page's foot, and below laptop width the pages in a pill that floats at the foot of the screen.
+- `src/components/ui.tsx`: buttons, chips, labels, cards and sheets, the stepper (lit dots on a line), rows (label left, value right), empty and error states. Pages take their parts from here.
 - `src/state/useLedger.ts`: one fixture ledger and everything a page does with it (the judge path and the free board).
-- `src/components/live/`: the live ledger. `LiveLedger.tsx` draws a `Workspace` and nothing else: every closed button prints its gate's sentence, the one light card says the next step (`nextStep.ts`, tested on the real controller), the confirm sheets print the workspace's own quote lines (`dialogs.tsx`), and the work in flight shows its phases in a panel pinned to the foot of the screen (`OperationDock.tsx`).
+- `src/components/live/`: the live ledger. `LiveLedger.tsx` draws a `Workspace` and nothing else: every closed button prints its gate's sentence, the one heavy card says the next step (`nextStep.ts`, tested on the real controller), the confirm sheets print the workspace's own quote lines (`dialogs.tsx`), and the work in flight shows its phases in a panel pinned to the foot of the screen (`OperationDock.tsx`).
 - `src/components/live/useSheet.ts`: what a confirm sheet DOES (`useConfirmSheet`): its quote, kept true to the wallet; whether it changed under the person (`sheetChanged`, worked out from where things stand); the tick; the confirmation that hands the shown quote back; a `quote_stale` refusal answered on the sheet with a fresh quote. `src/components/live/dialogs.tsx` is the markup of the pay, bind and anchor sheets over it, so a restyle touches no behaviour.
 - `src/lib/reportFile.ts`: how the Verify page reads dropped files, exactly as the command line does (`readFileText`, `sortDropped`): a report may begin with a byte-order mark and reaches the verifier as the file is; a chain file with one is refused in a sentence. `src/lib/importResult.ts`: what the import window says an import did.
 - `src/components/live/SavedState.tsx`: what a ledger put back from storage brings with it: transfers QIE has not confirmed again (`state.unverifiedTransfers`, never drawn as a CHAIN fact), what restoring changed (`draft.notes`), and the step that confirms a typed-in registry (`ledger.anchorConfirmed === false`).
@@ -50,7 +50,7 @@ Every unknown path is rewritten to `index.html` (`vercel.json`), and the app is 
 
 `/app/ledger?preview=fake` runs the REAL workspace controller on the functional layer's fake wallet and fake chain (`src/workspace/fake-qie.ts`), under a "Dev preview" banner. Options are listed at the top of `src/components/live/PreviewLedger.tsx` (`&anchor=none`, `&wallet=none`, `&net=wrong`, `&bound=here|elsewhere`, `&trust=pinned` (a false claim, which the verifier refuses: `trust_source_refused`), `&decline=connect|send|sign`, `&slow=700`, `&draft=broken`, `&malformed=1`, `&store=session` with `&chain=down|slow|differs` (a draft kept in the tab's sessionStorage, so that a reload restores it and its transfers are read again), and `&displaced=cap` for the one state the page cannot be driven into, a signature over a cap). The banner's buttons move the fake wallet to its second account or to another network: "Switch" tells the page as a wallet does, so an open confirm sheet quotes again; "quietly" tells nobody, so the workspace finds out when it reads the wallet before asking it and refuses with `quote_stale`. A signature displaced by a chain reference is reached for real, through the page's own controls: the fake chain holds a payment (`PREVIEW_REFERENCED_TX`) that carries a reference to an invoice the ledger does not hold; add it by hash, sign it to another invoice, then import a pain.001 whose invoice has `PREVIEW_REFERENCED_UETR`. It is imported only behind `import.meta.env.DEV`: a build contains neither that file nor the test support it uses, and the URL parameter does nothing there. `scripts/check-dist.mjs` runs after every build and fails if `dist/` holds any of five marker strings (`scripts/dist-guard.mjs`: two from `fake-qie.ts`, two from the preview, and the page's reading of `?preview=`); `src/lib/distGuard.test.ts` keeps those markers true to the source.
 
-`.shots/` is git-ignored.
+`.shots/` is git-ignored. `node scripts/shoot.mjs http://127.0.0.1:<port>` (with the dev server running) screenshots every page and the judge path's states at 1440 and 390 into `.shots/app/`, and fails on sideways scroll or a console error.
 
 ## The functional layer
 

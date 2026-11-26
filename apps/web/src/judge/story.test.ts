@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { boardCells, boardModel, type BoardGeometry } from "../components/board/boardModel";
+import { boardCells } from "../components/board/boardModel";
 import { currentHref } from "../components/shell/nav";
-import { tickerItems } from "../components/landing/Ticker";
-import { stageCopy, stageStatuses } from "../components/landing/heroStory";
+import { pinnedFacts } from "../components/landing/pinnedFacts";
+import { heroCrossings, stageCopy, stageStatuses } from "../components/landing/heroStory";
 import { engine } from "../engine";
 import { demoSigner } from "../wallet/signer";
 import { STEPS } from "./steps";
@@ -61,8 +61,6 @@ describe("stepMessage", () => {
 });
 
 describe("boardCells", () => {
-  const geometry: BoardGeometry = { cols: [{ x: 300, top: 150 }, { x: 540, top: 150 }], rows: [{ y: 240, from: 220 }, { y: 380, from: 220 }], right: 700, bottom: 460, fringe: 30 };
-
   it("shows hints where a payment fits, and they are not evidence", async () => {
     const { view } = await facts("S1");
     expect(boardCells(view, null)).toEqual([[{ state: "hint" }, { state: "hint" }]]);
@@ -83,23 +81,24 @@ describe("boardCells", () => {
     expect(cells[0]?.[0]).toMatchObject({ state: "lit", ink: "jade", fill: 0.5 });
     expect(cells[1]?.[0]).toMatchObject({ state: "lit", ink: "jade", fill: 0.5 });
     expect(cells[0]?.[1]).toEqual({ state: "plain" });
-    const model = boardModel(geometry, 3, view, cells, null, 1e6);
-    expect(model.warps).toHaveLength(2);
-    expect(model.wefts).toHaveLength(2);
-    expect(model.crossings.filter((c) => c.state === "lit")).toHaveLength(2);
-    expect(model.warps[0]).toMatchObject({ at: 100, from: 50 });
+    // one row a transfer, one cell an invoice: the board draws a knot for each
+    expect(cells).toHaveLength(view.events.length);
+    expect(cells.every((row) => row.length === view.invoices.length)).toBe(true);
+    expect(cells.flat().filter((c) => c.state === "lit")).toHaveLength(2);
   });
-  it("grows a patch that has just been accepted", async () => {
-    const { view } = await facts("S6");
-    const a = view.invoices[0]!;
-    const ev = view.events[0]!;
-    const flash = { invoiceKey: a.invoiceKey, eventKey: ev.eventKey, kind: "accept" as const, at: 10 };
-    const cells = boardCells(view, null);
-    const early = boardModel(geometry, 3, view, cells, flash, 10.1).crossings[0]!;
-    const late = boardModel(geometry, 3, view, cells, flash, 20).crossings[0]!;
-    expect(early.fill).toBeLessThan(late.fill ?? 0);
-    expect(late.fill).toBe(1);
-    expect(late.glow).toBe(0);
+});
+
+describe("the hero's crossings", () => {
+  it("claims nothing before the transfer, and only hints once it has arrived", () => {
+    expect(heroCrossings("instructed", "A")).toEqual(["none", "none"]);
+    expect(heroCrossings("paid", "A")).toEqual(["plain", "plain"]);
+    expect(heroCrossings("unresolved", "A")).toEqual(["hint", "hint"]);
+  });
+  it("lights one crossing for the signer, and refuses the second when both are asked for", () => {
+    expect(heroCrossings("signed", "A")).toEqual(["signer", "plain"]);
+    expect(heroCrossings("signed", "B")).toEqual(["plain", "signer"]);
+    expect(heroCrossings("signed", "both")).toEqual(["signer", "reject"]);
+    expect(heroCrossings("verified", "both")).toEqual(["signer", "plain"]);
   });
 });
 
@@ -114,10 +113,10 @@ describe("the landing's words", () => {
     expect(stageCopy("signed", "both")).toMatchObject({ head: "Refused.", code: "event_overallocated" });
     expect(stageCopy("unresolved", "A").head).toBe("50.00 received. 50.00 still owed. Which invoice?");
   });
-  it("the ticker says the anchor is not deployed until it is, and never names the gateway as used", () => {
-    const quiet = tickerItems(null);
+  it("the pinned facts say the anchor is not deployed until it is, and never name the gateway as used", () => {
+    const quiet = pinnedFacts(null);
     expect(quiet.find((i) => i.label === "Anchor")?.value).toBe("not deployed yet");
-    expect(tickerItems("0x5e1f0a9c3b7d2468e0f1a2b3c4d5e6f708192a3b").find((i) => i.label === "Anchor")?.value).toMatch(/^0x5E1F0a…/i);
+    expect(pinnedFacts("0x5e1f0a9c3b7d2468e0f1a2b3c4d5e6f708192a3b").find((i) => i.label === "Anchor")?.value).toMatch(/^0x5E1F0a…/i);
     expect(quiet.find((i) => /gateway/i.test(i.label))?.value).toBe("Not used, never claimed");
     expect(quiet.find((i) => i.label === "Demo data")?.value).toBe("Local fixture");
   });

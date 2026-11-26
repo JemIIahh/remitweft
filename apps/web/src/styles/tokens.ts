@@ -1,30 +1,29 @@
 /**
- * The palette, as values. `app.css` declares the same hexes in `@theme`; `tokens.test.ts` holds the two
+ * The palette, as values. `app.css` declares the same hexes; `tokens.test.ts` holds the two
  * together and checks every text pairing against WCAG AA.
  *
- * One dark ground, bone type, and ONE accent: jade. Jade is also the colour of CHAIN evidence
- * ("what the chain proves"). The evidence colours are never used as decoration.
+ * A black void, white type, neutral greys, and glass on top: white is the only accent. The five
+ * evidence colours are small and muted, and are only ever a dot, a thin stroke or a chip's text,
+ * never a fill: they name a kind of fact (CHAIN, SIGNER, IMPORTED), a hint, or a refusal.
  */
 export const TOKENS = {
-  ink: "#090b0b",
-  panel: "#101312",
-  raised: "#171b1a",
-  line: "#232927",
-  bone: "#ece9e0",
-  paper: "#e4e2d9",
-  muted: "#9b9c93",
-  dim: "#666962",
-  jade: "#5fd4b1",
-  peri: "#9aa8ff",
-  imported: "#b9b5aa",
-  amber: "#f0b34a",
-  red: "#ff7566",
-  // the same five on the one light (paper) card
-  "jade-deep": "#0f5b49",
-  "peri-deep": "#3b47b5",
-  "imported-deep": "#55534c",
-  "amber-deep": "#7d5200",
-  "red-deep": "#ad2418",
+  // grounds
+  ink: "#000000",
+  panel: "#0a0a0a",
+  // not a class: the lightest a glass surface gets, where one of the void's glows shows through it
+  raised: "#171717",
+  // type
+  bone: "#ffffff",
+  muted: "#a3a3a3",
+  dim: "#666666",
+  // the far end of the primary button's white-to-grey gradient: its dark text must still read there
+  "button-end": "#a3a3a3",
+  // evidence
+  chain: "#7fd6b6",
+  signer: "#9ea8fa",
+  imported: "#c2beb4",
+  amber: "#e9b872",
+  red: "#f28b82",
 } as const;
 
 export type TokenName = keyof typeof TOKENS;

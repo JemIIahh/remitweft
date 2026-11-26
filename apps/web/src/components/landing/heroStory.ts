@@ -2,10 +2,25 @@
 // one 50.00 transfer), and what the page says at each. The numbers are the demo fixture's.
 
 import type { InvoiceStatus } from "@remitweft/core";
-import { HERO_STAGES, heroCrossings, type HeroChoice, type HeroCrossing, type HeroStage } from "../../art/scenes";
 
-export { HERO_STAGES, heroCrossings };
-export type { HeroChoice, HeroCrossing, HeroStage };
+export const HERO_STAGES = ["instructed", "paid", "unresolved", "signed", "verified"] as const;
+export type HeroStage = (typeof HERO_STAGES)[number];
+
+/** Who the signer signs for at "signed": one invoice, the other, or (refused) both. */
+export type HeroChoice = "A" | "B" | "both";
+
+/** What each crossing of the hero is, for the knot drawn on it and the words under it. */
+export type HeroCrossing = "none" | "plain" | "hint" | "signer" | "reject";
+
+export function heroCrossings(stage: HeroStage, choice: HeroChoice): [HeroCrossing, HeroCrossing] {
+  if (stage === "instructed") return ["none", "none"];
+  if (stage === "paid") return ["plain", "plain"];
+  if (stage === "unresolved") return ["hint", "hint"];
+  if (stage === "signed" && choice === "both") return ["signer", "reject"];
+  // Verified shows a report that verifies: the refused second signature never got into it.
+  const picked = choice === "B" ? 1 : 0;
+  return picked === 0 ? ["signer", "plain"] : ["plain", "signer"];
+}
 
 export const STAGE_LABEL: Record<HeroStage, string> = {
   instructed: "Instructed",

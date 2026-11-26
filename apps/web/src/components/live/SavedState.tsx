@@ -5,11 +5,11 @@
 import { useState, type ReactNode } from "react";
 import { checksum, explorerTx, plural } from "../../lib/format";
 import type { Outcome, UnverifiedTransfer, WorkspaceState } from "../../workspace/api";
-import { Amount, CARD, CodePill, FIELD, Hash, Icon, MICRO, Notice, PRIMARY_SM, SECONDARY_SM, type IconName } from "../ui";
+import { Amount, CARD, CodePill, FIELD, Hash, INNER, Icon, MICRO, Notice, PRIMARY, PRIMARY_SM, SECONDARY_SM, type IconName } from "../ui";
 
 type SavedStatus = UnverifiedTransfer["status"];
 
-/** How each state of a saved transfer is named and marked. None of them is jade: nothing here is a chain fact. */
+/** How each state of a saved transfer is named and marked. None of them takes the chain's colour: nothing here is a chain fact. */
 export const SAVED_STATUS: Record<SavedStatus, { word: string; icon: IconName; ink: string; edge: string }> = {
   checking: { word: "Re-reading from QIE", icon: "replay", ink: "text-muted", edge: "border-dashed border-current/40" },
   unreachable: { word: "QIE not reached", icon: "alert", ink: "text-hint", edge: "border-dashed border-hint/60" },
@@ -24,8 +24,8 @@ export const stillOpen = (t: Pick<UnverifiedTransfer, "status">) => t.status ===
 function SavedChip({ status }: { status: SavedStatus }) {
   const s = SAVED_STATUS[status];
   return (
-    <span data-testid="saved-status" data-status={status} className={`inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-[5px] font-mono text-[10.5px] leading-none tracking-[0.12em] whitespace-nowrap uppercase ${s.ink} ${s.edge}`}>
-      <Icon name={s.icon} size={11} className={status === "checking" ? "animate-spin motion-reduce:animate-none" : ""} />
+    <span data-testid="saved-status" data-status={status} className={`inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full border bg-white/[0.04] px-3 py-1.5 text-xs leading-none font-medium whitespace-nowrap ${s.ink} ${s.edge}`}>
+      <Icon name={s.icon} size={12} className={status === "checking" ? "animate-spin motion-reduce:animate-none" : ""} />
       {s.word}
       {status === "checking" ? "…" : ""}
     </span>
@@ -42,11 +42,11 @@ export function SavedTransfers({ transfers, busy, onRecheck }: { transfers: read
   const open = transfers.filter(stillOpen).length;
   const checking = transfers.some((t) => t.status === "checking");
   return (
-    <div data-testid="saved-transfers" className="grid grid-cols-1 gap-4 rounded-2xl border border-dashed border-dim bg-ink p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-        <div className="grid grid-cols-1 gap-1.5">
-          <p className={MICRO}>Saved in this browser · counted for nothing</p>
-          <p className="max-w-2xl text-[14px] leading-relaxed text-bone/90">
+    <div data-testid="saved-transfers" className="grid grid-cols-1 gap-6 rounded-3xl border border-dashed border-dim bg-black/40 p-6 sm:p-8">
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
+        <div className="grid grid-cols-1 gap-2">
+          <p className={MICRO}>Saved in this browser, counted for nothing</p>
+          <p className="max-w-2xl text-[15px] leading-relaxed text-muted">
             {open > 0
               ? `${plural(open, "transfer")} came back with this ledger's saved draft. A saved copy is not a chain fact: each counts only once QIE shows the very same transfer.`
               : "These came back with this ledger's saved draft and were not kept: what QIE shows is not what was saved."}
@@ -59,16 +59,16 @@ export function SavedTransfers({ transfers, busy, onRecheck }: { transfers: read
           </button>
         ) : null}
       </div>
-      <ul className="grid grid-cols-1 gap-2.5">
+      <ul className="grid grid-cols-1 gap-3">
         {transfers.map((t) => {
           const gone = !stillOpen(t);
           return (
-            <li key={t.eventKey} data-testid="saved-transfer" data-status={t.status} className="grid grid-cols-1 gap-2.5 rounded-xl border border-line bg-panel p-4">
+            <li key={t.eventKey} data-testid="saved-transfer" data-status={t.status} className={`${INNER} grid grid-cols-1 gap-3 p-6`}>
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                 <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
                   <SavedChip status={t.status} />
                   <Hash value={t.txHash} label="the transaction hash" head={10} tail={6} />
-                  <a href={explorerTx(t.txHash)} target="_blank" rel="noreferrer" className="text-[12.5px] text-muted underline decoration-bone/30 underline-offset-4 hover:text-bone">
+                  <a href={explorerTx(t.txHash)} target="_blank" rel="noreferrer" className="text-[13px] text-muted underline decoration-white/30 underline-offset-4 hover:text-bone">
                     explorer
                   </a>
                 </span>
@@ -77,8 +77,8 @@ export function SavedTransfers({ transfers, busy, onRecheck }: { transfers: read
                   <Amount units={t.amount} />
                 </span>
               </div>
-              <p className="text-[13.5px] leading-relaxed text-bone/85">{t.plain}</p>
-              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
+              <p className="text-sm leading-relaxed text-bone">{t.plain}</p>
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
                 <span>The saved copy says: from</span>
                 <Hash value={checksum(t.from)} label="the sender in the saved copy" />
                 <span>to</span>
@@ -98,11 +98,11 @@ export function DraftNotes({ notes }: { notes: readonly string[] | undefined }) 
   return (
     <Notice tone="hint" icon="alert">
       <div data-testid="draft-notes" className="grid grid-cols-1 gap-2">
-        <p className="font-mono text-[10.5px] tracking-[0.14em] text-hint uppercase">Put back from this browser, with changes</p>
-        <ul className="grid grid-cols-1 gap-1.5">
+        <p className="font-bold text-hint">Put back from this browser, with changes</p>
+        <ul className="grid grid-cols-1 gap-2">
           {notes.map((note, i) => (
-            <li key={i} className="flex gap-2.5 text-[14px] leading-relaxed text-bone">
-              <span aria-hidden="true" className="mt-[0.62em] size-1 shrink-0 rounded-full bg-bone/60" />
+            <li key={i} className="flex gap-3 text-sm leading-relaxed text-bone">
+              <span aria-hidden="true" className="mt-[0.6em] size-1 shrink-0 rounded-full bg-white/60" />
               <span className="min-w-0 wrap-anywhere">{note}</span>
             </li>
           ))}
@@ -131,27 +131,27 @@ export function ConfirmRegistry({ address, onConfirm }: { address: string; onCon
   if (typed.trim() !== "" && !matches) hint = "That is not the address this ledger was saved with.";
   if (matches) hint = "It matches.";
   return (
-    <section id={CONFIRM_REGISTRY_ID} aria-labelledby="confirm-registry-title" data-testid="confirm-registry" className={`${CARD} grid scroll-mt-24 grid-cols-1 gap-5 border-dashed border-hint/60 bg-hint/[0.04] p-5 sm:p-7`}>
-      <div className="grid grid-cols-1 gap-2.5">
-        <p className="flex items-center gap-2 font-mono text-[10.5px] tracking-[0.14em] text-hint uppercase">
-          <Icon name="question" size={14} />
+    <section id={CONFIRM_REGISTRY_ID} aria-labelledby="confirm-registry-title" data-testid="confirm-registry" className="grid scroll-mt-28 grid-cols-1 gap-6 rounded-3xl border border-dashed border-hint/60 bg-black/40 p-6 sm:p-8">
+      <div className="grid grid-cols-1 gap-3">
+        <p className="flex items-center gap-2 text-[15px] font-bold text-hint">
+          <Icon name="question" size={16} />
           Registry not confirmed
         </p>
-        <h2 id="confirm-registry-title" className="text-[1.35rem] leading-tight font-semibold tracking-[-0.02em] text-bone">
+        <h2 id="confirm-registry-title" className="text-2xl leading-tight font-bold tracking-tight text-bone">
           Confirm this ledger's registry.
         </h2>
-        <p className="max-w-3xl text-[14.5px] leading-relaxed text-bone/90">
+        <p className="max-w-3xl text-[15px] leading-relaxed text-muted">
           Its ReportAnchor address was typed in, and came back from this browser's storage. A saved draft is not proof that you chose that address, so nothing is sent to it, signed for it or verified against it until you enter it again.
         </p>
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-line bg-ink px-4 py-3">
+      <div className={`${INNER} flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 px-6 py-3`}>
         <span className={MICRO}>Saved address</span>
-        <code translate="no" data-testid="saved-registry" className="min-w-0 font-mono text-[12.5px] break-all text-bone">
+        <code translate="no" data-testid="saved-registry" className="min-w-0 font-mono text-[13px] break-all text-bone">
           {checksum(address)}
         </code>
       </div>
       <form
-        className="grid grid-cols-1 gap-2.5"
+        className="grid grid-cols-1 gap-3"
         onSubmit={(e) => {
           e.preventDefault();
           const r = onConfirm(typed.trim());
@@ -171,15 +171,15 @@ export function ConfirmRegistry({ address, onConfirm }: { address: string; onCon
             autoComplete="off"
             placeholder="0x…"
             data-testid="confirm-registry-input"
-            className={`${FIELD} min-w-0 flex-1 basis-72 font-mono text-[12.5px]`}
+            className={`${FIELD} min-w-0 flex-1 basis-72 font-mono text-[13px]`}
           />
-          <button type="submit" className={`${PRIMARY_SM} min-h-11!`} disabled={!matches} data-testid="confirm-registry-go">
+          <button type="submit" className={PRIMARY} disabled={!matches} data-testid="confirm-registry-go">
             Confirm this registry
           </button>
         </div>
-        <p className={`text-[12.5px] leading-relaxed ${typed.trim() !== "" && !matches ? "text-hint" : "text-muted"}`}>{hint}</p>
+        <p className={`text-[13px] leading-relaxed ${typed.trim() !== "" && !matches ? "text-hint" : "text-muted"}`}>{hint}</p>
         {error ? (
-          <p role="alert" className="text-[13.5px] leading-relaxed text-bad">
+          <p role="alert" className="text-sm leading-relaxed text-bad">
             {error.plain} <CodePill>{error.code}</CodePill>
           </p>
         ) : null}

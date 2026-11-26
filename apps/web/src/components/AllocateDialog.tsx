@@ -5,7 +5,7 @@ import { formatQusdc, parseQusdc, ratio, shortHex } from "../lib/format";
 import { eventStatusInfo, invoiceEvidenceLabel } from "../lib/status";
 import type { AllocatePreset } from "../state/useLedger";
 import { DEMO_SIGNER_LABEL, demoSigner, ensureQieChain, getInjectedProvider, injectedSigner, plainWalletError, probeWallet, type AllocationSigner, type WalletState } from "../wallet/signer";
-import { CodePill, DialogHead, EvidenceChip, Icon, MICRO, PRIMARY, SECONDARY, SECONDARY_SM, StatusChip, useDialog } from "./ui";
+import { CodePill, DialogHead, EvidenceChip, FIELD, INNER, Icon, MICRO, PRIMARY, SECONDARY, SECONDARY_SM, SHEET_BODY, SHEET_FOOT, SHEET_WINDOW, StatusChip, useDialog } from "./ui";
 
 /** What trying or signing an allocation came to: the ledger as it would be (or is), or the rule that refused it. */
 export type AllocateOutcome = { ok: true; view: LedgerView; note?: "duplicate_ignored"; plain?: string } | { ok: false; code: string; plain: string };
@@ -40,10 +40,10 @@ function Choice({ name, value, checked, onChange, children, testId }: { name: st
   return (
     <label className="relative block min-w-0 cursor-pointer" data-testid={testId}>
       <input type="radio" name={name} value={value} checked={checked} onChange={onChange} className="peer sr-only" />
-      <span className="grid grid-cols-1 h-full content-start gap-1.5 rounded-xl border border-line bg-ink p-3.5 transition-colors peer-checked:border-bone/70 peer-checked:bg-raised peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-bone hover:border-bone/35 motion-reduce:transition-none">
+      <span className={`${INNER} grid h-full grid-cols-1 content-start gap-2 p-4 transition-colors duration-300 peer-checked:border-white peer-checked:bg-white/[0.06] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-white hover:border-white/30 motion-reduce:transition-none`}>
         {children}
       </span>
-      <span aria-hidden="true" className="absolute top-3.5 right-3.5 grid grid-cols-1 size-4 place-items-center rounded-full border border-dim text-ink peer-checked:border-bone peer-checked:bg-bone [&>svg]:opacity-0 peer-checked:[&>svg]:opacity-100">
+      <span aria-hidden="true" className="absolute top-4 right-4 grid size-4 grid-cols-1 place-items-center rounded-full border border-dim text-black peer-checked:border-white peer-checked:bg-white [&>svg]:opacity-0 peer-checked:[&>svg]:opacity-100">
         <Icon name="check" size={10} />
       </span>
     </label>
@@ -56,10 +56,10 @@ function WhatIf({ label, before, add, whole }: { label: string; before: bigint; 
   const b = ratio(before, whole);
   const t = ratio(over ? whole : before + add, whole);
   return (
-    <div className="grid grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 sm:grid-cols-[6.5rem_minmax(0,1fr)_auto]">
+    <div className="grid grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)] items-center gap-x-3 gap-y-2 sm:grid-cols-[6.5rem_minmax(0,1fr)_auto]">
       <span className={`${MICRO} truncate`}>{label}</span>
-      <span aria-hidden="true" className="relative block h-2 overflow-hidden rounded-full bg-line">
-        <i className="absolute inset-y-0 left-0 bg-bone/45" style={{ width: `${b * 100}%` }} />
+      <span aria-hidden="true" className="relative block h-1 overflow-hidden rounded-full bg-white/10">
+        <i className="absolute inset-y-0 left-0 bg-white/50" style={{ width: `${b * 100}%` }} />
         <i className={`absolute inset-y-0 transition-[width] duration-200 motion-reduce:transition-none ${over ? "bg-bad" : "bg-signer"}`} style={{ left: `${b * 100}%`, width: `${Math.max(0, t - b) * 100}%` }} />
       </span>
       <span className="num text-[13px] whitespace-nowrap text-muted max-sm:col-start-2">
@@ -179,7 +179,7 @@ export function AllocateDialog({ open, session = null, view, info, preset, onClo
   return (
     <dialog ref={ref} className="window" aria-labelledby="alloc-title" style={{ "--window-w": "47rem" } as CSSProperties}>
       {open ? (
-        <div data-testid="allocate-dialog" className="flex max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-2xl border border-line bg-panel">
+        <div data-testid="allocate-dialog" className={SHEET_WINDOW}>
           <DialogHead kicker="Signed allocation" title="Allocate a payment" titleId="alloc-title" onClose={onClose}>
             Your signature says which invoice this transfer paid. That is the signer's word,{" "}
             <span className="whitespace-nowrap">
@@ -187,14 +187,14 @@ export function AllocateDialog({ open, session = null, view, info, preset, onClo
             </span>
           </DialogHead>
 
-          <div className="grid grid-cols-1 gap-6 overflow-y-auto px-5 py-6 sm:px-7">
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-              <fieldset className="grid grid-cols-1 min-w-0 content-start gap-2.5">
-                <legend className={`${MICRO} mb-2.5`}>Invoice</legend>
+          <div className={SHEET_BODY}>
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+              <fieldset className="grid min-w-0 grid-cols-1 content-start gap-2">
+                <legend className={`${MICRO} mb-3`}>Invoice</legend>
                 {view.invoices.map((i) => (
                   <Choice key={i.invoiceKey} name="alloc-inv" value={i.invoiceKey} checked={i.invoiceKey === invoiceKey} onChange={() => setInvoiceKey(i.invoiceKey)} testId={`pick-${i.endToEndId}`}>
-                    <span className="pr-6 text-[16px] leading-tight font-semibold tracking-[-0.02em] text-bone">{i.endToEndId}</span>
-                    <span className="truncate text-[12.5px] text-muted">{i.creditorName}</span>
+                    <span className="pr-6 text-base leading-tight font-bold tracking-tight text-bone">{i.endToEndId}</span>
+                    <span className="truncate text-[13px] text-muted">{i.creditorName}</span>
                     <span className="mt-1 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[13px] text-muted">
                         <span className="num text-bone">{formatQusdc(i.remaining)}</span> still owed
@@ -205,33 +205,33 @@ export function AllocateDialog({ open, session = null, view, info, preset, onClo
                 ))}
               </fieldset>
 
-              <fieldset className="grid grid-cols-1 min-w-0 content-start gap-2.5">
-                <legend className={`${MICRO} mb-2.5`}>Transfer</legend>
-                {view.events.length === 0 ? <p className="rounded-xl border border-dashed border-line p-3.5 text-[13.5px] text-muted">No transfers on this ledger yet.</p> : null}
+              <fieldset className="grid min-w-0 grid-cols-1 content-start gap-2">
+                <legend className={`${MICRO} mb-3`}>Transfer</legend>
+                {view.events.length === 0 ? <p className="rounded-2xl border border-dashed border-white/20 p-4 text-sm text-muted">No transfers on this ledger yet.</p> : null}
                 {view.events.map((e) => (
                   <Choice key={e.eventKey} name="alloc-ev" value={e.eventKey} checked={e.eventKey === eventKey} onChange={() => setEventKey(e.eventKey)}>
-                    <code translate="no" className="pr-6 font-mono text-[14px] leading-tight text-bone">
+                    <code translate="no" className="pr-6 font-mono text-sm leading-tight text-bone">
                       {shortHex(e.txHash, 6, 4)}
                     </code>
-                    <span className="num text-[12.5px] text-muted">block {e.blockNumber.toLocaleString("en-US")}</span>
+                    <span className="num text-[13px] text-muted">block {e.blockNumber.toLocaleString("en-US")}</span>
                     <span className="mt-1 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[13px] text-muted">
                         <span className="num text-bone">{formatQusdc(e.remaining)}</span> unassigned of <span className="num">{formatQusdc(e.value)}</span>
                       </span>
-                      <span className="font-mono text-[9.5px] tracking-[0.1em] text-bone/80 uppercase">{eventStatusInfo(e).label}</span>
+                      <span className="text-xs font-medium text-muted">{eventStatusInfo(e).label}</span>
                     </span>
                   </Choice>
                 ))}
               </fieldset>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 rounded-xl border border-line bg-ink p-4 sm:p-5">
+            <div className={`${INNER} grid grid-cols-1 gap-4 p-6`}>
               <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
                 <div className="grid grid-cols-1 gap-2">
                   <label htmlFor="alloc-amount" className={MICRO}>
-                    Amount · what if
+                    Amount
                   </label>
-                  <div className="flex items-baseline gap-2">
+                  <div className="flex items-baseline gap-3">
                     <input
                       id="alloc-amount"
                       name="amount"
@@ -242,19 +242,19 @@ export function AllocateDialog({ open, session = null, view, info, preset, onClo
                       onChange={(e) => setAmountText(e.target.value)}
                       aria-describedby="precheck"
                       aria-invalid={pre.phase === "bad"}
-                      className="num w-[9.5rem] rounded-lg border border-dim bg-transparent px-2.5 py-1 text-[2rem] leading-tight font-medium tracking-[-0.03em] text-bone transition-colors hover:border-bone/60 aria-invalid:border-bad motion-reduce:transition-none"
+                      className={`${FIELD} num w-40 py-1 text-[2rem] leading-tight font-bold tracking-tight`}
                     />
-                    <span className="font-mono text-[11px] tracking-[0.1em] text-muted">QUSDC</span>
+                    <span className="text-sm text-muted">QUSDC</span>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {inv ? (
-                    <button type="button" className={`${SECONDARY_SM} normal-case! tracking-[0.02em]!`} onClick={() => setUnits(inv.remaining)}>
+                    <button type="button" className={SECONDARY_SM} onClick={() => setUnits(inv.remaining)}>
                       Invoice remaining <span className="num">{formatQusdc(inv.remaining)}</span>
                     </button>
                   ) : null}
                   {ev ? (
-                    <button type="button" className={`${SECONDARY_SM} normal-case! tracking-[0.02em]!`} onClick={() => setUnits(ev.remaining)}>
+                    <button type="button" className={SECONDARY_SM} onClick={() => setUnits(ev.remaining)}>
                       Transfer remaining <span className="num">{formatQusdc(ev.remaining)}</span>
                     </button>
                   ) : null}
@@ -272,7 +272,7 @@ export function AllocateDialog({ open, session = null, view, info, preset, onClo
                 style={{ "--fill": `${ratio(sliderValue, maxUnits) * 100}%`, "--slider-ink": pre.phase === "bad" ? "var(--ev-bad)" : "var(--ev-signer)" } as CSSProperties}
               />
               {inv && ev ? (
-                <div className="grid grid-cols-1 gap-2.5">
+                <div className="grid grid-cols-1 gap-3">
                   <WhatIf label={inv.endToEndId} before={BigInt(inv.allocated)} add={parsed.ok ? parsed.units : 0n} whole={BigInt(inv.amount)} />
                   <WhatIf label="Transfer" before={BigInt(ev.allocated)} add={parsed.ok ? parsed.units : 0n} whole={BigInt(ev.value)} />
                 </div>
@@ -285,24 +285,24 @@ export function AllocateDialog({ open, session = null, view, info, preset, onClo
                 aria-live="polite"
                 data-testid="precheck"
                 data-phase={pre.phase}
-                className="flex min-h-[3.25rem] items-start gap-3 rounded-lg border border-line bg-panel p-3 text-[14px] leading-relaxed data-[phase=bad]:border-bad/45 data-[phase=bad]:bg-bad/[0.07] data-[phase=ok]:border-signer/40 data-[phase=ok]:bg-signer/[0.06]"
+                className="flex min-h-14 items-start gap-3 rounded-xl border border-white/10 bg-white/[0.04] p-4 text-[15px] leading-relaxed data-[phase=bad]:border-bad/55 data-[phase=ok]:border-signer/50"
               >
                 {pre.phase === "idle" ? <p className="text-muted">Pick an invoice, a transfer and an amount.</p> : null}
                 {pre.phase === "ok" ? (
                   <>
-                    <Icon name="check" size={16} className="mt-[3px] text-signer" />
+                    <Icon name="check" size={16} className="mt-1 text-signer" />
                     <p className="min-w-0 text-bone">{pre.plain}</p>
                   </>
                 ) : null}
                 {pre.phase === "dup" ? (
                   <>
-                    <Icon name="dash" size={16} className="mt-[3px] text-muted" />
+                    <Icon name="dash" size={16} className="mt-1 text-muted" />
                     <p className="min-w-0 text-bone">{pre.plain}</p>
                   </>
                 ) : null}
                 {pre.phase === "bad" ? (
                   <>
-                    <Icon name="cross" size={16} className="mt-[3px] text-bad" />
+                    <Icon name="cross" size={16} className="mt-1 text-bad" />
                     <p className="min-w-0 text-bone wrap-anywhere">
                       {pre.plain} {pre.code ? <CodePill>{pre.code}</CodePill> : null}
                     </p>
@@ -312,14 +312,14 @@ export function AllocateDialog({ open, session = null, view, info, preset, onClo
             </div>
 
             {live ? (
-              <div className="grid grid-cols-1 gap-2.5">
+              <div className="grid grid-cols-1 gap-3">
                 <p className={MICRO}>Sign with</p>
-                <div data-testid="alloc-wallet" data-state={live.account ? "ready" : "none"} className="flex items-start gap-2.5 rounded-xl border border-line bg-raised p-3.5 text-[13.5px] leading-relaxed text-bone">
-                  <Icon name={live.account ? "check" : "wallet"} size={15} className={`mt-[3px] ${live.account ? "text-chain" : "text-muted"}`} />
+                <div data-testid="alloc-wallet" data-state={live.account ? "ready" : "none"} className={`${INNER} flex items-start gap-3 p-4 text-sm leading-relaxed text-bone`}>
+                  <Icon name={live.account ? "check" : "wallet"} size={16} className={`mt-[3px] ${live.account ? "text-bone" : "text-muted"}`} />
                   {live.account ? (
                     <p>
                       Your connected wallet,{" "}
-                      <code translate="no" className="font-mono text-[12.5px]">
+                      <code translate="no" className="font-mono text-[13px]">
                         {shortHex(live.account, 6, 4)}
                       </code>
                       . A typed-data signature for QIE mainnet (chain 1990): no transaction, no gas. It counts only if this wallet is one of the ledger's signers.
@@ -330,24 +330,24 @@ export function AllocateDialog({ open, session = null, view, info, preset, onClo
                 </div>
               </div>
             ) : (
-            <fieldset className="grid grid-cols-1 gap-2.5">
-                <legend className={`${MICRO} mb-2.5`}>Sign with</legend>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <fieldset className="grid grid-cols-1 gap-2">
+                <legend className={`${MICRO} mb-3`}>Sign with</legend>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {fixture ? (
                     <Choice name="alloc-signer" value="demo" checked={signerKind === "demo"} onChange={() => setSignerKind("demo")}>
-                      <span className="pr-6 text-[14.5px] font-medium text-bone">{DEMO_SIGNER_LABEL.replace(" — ", ": ")}</span>
-                      <span className="text-[12.5px] leading-relaxed text-muted">A public test key, authorized on this fixture ledger only. It never holds value.</span>
+                      <span className="pr-6 text-[15px] font-bold text-bone">{DEMO_SIGNER_LABEL.replace(" — ", ": ")}</span>
+                      <span className="text-[13px] leading-relaxed text-muted">A public test key, authorized on this fixture ledger only. It never holds value.</span>
                     </Choice>
                   ) : null}
                   <Choice name="alloc-signer" value="injected" checked={signerKind === "injected"} onChange={() => setSignerKind("injected")}>
-                    <span className="pr-6 text-[14.5px] font-medium text-bone">Your wallet</span>
-                    <span className="text-[12.5px] leading-relaxed text-muted">A typed-data signature for QIE mainnet (chain 1990). No transaction, no gas.</span>
+                    <span className="pr-6 text-[15px] font-bold text-bone">Your wallet</span>
+                    <span className="text-[13px] leading-relaxed text-muted">A typed-data signature for QIE mainnet (chain 1990). No transaction, no gas.</span>
                   </Choice>
                 </div>
                 {signerKind === "injected" ? (
-                  <div role="status" aria-live="polite" data-testid="alloc-wallet" data-state={wallet.state} className="grid grid-cols-1 gap-2 rounded-xl border border-line bg-raised p-3.5 text-[13.5px] leading-relaxed">
+                  <div role="status" aria-live="polite" data-testid="alloc-wallet" data-state={wallet.state} className={`${INNER} grid grid-cols-1 gap-2 p-4 text-sm leading-relaxed`}>
                     {wallet.state === "none" ? (
-                      <p className="flex items-start gap-2.5 text-bone">
+                      <p className="flex items-start gap-3 text-bone">
                         <Icon name="wallet" size={15} className="mt-[3px] text-muted" />
                         No wallet found in this browser. {fixture ? "Use the demo signer." : "Install a wallet that supports QIE."}
                       </p>
@@ -371,10 +371,10 @@ export function AllocateDialog({ open, session = null, view, info, preset, onClo
                       </p>
                     ) : null}
                     {wallet.state === "ready" ? (
-                      <p className="flex items-center gap-2.5 text-bone">
-                        <Icon name="check" size={15} className="text-chain" />
+                      <p className="flex items-center gap-3 text-bone">
+                        <Icon name="check" size={15} />
                         Connected as{" "}
-                        <code translate="no" className="font-mono text-[12.5px]">
+                        <code translate="no" className="font-mono text-[13px]">
                           {shortHex(wallet.address, 6, 4)}
                         </code>{" "}
                         on QIE Mainnet.
@@ -389,8 +389,8 @@ export function AllocateDialog({ open, session = null, view, info, preset, onClo
             )}
 
             {signError ? (
-              <div role="alert" data-testid="sign-error" className="flex items-start gap-3 rounded-xl border border-bad/45 bg-bad/[0.07] p-3.5 text-[14px] leading-relaxed">
-                <Icon name="alert" size={16} className="mt-[3px] text-bad" />
+              <div role="alert" data-testid="sign-error" className="flex items-start gap-3 rounded-xl border border-bad/55 bg-white/[0.04] p-4 text-[15px] leading-relaxed">
+                <Icon name="alert" size={16} className="mt-1 text-bad" />
                 <p className="min-w-0 text-bone wrap-anywhere">
                   {signError.plain} {signError.code ? <CodePill>{signError.code}</CodePill> : null}
                 </p>
@@ -398,8 +398,8 @@ export function AllocateDialog({ open, session = null, view, info, preset, onClo
             ) : null}
           </div>
 
-          <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-4 sm:px-7">
-            <p className="text-[12.5px] text-muted max-sm:hidden">Nothing is recorded until the signature is checked.</p>
+          <footer className={`${SHEET_FOOT} justify-between!`}>
+            <p className="text-[13px] text-muted max-sm:hidden">Nothing is recorded until the signature is checked.</p>
             <div className="ml-auto flex gap-2">
               <button type="button" className={SECONDARY} onClick={onClose}>
                 Cancel

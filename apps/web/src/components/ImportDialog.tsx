@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ImportResult } from "../engine";
 import { importConflicts, importLine, type ImportConflict } from "../lib/importResult";
-import { CodePill, DialogHead, EvidenceChip, Icon, Notice, PRIMARY, SECONDARY, useDialog } from "./ui";
+import { CodePill, DialogHead, EvidenceChip, Icon, Notice, PRIMARY, SECONDARY, SHEET_BODY, SHEET_FOOT, SHEET_WINDOW, useDialog } from "./ui";
 
 /** Where an imported file came from: one the app made ("sample"), or anything the person supplied. */
 export type ImportSource = "sample" | "uploaded";
@@ -53,11 +53,11 @@ export function ImportDialog({ open, onClose, onImport, sampleXml, extra }: Prop
   return (
     <dialog ref={ref} className="window" aria-labelledby="imp-title" style={{ "--window-w": "36rem" } as React.CSSProperties}>
       {open ? (
-        <div className="flex max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-2xl border border-line bg-panel" data-testid="import-dialog">
+        <div className={SHEET_WINDOW} data-testid="import-dialog">
           <DialogHead kicker="Instructions" title="Import pain.001" titleId="imp-title" onClose={onClose}>
             What the file says is owed arrives as <EvidenceChip kind="IMPORTED" quiet className="mx-1 align-middle" /> data: it is never checked against the chain.
           </DialogHead>
-          <div className="grid grid-cols-1 gap-4 overflow-y-auto px-5 py-5 sm:px-7">
+          <div className={SHEET_BODY}>
             <div
               data-drag={drag}
               onDragOver={(e) => {
@@ -70,14 +70,16 @@ export function ImportDialog({ open, onClose, onImport, sampleXml, extra }: Prop
                 setDrag(false);
                 void readFile(e.dataTransfer.files[0]);
               }}
-              className="grid grid-cols-1 justify-items-center gap-4 rounded-xl border border-dashed border-dim bg-ink px-5 py-9 text-center transition-colors data-[drag=true]:border-bone data-[drag=true]:bg-raised motion-reduce:transition-none"
+              className="grid grid-cols-1 justify-items-center gap-4 rounded-2xl border border-dashed border-dim px-6 py-8 text-center transition-colors duration-300 data-[drag=true]:border-white data-[drag=true]:bg-white/[0.04] motion-reduce:transition-none"
             >
-              <Icon name="upload" size={22} className="text-muted" />
+              <span className="grid size-11 grid-cols-1 place-items-center rounded-full border border-white/15 text-muted">
+                <Icon name="upload" size={16} />
+              </span>
               <div className="grid grid-cols-1 gap-1">
-                <p className="text-[15px] font-medium text-bone">Drop a pain.001.001.09 file</p>
-                <p className="text-[13px] text-muted">XML, up to 2 MB. It is read in this browser and sent nowhere.</p>
+                <p className="text-lg font-bold tracking-tight text-bone">Drop a pain.001.001.09 file</p>
+                <p className="text-sm text-muted">XML, up to 2 MB. It is read in this browser and sent nowhere.</p>
               </div>
-              <div className="flex flex-wrap justify-center gap-2">
+              <div className="flex flex-wrap justify-center gap-2 pt-2">
                 <button type="button" className={SECONDARY} onClick={() => input.current?.click()}>
                   Choose a file
                 </button>
@@ -104,7 +106,7 @@ export function ImportDialog({ open, onClose, onImport, sampleXml, extra }: Prop
               {state.phase === "error" ? (
                 <div role="alert">
                   <Notice tone="bad" icon="alert">
-                    <p className="font-medium">{state.name ? `Couldn't import ${state.name}` : "Couldn't import"}</p>
+                    <p className="font-bold">{state.name ? `Couldn't import ${state.name}` : "Couldn't import"}</p>
                     <p className="mt-1 text-muted wrap-anywhere">
                       {state.text} {state.code ? <CodePill>{state.code}</CodePill> : null}
                     </p>
@@ -114,14 +116,14 @@ export function ImportDialog({ open, onClose, onImport, sampleXml, extra }: Prop
               {state.phase === "done" ? (
                 <Notice tone={state.conflicts.length > 0 ? "hint" : "plain"} icon={state.conflicts.length > 0 ? "alert" : "check"}>
                   <div data-testid="import-result" data-conflicts={state.conflicts.length}>
-                    <p className="font-medium wrap-anywhere">{state.name}</p>
+                    <p className="font-bold wrap-anywhere">{state.name}</p>
                     <p className="mt-1 text-muted">{state.text}</p>
                     {state.conflicts.length > 0 ? (
-                      <div className="mt-3 grid grid-cols-1 gap-2 border-t border-hint/25 pt-3">
-                        <p className="font-mono text-[10.5px] tracking-[0.14em] text-hint uppercase">Not imported</p>
+                      <div className="mt-4 grid grid-cols-1 gap-2 border-t border-rule pt-4">
+                        <p className="text-xs font-bold text-hint">Not imported</p>
                         <ul className="grid grid-cols-1 gap-2">
                           {state.conflicts.map((c, i) => (
-                            <li key={i} data-testid="import-conflict" data-code={c.code} className="text-[13.5px] leading-relaxed text-bone wrap-anywhere">
+                            <li key={i} data-testid="import-conflict" data-code={c.code} className="text-sm leading-relaxed text-bone wrap-anywhere">
                               {c.plain} <CodePill>{c.code}</CodePill>
                             </li>
                           ))}
@@ -135,7 +137,7 @@ export function ImportDialog({ open, onClose, onImport, sampleXml, extra }: Prop
 
             {extra?.(run)}
           </div>
-          <footer className="flex justify-end border-t border-line px-5 py-4 sm:px-7">
+          <footer className={SHEET_FOOT}>
             <button type="button" className={SECONDARY} onClick={onClose}>
               Done
             </button>

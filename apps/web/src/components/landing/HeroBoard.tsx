@@ -1,20 +1,19 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { HERO_NARROW, HERO_WIDE, heroModel } from "../../art/scenes";
-import { useScrollCue } from "../../lib/useScrollCue";
-import { CodePill, EvidenceChip, Icon, StatusChip } from "../ui";
-import { WeaveCanvas, artNow, prefersReducedMotion, type WeaveBuilder } from "../WeaveCanvas";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Knot, type KnotState } from "../board/Knot";
+import { CARD_HEAVY, CodePill, EvidenceChip, GLASS_PILL, INNER, Icon, MICRO, SEGMENT, SEGMENTS, StatusChip, Stepper } from "../ui";
+import { prefersReducedMotion } from "../../lib/motion";
 import { HERO_STAGES, STAGE_LABEL, STAGE_MS, heroCrossings, nextStage, stageCopy, stageStatuses, type HeroChoice, type HeroCrossing } from "./heroStory";
 
 const INVOICES = ["INV-A", "INV-B"] as const;
 const TX = "0xf0b098c4…a864";
-/** The band's width from which the cloth is drawn at its wider proportions. */
-const WIDE_FROM = 900;
+const STEPS = HERO_STAGES.map((s) => ({ key: s, label: STAGE_LABEL[s] }));
+
+const KNOT: Record<Exclude<HeroCrossing, "none">, KnotState> = { plain: "plain", hint: "hint", signer: "lit", reject: "reject" };
 
 function Caption({ kind }: { kind: HeroCrossing }) {
   if (kind === "hint")
     return (
-      <span className="flex items-center gap-1.5 font-mono text-[10px] tracking-[0.1em] whitespace-nowrap text-hint uppercase">
-        <Icon name="question" size={12} />
+      <span className="text-xs font-medium whitespace-nowrap text-hint">
         Hint<span className="max-sm:hidden">, not evidence</span>
       </span>
     );
@@ -22,27 +21,18 @@ function Caption({ kind }: { kind: HeroCrossing }) {
     return (
       <span className="flex items-center gap-2 whitespace-nowrap">
         <EvidenceChip kind="SIGNER" quiet />
-        <span className="num font-mono text-[11px] text-bone">50.00</span>
+        <span className="num text-xs font-bold text-bone">50.00</span>
       </span>
     );
-  if (kind === "reject")
-    return (
-      <span className="flex items-center gap-1.5 font-mono text-[10px] tracking-[0.1em] whitespace-nowrap text-bad uppercase">
-        <Icon name="cross" size={12} />
-        Refused
-      </span>
-    );
+  if (kind === "reject") return <span className="text-xs font-bold whitespace-nowrap text-bad">Refused</span>;
   return null;
 }
 
-const CHIP =
-  "relative inline-flex min-h-9 shrink-0 items-center gap-2 overflow-hidden rounded-full px-3.5 font-mono text-[10.5px] tracking-[0.12em] whitespace-nowrap text-muted uppercase transition-colors hover:text-bone motion-reduce:transition-none aria-pressed:bg-raised aria-pressed:text-bone";
-
 /**
- * The landing's hero piece, and its one focal object: a small ledger woven in cloth. Two invoices
- * hang as warp threads, one transfer is shot across as weft, and each crossing asks whether that
- * transfer paid that invoice. Under it, one quiet line says what the cloth is showing, and a dock
- * of five stage chips plays it through (Instructed, Paid, Unresolved, Signed, Verified). Any chip
+ * The landing's hero piece, and its one focal object: a small ledger, drawn as threads. Two
+ * invoices hang as thin lines, one transfer runs across them, and each crossing asks whether that
+ * transfer paid that invoice. Over it, five steps on a line play it through (Instructed, Paid,
+ * Unresolved, Signed, Verified); under it, one line says what the threads are showing. Any step
  * can be pressed, and at "Signed" the viewer picks who the signer signs for: signing for both is
  * refused, as the rules refuse it.
  *
@@ -50,34 +40,25 @@ const CHIP =
  * on its own, and opens on "Unresolved", the state the product exists for.
  */
 export function HeroBoard() {
-  const band = useRef<HTMLDivElement>(null);
-  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.innerWidth < WIDE_FROM);
+  const card = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(() => (prefersReducedMotion() ? 2 : 0));
   const [playing, setPlaying] = useState(() => !prefersReducedMotion());
   const [choice, setChoice] = useState<HeroChoice>("A");
   const [onScreen, setOnScreen] = useState(true);
-  const stamps = useRef({ since: artNow(), choiceAt: 0 });
-  const dock = useScrollCue<HTMLDivElement>();
+  /** counts the times a stage began, so that the line's fill starts again with it */
+  const [turn, setTurn] = useState(0);
   const stage = HERO_STAGES[index] ?? "instructed";
-  const layout = narrow ? HERO_NARROW : HERO_WIDE;
 
   useEffect(() => {
-    const el = band.current;
-    if (!el) return;
-    const measure = () => setNarrow(el.getBoundingClientRect().width < WIDE_FROM);
-    measure();
-    const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    resized?.observe(el);
-    const seen = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(([entry]) => setOnScreen(entry?.isIntersecting ?? true));
-    seen?.observe(el);
-    return () => {
-      resized?.disconnect();
-      seen?.disconnect();
-    };
+    const el = card.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const seen = new IntersectionObserver(([entry]) => setOnScreen(entry?.isIntersecting ?? true));
+    seen.observe(el);
+    return () => seen.disconnect();
   }, []);
 
   const go = useCallback((to: number, byHand: boolean) => {
-    stamps.current.since = artNow();
+    setTurn((n) => n + 1);
     setIndex(to);
     if (byHand) setPlaying(false);
     // Played on its own, the story signs for INV-A; a refusal is something the viewer asks for.
@@ -91,15 +72,9 @@ export function HeroBoard() {
   }, [playing, onScreen, index, stage, go]);
 
   const choose = (next: HeroChoice) => {
-    stamps.current.choiceAt = artNow();
     setChoice(next);
     setPlaying(false);
   };
-
-  const build = useCallback<WeaveBuilder>(
-    ({ w, h, cell }, t) => heroModel(w, h, cell, t, { stage, choice, layout, since: stamps.current.since, choiceAt: stamps.current.choiceAt }),
-    [stage, choice, layout],
-  );
 
   const copy = stageCopy(stage, choice);
   const crossings = heroCrossings(stage, choice);
@@ -107,125 +82,91 @@ export function HeroBoard() {
   const hasTransfer = stage !== "instructed";
 
   return (
-    <div data-testid="hero-board" data-stage={stage} data-choice={choice}>
+    <div ref={card} data-testid="hero-board" data-stage={stage} data-choice={choice} className={`${CARD_HEAVY} grid grid-cols-1 gap-6 p-6 sm:gap-8 sm:p-8`}>
       <p className="sr-only">
-        A small ledger woven in cloth: two invoices hang as warp threads, INV-A and INV-B, 50.00 QUSDC each, and one 50.00 transfer runs across them as weft. The stages below play it through.
+        A small ledger, drawn as threads: two invoices hang as lines, INV-A and INV-B, 50.00 QUSDC each, and one 50.00 transfer runs across them. The steps play it through.
       </p>
-      <div ref={band} className="relative isolate h-[19rem] overflow-hidden border-y border-line sm:h-[21.5rem] lg:h-[22rem]">
-        <WeaveCanvas build={build} cell={3} className="absolute inset-0 size-full" testId="hero-art" />
-        <div aria-hidden="true" className="scanlines pointer-events-none absolute inset-0" />
 
-        {/* The invoices' tags: each hangs where its warp begins. */}
+      <div className="flex items-center justify-between gap-4">
+        <span className={`${GLASS_PILL} text-hint`} title="An illustration with the demo ledger's numbers. Nothing here was read from QIE mainnet.">
+          <span aria-hidden="true" className="size-1.5 rounded-full bg-hint" />
+          Local fixture
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            if (!playing) setTurn((n) => n + 1);
+            setPlaying(!playing);
+          }}
+          aria-label={playing ? "Pause" : "Play"}
+          className="grid size-10 shrink-0 place-items-center rounded-full border border-white/15 bg-black/40 text-muted transition-colors duration-300 hover:border-white/30 hover:text-bone motion-reduce:transition-none"
+        >
+          <Icon name={playing ? "pause" : "play"} size={14} />
+        </button>
+      </div>
+
+      <Stepper steps={STEPS} current={index} onGo={(i) => go(i, true)} label="Stages" stepTestId={(s) => `stage-${s.key}`} numbered={false} namesFrom="sm" fillMs={playing && onScreen ? STAGE_MS[stage] : null} fillKey={`${index}-${turn}`} />
+
+      {/* The threads: invoices down, the transfer across, a knot where they cross. */}
+      <div aria-hidden="true" className={`${INNER} grid grid-cols-[5.5rem_repeat(2,minmax(0,1fr))] grid-rows-[auto_8rem] px-4 pt-6 pb-4 sm:grid-cols-[9.5rem_repeat(2,minmax(0,1fr))] sm:px-6`}>
+        <span />
         {INVOICES.map((name, i) => (
-          <div
-            key={name}
-            aria-hidden="true"
-            className="absolute grid w-[7.75rem] -translate-x-1/2 grid-cols-1 gap-2 rounded-xl border border-line bg-panel px-2.5 py-2 sm:w-[11.5rem] sm:px-3 sm:py-2.5"
-            style={{ left: `${(layout.warpX[i] ?? 0) * 100}%`, bottom: `${(1 - layout.warpTop) * 100}%` }}
-          >
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-[15px] leading-none font-semibold tracking-[-0.02em] whitespace-nowrap text-bone sm:text-[17px]">{name}</span>
-              <span className="num font-mono text-[11px] whitespace-nowrap text-bone">50.00</span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <StatusChip status={statuses[i] ?? "outstanding"} evidence="SIGNER" compact />
-              <span className="font-mono text-[9.5px] tracking-[0.1em] text-imported uppercase max-sm:hidden">Imported</span>
-            </div>
+          <div key={name} className="flex flex-col items-center gap-2 pb-4 text-center">
+            <span className="text-base leading-none font-bold tracking-tight text-bone sm:text-lg">{name}</span>
+            <span className="num text-sm leading-none text-bone">
+              50.00<span className="ml-1 text-[11px] text-soft">QUSDC</span>
+            </span>
+            <StatusChip status={statuses[i] ?? "outstanding"} evidence="SIGNER" compact />
           </div>
         ))}
 
-        {/* The transfer's label rides on the weft, where it starts. */}
-        <div
-          aria-hidden="true"
-          data-shown={hasTransfer}
-          className="absolute flex -translate-y-full items-center gap-2.5 rounded-md border border-line bg-ink/90 px-2 py-1.5 opacity-0 transition-opacity duration-500 data-[shown=true]:opacity-100 motion-reduce:transition-none"
-          style={{ left: `${layout.weftFrom * 100}%`, top: `calc(${layout.weftY * 100}% - ${Math.round(layout.pitch * 0.4) + 8}px)` }}
-        >
+        <div data-shown={hasTransfer} className="col-start-1 row-start-2 grid grid-cols-1 content-center justify-items-start gap-2 opacity-0 transition-opacity duration-500 data-[shown=true]:opacity-100 motion-reduce:transition-none">
           <EvidenceChip kind="CHAIN" quiet />
-          <span className="font-mono text-[11px] whitespace-nowrap text-bone">
-            <span className="num">50.00</span>
-            <span className="text-muted max-lg:hidden"> · {TX}</span>
+          <span className="num text-sm leading-none text-bone">
+            50.00<span className="ml-1 text-[11px] text-soft">QUSDC</span>
           </span>
+          <code translate="no" className="rounded-md bg-white/[0.06] px-2 py-1 font-mono text-[11px] text-bone max-sm:hidden">
+            {TX}
+          </code>
         </div>
 
-        {/* What each crossing is, in words: the colour never says it alone. */}
+        {INVOICES.map((name, i) => (
+          <i key={name} className="row-start-2 w-px justify-self-center bg-linear-to-b from-white/45 from-70% to-transparent" style={{ gridColumnStart: i + 2 }} />
+        ))}
+        <i
+          data-shown={hasTransfer}
+          className="col-start-2 col-end-4 row-start-2 h-px origin-left scale-x-0 self-center bg-linear-to-r from-white from-85% to-transparent shadow-[0_0_12px_rgb(255_255_255/0.5)] transition-transform duration-700 ease-out data-[shown=true]:scale-x-100 motion-reduce:transition-none"
+        />
+
         {crossings.map((kind, i) => (
-          <div
-            key={INVOICES[i]}
-            aria-hidden="true"
-            className="absolute -translate-x-1/2"
-            style={{ left: `${(layout.warpX[i] ?? 0) * 100}%`, top: `calc(${layout.weftY * 100}% + ${Math.round(layout.pitch * 0.76) + 6}px)` }}
-          >
-            <span key={kind} className="rise block rounded-md bg-ink/85 px-1.5 py-1 empty:hidden">
+          <div key={INVOICES[i]} className="relative z-10 row-start-2 grid place-items-center place-self-center" style={{ gridColumnStart: i + 2 }}>
+            {kind === "none" ? null : <Knot key={kind} state={KNOT[kind]} ink="signer" className={kind === "reject" ? "shake" : "pop"} />}
+            <span key={`say-${kind}`} className="rise absolute top-[calc(100%+0.5rem)] rounded-md bg-black/80 px-2 py-1 empty:hidden">
               <Caption kind={kind} />
             </span>
           </div>
         ))}
       </div>
 
-      {/* One line for what the cloth is showing, and the dock that plays it. */}
-      <div className="grid grid-cols-1 items-center gap-x-10 gap-y-4 px-4 py-4 sm:px-8 lg:grid-cols-[auto_minmax(0,1fr)_auto]">
-        <div aria-live="polite" className="grid min-w-0 grid-cols-1 gap-1 lg:order-2" data-testid="hero-caption">
-          <p key={`${stage}-${choice}`} className="rise flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[17px] leading-snug font-medium tracking-[-0.01em] text-bone">
-            {copy.head}
-            {copy.code ? <CodePill>{copy.code}</CodePill> : null}
-            {stage === "verified" ? <span className="font-mono text-[10.5px] tracking-[0.14em] text-chain uppercase">Valid</span> : null}
-          </p>
-          <p className="max-w-3xl text-[13.5px] leading-relaxed text-muted">{copy.body}</p>
-        </div>
+      {/* One line for what the threads are showing. Its place is kept, so the card does not jump as it plays. */}
+      <div aria-live="polite" className="grid min-h-24 grid-cols-1 content-start gap-2 sm:min-h-20" data-testid="hero-caption">
+        <p key={`${stage}-${choice}`} className="rise flex flex-wrap items-baseline gap-x-3 gap-y-1 text-lg leading-snug font-bold tracking-tight text-bone">
+          {copy.head}
+          {copy.code ? <CodePill>{copy.code}</CodePill> : null}
+          {stage === "verified" ? <span className="text-xs font-bold tracking-[0.1em] text-chain uppercase">Valid</span> : null}
+        </p>
+        <p className="text-sm leading-relaxed text-muted">{copy.body}</p>
+      </div>
 
-        <div className="grid min-w-0 grid-cols-1 gap-2.5 lg:order-1">
-          <div ref={dock} className="scroll-cue no-scrollbar -mx-4 min-w-0 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-            <div role="toolbar" aria-label="Stages" className="inline-flex items-center gap-1 rounded-full border border-line p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  if (!playing) stamps.current.since = artNow();
-                  setPlaying(!playing);
-                }}
-                aria-label={playing ? "Pause" : "Play"}
-                className="grid size-9 shrink-0 grid-cols-1 place-items-center rounded-full text-muted transition-colors hover:bg-raised hover:text-bone motion-reduce:transition-none"
-              >
-                <Icon name={playing ? "pause" : "play"} size={13} />
-              </button>
-              {HERO_STAGES.map((s, i) => (
-                <button key={s} type="button" aria-pressed={i === index} onClick={() => go(i, true)} className={CHIP} data-testid={`stage-${s}`}>
-                  <span aria-hidden="true" className="opacity-55">
-                    {i + 1}
-                  </span>
-                  {STAGE_LABEL[s]}
-                  {i === index && playing ? (
-                    <span key={`${index}-${stamps.current.since}`} aria-hidden="true" className="stage-fill absolute inset-x-0 bottom-0 h-[2px] bg-chain/70" style={{ "--stage-ms": `${STAGE_MS[s]}ms` } as CSSProperties} />
-                  ) : null}
-                </button>
-              ))}
-            </div>
-          </div>
-          <p className="flex items-center gap-2 font-mono text-[10px] tracking-[0.12em] whitespace-nowrap text-muted uppercase" title="An illustration with the demo ledger's numbers. Nothing here was read from QIE mainnet.">
-            <span aria-hidden="true" className="size-1.5 rounded-full bg-hint" />
-            <span className="text-hint">Local fixture</span>
-            <span>· the demo ledger's numbers</span>
-          </p>
-        </div>
-
-        {/* The what-if: who does the signer sign for? It has its place whether or not it is shown, so the row does not jump. */}
-        <div data-shown={stage === "signed"} className="grid grid-cols-1 gap-2 data-[shown=false]:hidden lg:order-3 lg:w-[15.5rem] lg:data-[shown=false]:invisible lg:data-[shown=false]:grid">
-          <span className="font-mono text-[10px] tracking-[0.14em] text-muted uppercase">What if the signer signs for</span>
-          <div role="group" aria-label="Who the signer signs for" className="inline-flex w-fit items-center gap-1 rounded-full border border-line p-1">
-            {(["A", "B", "both"] as const).map((c) => (
-              <button
-                key={c}
-                type="button"
-                tabIndex={stage === "signed" ? 0 : -1}
-                aria-pressed={choice === c}
-                onClick={() => choose(c)}
-                data-testid={`sign-${c}`}
-                className="min-h-8 rounded-full px-3 font-mono text-[10.5px] tracking-[0.1em] text-muted uppercase transition-colors hover:text-bone aria-pressed:bg-bone aria-pressed:text-ink motion-reduce:transition-none"
-              >
-                {c === "both" ? "Both" : `INV-${c}`}
-              </button>
-            ))}
-          </div>
+      {/* The what-if: who does the signer sign for? It has its place whether or not it is shown, so the card does not jump. */}
+      <div data-shown={stage === "signed"} className="grid grid-cols-1 gap-3 border-t border-rule pt-6 transition-opacity duration-300 data-[shown=false]:pointer-events-none data-[shown=false]:opacity-30 motion-reduce:transition-none">
+        <span className={MICRO}>What if the signer signs for</span>
+        <div role="group" aria-label="Who the signer signs for" className={`${SEGMENTS} w-full`}>
+          {(["A", "B", "both"] as const).map((c) => (
+            <button key={c} type="button" disabled={stage !== "signed"} aria-pressed={choice === c} onClick={() => choose(c)} data-testid={`sign-${c}`} className={`${SEGMENT} flex-1 disabled:cursor-default`}>
+              {c === "both" ? "Both" : `INV-${c}`}
+            </button>
+          ))}
         </div>
       </div>
     </div>

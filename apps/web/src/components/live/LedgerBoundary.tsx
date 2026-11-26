@@ -1,5 +1,5 @@
 import { Component, Fragment, type ErrorInfo, type ReactNode } from "react";
-import { CARD, Icon, Micro, PRIMARY, SECONDARY } from "../ui";
+import { CARD_HEAVY, Icon, Micro, PRIMARY, SECONDARY } from "../ui";
 
 interface Props {
   children: ReactNode;
@@ -44,11 +44,11 @@ export class LedgerBoundary extends Component<Props, State> {
     const { failed, sure, round } = this.state;
     if (!failed) return <Fragment key={round}>{this.props.children}</Fragment>;
     return (
-      <section role="alert" aria-labelledby="ledger-crashed-title" data-testid="ledger-crashed" className={`${CARD} mx-auto grid w-full max-w-2xl grid-cols-1 gap-5 p-6 sm:p-8`}>
-        <Micro marker>Your ledger</Micro>
+      <section role="alert" aria-labelledby="ledger-crashed-title" data-testid="ledger-crashed" className={`${CARD_HEAVY} mx-auto grid w-full max-w-2xl grid-cols-1 gap-6 p-6 sm:p-8`}>
+        <Micro>Your ledger</Micro>
         <div className="grid grid-cols-1 gap-3">
-          <h1 id="ledger-crashed-title" className="flex items-start gap-3 text-[1.6rem] leading-[1.1] font-semibold tracking-[-0.03em] text-bone">
-            <Icon name="alert" size={22} className="mt-1 text-hint" />
+          <h1 id="ledger-crashed-title" className="flex items-start gap-3 text-2xl leading-[1.1] font-bold tracking-tight text-bone">
+            <Icon name="alert" size={20} className="mt-1 text-hint" />
             This ledger could not be shown.
           </h1>
           <p className="text-[15px] leading-relaxed text-muted">
@@ -56,9 +56,9 @@ export class LedgerBoundary extends Component<Props, State> {
           </p>
         </div>
         {sure ? (
-          <div className="grid grid-cols-1 gap-3 border-t border-line pt-5">
-            <p className="text-[14.5px] leading-relaxed text-bone">Forget this ledger and its saved draft in this browser? Invoices can be imported again, and transfers read again by their hash.</p>
-            <div className="flex flex-wrap gap-2.5">
+          <div className="grid grid-cols-1 gap-4 border-t border-rule pt-6">
+            <p className="text-[15px] leading-relaxed text-bone">Forget this ledger and its saved draft in this browser? Invoices can be imported again, and transfers read again by their hash.</p>
+            <div className="flex flex-wrap gap-2">
               <button type="button" className={PRIMARY} onClick={this.reset} data-testid="crashed-reset-confirm">
                 Forget it
               </button>
@@ -68,7 +68,7 @@ export class LedgerBoundary extends Component<Props, State> {
             </div>
           </div>
         ) : (
-          <div className="flex flex-wrap gap-2.5 border-t border-line pt-5">
+          <div className="flex flex-wrap gap-2 border-t border-rule pt-6">
             <button type="button" className={PRIMARY} onClick={() => this.setState({ sure: true })} data-testid="crashed-reset">
               Reset this ledger
             </button>

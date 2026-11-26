@@ -1,7 +1,6 @@
 import type { EvidenceLabel } from "@remitweft/core";
 import { CHAIN_ID, EXPLORER_URL, MIN_CONFIRMATIONS, PAIN001_VERSION, QUSDC, REF_TAG, RPC_URLS } from "@remitweft/core";
 import { useShellMode } from "../components/shell/ShellContext";
-import { StillWeave } from "../components/StillWeave";
 import { TrustChip } from "../components/TrustChip";
 import { CARD, DotChip, EvidenceChip, Hash, MICRO, Notice, PageHead, SectionRule } from "../components/ui";
 import { ANCHOR_NOT_DEPLOYED, trustedAnchor } from "../lib/anchor";
@@ -11,7 +10,7 @@ import { checksum } from "../lib/format";
 type State = "measured" | "gated" | "configured" | "rehearsed";
 
 const STATE_WORD: Record<State, string> = { measured: "Measured", configured: "Configured", gated: "Owner-gated", rehearsed: "Local rehearsal" };
-/** Jade for what was read from mainnet, amber for what is local, a quiet dot for what waits. */
+/** The chain's colour for what was read from mainnet, amber for what is local, a quiet dot for what waits. */
 const STATE_DOT: Record<State, string> = { measured: "bg-chain", configured: "bg-current", gated: "bg-current opacity-35", rehearsed: "bg-hint" };
 
 interface Item {
@@ -61,30 +60,49 @@ const PROVENANCE: ReadonlyArray<{ field: string; from: string; kind: EvidenceLab
   { field: "Invoice id, supplier, amount due, wallets, UETR in the file", from: "The pain.001.001.09 instruction", kind: "IMPORTED" },
 ];
 
+/** A value that is copied character by character: mono, in a small dark pill. */
+const CODE = "rounded-md bg-white/[0.06] px-2 py-1 font-mono text-[12.5px] text-bone";
+/** A section of the page: its head, then what it holds, with the same space above every one. */
+const SECTION = "grid grid-cols-1 gap-6 pt-8";
+
 /** Evidence: what is real, what is a sample, and where each field of a reconciled line comes from. */
 export default function Evidence() {
   useShellMode("none");
   const { address: anchor, trust } = trustedAnchor();
   const pinned: Array<[string, React.ReactNode]> = [
-    ["Chain id", <span key="c" className="font-mono text-[12.5px]">{CHAIN_ID}</span>],
+    ["Chain id", <span key="c" className="num">{CHAIN_ID}</span>],
     ["QUSDC contract", <Hash key="q" value={checksum(QUSDC)} label="the QUSDC contract" head={10} tail={8} />],
-    ["Decimals", <span key="d" className="font-mono text-[12.5px]">6</span>],
-    ["Reference tag", <span key="t" translate="no" className="font-mono text-[12.5px]">RWFT · {REF_TAG}</span>],
-    ["Confirmations", <span key="m" className="font-mono text-[12.5px]">{MIN_CONFIRMATIONS} minimum</span>],
-    ["Instructions", <span key="p" translate="no" className="font-mono text-[12.5px]">{PAIN001_VERSION}</span>],
-    ["RPC endpoints", <span key="r" translate="no" className="font-mono text-[12.5px] break-all">{RPC_URLS.map((u) => u.replace("https://", "")).join(" · ")}</span>],
-    ["Explorer", <span key="e" translate="no" className="font-mono text-[12.5px] break-all">{EXPLORER_URL.replace("https://", "")}</span>],
+    ["Decimals", <span key="d" className="num">6</span>],
+    [
+      "Reference tag",
+      <span key="t" translate="no" className="flex items-center gap-2">
+        RWFT <code className={CODE}>{REF_TAG}</code>
+      </span>,
+    ],
+    ["Confirmations", <span key="m">{MIN_CONFIRMATIONS} minimum</span>],
+    ["Instructions", <code key="p" translate="no" className={CODE}>{PAIN001_VERSION}</code>],
+    [
+      "RPC endpoints",
+      <span key="r" translate="no" className="flex flex-wrap justify-end gap-2">
+        {RPC_URLS.map((u) => (
+          <code key={u} className={`${CODE} break-all`}>
+            {u.replace("https://", "")}
+          </code>
+        ))}
+      </span>,
+    ],
+    ["Explorer", <code key="e" translate="no" className={`${CODE} break-all`}>{EXPLORER_URL.replace("https://", "")}</code>],
     [
       "Trusted registry",
-      <span key="a" className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        {anchor ? <Hash value={checksum(anchor)} label="the trusted ReportAnchor" head={10} tail={8} /> : <span className="text-[14px] text-muted">{ANCHOR_NOT_DEPLOYED}</span>}
+      <span key="a" className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+        {anchor ? <Hash value={checksum(anchor)} label="the trusted ReportAnchor" head={10} tail={8} /> : <span className="text-muted">{ANCHOR_NOT_DEPLOYED}</span>}
         <TrustChip trust={trust} />
       </span>,
     ],
   ];
   return (
-    <div className="grid grid-cols-1 gap-6" data-testid="evidence-page">
-      <PageHead label="Learn · Evidence" title="What is real." muted="What is a sample." art={<StillWeave name="evidence" className="size-full" />}>
+    <div className="grid grid-cols-1 gap-8" data-testid="evidence-page">
+      <PageHead title="What is real." muted="What is a sample.">
         Every claim on this page can be reproduced with a read-only call to QIE mainnet. What has not been done yet says so.
       </PageHead>
 
@@ -92,29 +110,29 @@ export default function Evidence() {
         {NO_GATEWAY} Imported instructions are labelled sample or uploaded. A gateway source is refused unless a real gateway record id comes with it, and there is none.
       </Notice>
 
-      <section aria-labelledby="ev-status" className="grid grid-cols-1 gap-5 pt-4">
-        <SectionRule n={1} id="ev-status" title="Measured, and still to do" aside="as of 26 Nov 2026" />
+      <section aria-labelledby="ev-status" className={SECTION}>
+        <SectionRule id="ev-status" title="Measured, and still to do" aside="As of 26 Nov 2026" />
         <ul className={`${CARD} overflow-hidden`}>
           {ITEMS(anchor).map((item) => (
-            <li key={item.title} className="grid grid-cols-1 gap-x-8 gap-y-2 border-t border-line p-5 first:border-t-0 sm:px-7 md:grid-cols-[9.5rem_minmax(0,1fr)]">
+            <li key={item.title} className="grid grid-cols-1 gap-x-8 gap-y-3 border-t border-rule p-6 first:border-t-0 sm:px-8 md:grid-cols-[10rem_minmax(0,1fr)]">
               <div>
-                <DotChip dot={STATE_DOT[item.state]} className={item.state === "gated" ? "text-muted" : "text-bone"}>
+                <DotChip dot={STATE_DOT[item.state]} className={item.state === "gated" ? "text-muted" : item.state === "rehearsed" ? "text-hint" : "text-bone"}>
                   {STATE_WORD[item.state]}
                 </DotChip>
               </div>
-              <div className="grid grid-cols-1 gap-1.5">
-                <h3 className="text-[16px] leading-snug font-medium tracking-[-0.01em] text-bone">{item.title}</h3>
-                <p className="max-w-3xl text-[14px] leading-relaxed text-muted">{item.text}</p>
+              <div className="grid grid-cols-1 gap-2">
+                <h3 className="text-base leading-snug font-bold tracking-tight text-bone">{item.title}</h3>
+                <p className="max-w-3xl text-[15px] leading-relaxed text-muted">{item.text}</p>
               </div>
             </li>
           ))}
         </ul>
       </section>
 
-      <section aria-labelledby="ev-prov" className="grid grid-cols-1 gap-5 pt-6">
-        <SectionRule n={2} id="ev-prov" title="Where each field comes from" />
+      <section aria-labelledby="ev-prov" className={SECTION}>
+        <SectionRule id="ev-prov" title="Where each field comes from" />
         <div className={`${CARD} overflow-hidden`} role="table" aria-label="Field provenance">
-          <div role="row" className="hidden grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_8rem] gap-x-8 border-b border-line px-7 py-3 md:grid">
+          <div role="row" className="hidden grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_8rem] gap-x-8 border-b border-rule px-8 py-4 md:grid">
             {["Field", "Comes from", "Label"].map((h) => (
               <span key={h} role="columnheader" className={MICRO}>
                 {h}
@@ -122,11 +140,11 @@ export default function Evidence() {
             ))}
           </div>
           {PROVENANCE.map((row) => (
-            <div key={row.field} role="row" className="grid grid-cols-1 gap-x-8 gap-y-2 border-t border-line p-5 first:border-t-0 sm:px-7 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_8rem] md:items-center md:first:border-t md:[&:nth-child(2)]:border-t-0">
-              <span role="cell" className="text-[14.5px] leading-snug text-bone">
+            <div key={row.field} role="row" className="grid grid-cols-1 gap-x-8 gap-y-2 border-t border-rule p-6 first:border-t-0 sm:px-8 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_8rem] md:items-center md:first:border-t md:[&:nth-child(2)]:border-t-0">
+              <span role="cell" className="text-[15px] leading-snug text-bone">
                 {row.field}
               </span>
-              <span role="cell" className="text-[14px] leading-snug text-muted">
+              <span role="cell" className="text-[15px] leading-snug text-muted">
                 {row.from}
               </span>
               <span role="cell">
@@ -137,13 +155,13 @@ export default function Evidence() {
         </div>
       </section>
 
-      <section aria-labelledby="ev-pinned" className="grid grid-cols-1 gap-5 pt-6">
-        <SectionRule n={3} id="ev-pinned" title="Pinned constants" aside="the spec's, not readings" />
-        <dl className={`${CARD} grid grid-cols-1 gap-x-10 px-5 py-2 sm:px-7 lg:grid-cols-2`}>
+      <section aria-labelledby="ev-pinned" className={SECTION}>
+        <SectionRule id="ev-pinned" title="Pinned constants" aside="The spec's, not readings" />
+        <dl className={`${CARD} grid grid-cols-1 gap-x-12 px-6 py-2 sm:px-8 lg:grid-cols-2`}>
           {pinned.map(([k, v]) => (
-            <div key={k} className="grid grid-cols-[8.5rem_minmax(0,1fr)] items-center gap-x-4 border-t border-line py-3 first:border-t-0 lg:[&:nth-child(2)]:border-t-0">
+            <div key={k} className="flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-rule py-3 first:border-t-0 lg:[&:nth-child(2)]:border-t-0">
               <dt className={MICRO}>{k}</dt>
-              <dd className="min-w-0 text-bone">{v}</dd>
+              <dd className="flex min-w-0 justify-end text-right text-[15px] text-bone">{v}</dd>
             </div>
           ))}
         </dl>

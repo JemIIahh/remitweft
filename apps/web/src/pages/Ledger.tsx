@@ -36,7 +36,7 @@ export default function Ledger() {
   const [params] = useSearchParams();
   if (PreviewLedger && params.get("preview") === "fake") {
     return (
-      <Suspense fallback={<Skeleton className="h-64 rounded-2xl" />}>
+      <Suspense fallback={<Skeleton className="h-64 rounded-3xl" />}>
         <PreviewLedger query={params.toString()} />
       </Suspense>
     );

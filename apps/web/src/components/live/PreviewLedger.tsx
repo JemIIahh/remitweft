@@ -235,12 +235,12 @@ export default function PreviewLedger({ query }: { query: string }) {
     <LiveLedger
       workspace={drawn}
       banner={
-        <p role="note" data-testid="preview-banner" className="flex flex-wrap items-start gap-3 rounded-xl border border-hint/45 bg-hint/[0.07] px-4 py-3 text-[13.5px] leading-relaxed text-bone">
-          <span className="mt-[1px] inline-flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] tracking-[0.14em] whitespace-nowrap text-hint uppercase">
+        <p role="note" data-testid="preview-banner" className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border border-dashed border-hint/60 bg-black/30 px-4 py-3 text-sm leading-relaxed text-muted sm:px-6">
+          <span className="inline-flex shrink-0 items-center gap-2 text-[11px] leading-none font-bold tracking-[0.12em] whitespace-nowrap text-hint uppercase">
             <span aria-hidden="true" className="size-1.5 rounded-full bg-hint" />
             Dev preview
           </span>
-          <span className="min-w-0 flex-1">A fake wallet and a fake chain, for looking at this page's states. Nothing here is on QIE, and this mode does not exist in a build.</span>
+          <span className="min-w-0 flex-1 basis-80">A fake wallet and a fake chain, for looking at this page's states. Nothing here is on QIE, and this mode does not exist in a build.</span>
           <span className="flex shrink-0 flex-wrap gap-2 max-sm:w-full">
             {(
               [
@@ -250,7 +250,7 @@ export default function PreviewLedger({ query }: { query: string }) {
                 ["preview-quiet-network", "Network, quietly", () => controls.switchNetwork(true)],
               ] as const
             ).map(([id, label, run]) => (
-              <button key={id} type="button" data-testid={id} onClick={run} className="rounded-full border border-hint/45 px-2.5 py-1 font-mono text-[10px] tracking-[0.12em] text-hint uppercase hover:border-hint">
+              <button key={id} type="button" data-testid={id} onClick={run} className="inline-flex min-h-8 items-center rounded-full border border-hint/50 px-3 text-xs font-medium text-hint transition-colors hover:border-hint motion-reduce:transition-none">
                 {label}
               </button>
             ))}

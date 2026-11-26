@@ -4,7 +4,7 @@ import type { Hex32 } from "@remitweft/core";
 import type { AllocateResult, LedgerView, ScenarioId, Session, SessionInfo, TamperKind, VerifyReport } from "../engine";
 import { demoSigner } from "../wallet/signer";
 import { STEPS } from "../judge/steps";
-import { artNow, prefersReducedMotion } from "../components/WeaveCanvas";
+import { nowSeconds, prefersReducedMotion } from "../lib/motion";
 import { chainFileOf, pairSavedNote, type PairFile } from "../lib/reportFile";
 
 export type DrawerTarget =
@@ -187,7 +187,7 @@ export function useLedger({ guided }: { guided: boolean }) {
   const markChanged = useCallback(() => setVerify({ phase: "idle" }), []);
 
   const doFlash = useCallback((invoiceKey: string, eventKey: string, kind: Flash["kind"]) => {
-    setFlash({ invoiceKey, eventKey, kind, n: ++flashN.current, at: artNow() });
+    setFlash({ invoiceKey, eventKey, kind, n: ++flashN.current, at: nowSeconds() });
   }, []);
 
   /** Commit a signed allocation from the dialog. */

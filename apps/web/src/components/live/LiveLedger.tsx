@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import type { ImportResult, VerifyReport } from "../../engine";
 import { TRUST_MEANING } from "../../lib/anchor";
 import { checksum, explorerTx, plural } from "../../lib/format";
-import { prefersReducedMotion } from "../WeaveCanvas";
+import { prefersReducedMotion } from "../../lib/motion";
 import type { AllocatePreset, DrawerTarget } from "../../state/useLedger";
 import type { Gate, Outcome, PayerBinding, Workspace, WorkspaceState } from "../../workspace/api";
 import { AllocateDialog, type AllocateOutcome, type LiveAllocate } from "../AllocateDialog";
@@ -11,9 +11,8 @@ import { BoardLegend, LedgerBoard } from "../board/LedgerBoard";
 import { EvidenceDrawer } from "../EvidenceDrawer";
 import { ImportCard, InvoiceCard, StatBlocks, TransferList } from "../ledger/cards";
 import { useImportHandler, useShell, useShellAnchor, useShellMode } from "../shell/ShellContext";
-import { StillWeave } from "../StillWeave";
 import { TrustChip } from "../TrustChip";
-import { CARD, CodePill, DotChip, EmptyState, FIELD, Hash, Icon, MICRO, Micro, Notice, PRIMARY, PRIMARY_SM, PageHead, SECONDARY_SM, SectionRule, Skeleton, type IconName } from "../ui";
+import { CARD, CARD_HEAVY, CARD_SOLID, CodePill, DotChip, EmptyState, FIELD, Hash, INNER, Icon, MICRO, Micro, Notice, PANEL_TITLE, PRIMARY, PRIMARY_SM, PageHead, SECONDARY, SECONDARY_SM, SectionRule, Skeleton, type IconName } from "../ui";
 import { CliCard, VerifyChecks, type VerifyState } from "../VerifyChecks";
 import { AnchorDialog, BindDialog, PayDialog } from "./dialogs";
 import { sheetWallet } from "./useSheet";
@@ -23,10 +22,12 @@ import { CONFIRM_REGISTRY_ID, ConfirmRegistry, DraftNotes, SavedTransfers, regis
 
 // ---- Small parts -------------------------------------------------------------------------------
 
-const BINDING_DOT: Record<PayerBinding, string> = { unknown: "bg-current opacity-35", unbound: "bg-hint", "bound-here": "bg-chain", "bound-elsewhere": "bg-bad" };
+const BINDING_DOT: Record<PayerBinding, string> = { unknown: "bg-current opacity-40", unbound: "bg-hint", "bound-here": "bg-chain", "bound-elsewhere": "bg-bad" };
 const BINDING_INK: Record<PayerBinding, string> = { unknown: "text-muted", unbound: "text-hint", "bound-here": "text-bone", "bound-elsewhere": "text-bad" };
 
-/** A button that says why it is closed: the gate's own sentence sits under it. */
+/** A fact as a row of an inner panel: its label at the left, its value at the right. */
+const ROW = "flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-rule py-3 first:border-t-0";
+
 /** A control with, when it is closed, the reason under it. `reason` replaces the gate's sentence where the page already says it in full. */
 function Gated({ gate, children, reason, className = "" }: { gate: Gate; children: ReactNode; reason?: ReactNode; className?: string }) {
   return (
@@ -34,7 +35,7 @@ function Gated({ gate, children, reason, className = "" }: { gate: Gate; childre
       {children}
       {gate.ok ? null : (
         <p data-testid="gate-reason" data-code={gate.code} className="flex max-w-md items-start gap-2 text-[13px] leading-relaxed text-muted">
-          <Icon name="alert" size={13} className="mt-[3px] text-hint" />
+          <Icon name="alert" size={14} className="mt-[2px] text-hint" />
           <span>{reason ?? gate.plain}</span>
         </p>
       )}
@@ -55,12 +56,12 @@ function showDisplaced() {
 /** The strip that says, wherever the live ledger is shown, that what is sent from here is real. */
 function MainnetBanner() {
   return (
-    <p role="note" data-testid="mainnet-banner" className="flex items-start gap-3 rounded-xl border border-line bg-raised/60 px-4 py-3 text-[13.5px] leading-relaxed text-bone/90">
-      <span className="mt-[1px] inline-flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] tracking-[0.14em] whitespace-nowrap text-chain uppercase">
+    <p role="note" data-testid="mainnet-banner" className={`${INNER} flex flex-col items-start gap-x-4 gap-y-2 px-4 py-3 text-sm leading-relaxed text-muted sm:flex-row sm:items-center sm:px-6`}>
+      <span className={`${MICRO} inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-bone!`}>
         <span aria-hidden="true" className="size-1.5 rounded-full bg-chain" />
         QIE mainnet
       </span>
-      <span>Chain 1990. Payments, bindings and anchors you send from here are real transactions, and payments move real QUSDC. Invoices are imported instructions, never gateway records.</span>
+      <span className="min-w-0 flex-1">Chain 1990. Payments, bindings and anchors you send from here are real transactions, and payments move real QUSDC. Invoices are imported instructions, never gateway records.</span>
     </p>
   );
 }
@@ -69,10 +70,9 @@ function MainnetBanner() {
 
 function WalletGate({ state, onConnect, compact }: { state: WorkspaceState; onConnect(): void; compact: boolean }) {
   const w = state.wallet;
-  const art = compact ? undefined : <StillWeave name="empty" className="pointer-events-none absolute inset-y-0 right-0 -z-10 hidden w-80 opacity-60 md:block" />;
   if (w.status === "connecting") {
     return (
-      <div data-testid="ledger-connecting" className={`${CARD} flex items-center gap-4 p-6`} role="status">
+      <div data-testid="ledger-connecting" className={`${CARD} flex items-center gap-4 p-6 sm:p-8`} role="status">
         <Skeleton className="size-10 rounded-full" />
         <p className="text-[15px] text-bone">Waiting for {w.providerName ?? "the wallet"}…</p>
       </div>
@@ -83,7 +83,6 @@ function WalletGate({ state, onConnect, compact }: { state: WorkspaceState; onCo
       <EmptyState
         testId="ledger-no-wallet"
         title="No wallet in this browser."
-        art={art}
         action={
           <Link to="/app/demo" className={PRIMARY_SM}>
             Open the demo
@@ -99,10 +98,9 @@ function WalletGate({ state, onConnect, compact }: { state: WorkspaceState; onCo
       <EmptyState
         testId="ledger-disconnected"
         title={compact ? "The wallet is not connected." : "Connect a wallet to open your ledger."}
-        art={art}
         action={
           <button type="button" className={PRIMARY_SM} onClick={onConnect} data-testid="connect">
-            <Icon name="wallet" size={13} />
+            <Icon name="wallet" size={14} />
             Connect {w.providerName ?? "wallet"}
           </button>
         }
@@ -113,9 +111,9 @@ function WalletGate({ state, onConnect, compact }: { state: WorkspaceState; onCo
   }
   if (w.status === "error") {
     return (
-      <div role="alert" data-testid="ledger-wallet-error" className="grid grid-cols-1 gap-4 rounded-2xl border border-bad/45 bg-bad/[0.06] p-5 sm:flex sm:items-center sm:justify-between sm:gap-6">
-        <p className="flex min-w-0 gap-3 text-[14.5px] leading-relaxed text-bone wrap-anywhere">
-          <Icon name="alert" size={16} className="mt-[3px] text-bad" />
+      <div role="alert" data-testid="ledger-wallet-error" className="grid grid-cols-1 gap-4 rounded-3xl border border-bad/55 bg-black/40 p-6 sm:flex sm:items-center sm:justify-between sm:gap-6 sm:p-8">
+        <p className="flex min-w-0 gap-3 text-[15px] leading-relaxed text-bone wrap-anywhere">
+          <Icon name="alert" size={16} className="mt-1 text-bad" />
           <span>
             {w.plain} <CodePill>{w.code}</CodePill>
           </span>
@@ -128,13 +126,13 @@ function WalletGate({ state, onConnect, compact }: { state: WorkspaceState; onCo
   }
   if (!w.chainOk) {
     return (
-      <div data-testid="ledger-wrong-network" className="grid grid-cols-1 gap-4 rounded-2xl border border-hint/45 bg-hint/[0.06] p-6 sm:flex sm:items-center sm:justify-between sm:gap-8">
-        <div className="grid grid-cols-1 gap-1.5">
-          <p className="flex items-center gap-2.5 text-lg leading-snug font-medium tracking-[-0.02em] text-bone">
-            <Icon name="alert" size={17} className="text-hint" />
+      <div data-testid="ledger-wrong-network" className="grid grid-cols-1 gap-6 rounded-3xl border border-hint/55 bg-black/40 p-6 sm:flex sm:items-center sm:justify-between sm:gap-8 sm:p-8">
+        <div className="grid grid-cols-1 gap-2">
+          <p className={`${PANEL_TITLE} flex items-center gap-3`}>
+            <Icon name="alert" size={18} className="text-hint" />
             Wrong network.
           </p>
-          <p className="max-w-xl text-[14.5px] leading-relaxed text-muted">{w.plain ?? `Your wallet is on chain ${w.chainId ?? "another"}. A RemitWeft ledger lives on QIE Mainnet, chain 1990.`}</p>
+          <p className="max-w-xl text-[15px] leading-relaxed text-muted">{w.plain ?? `Your wallet is on chain ${w.chainId ?? "another"}. A RemitWeft ledger lives on QIE Mainnet, chain 1990.`}</p>
         </div>
         <button type="button" className={`${PRIMARY_SM} shrink-0`} onClick={onConnect} data-testid="switch-network">
           Switch to QIE Mainnet
@@ -160,39 +158,38 @@ function CreateLedger({ state, onCreate }: { state: WorkspaceState; onCreate(set
   const trusted = state.trustedAnchor;
   const gate = state.gates.createLedger;
   return (
-    <section aria-labelledby="create-title" data-testid="create-ledger" className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]">
-      <div className={`${CARD} grid grid-cols-1 gap-6 p-6 sm:p-7`}>
-        <div className="grid grid-cols-1 gap-2">
-          <Micro marker>New ledger</Micro>
-          <h2 id="create-title" className="text-[1.6rem] leading-[1.08] font-semibold tracking-[-0.03em] text-bone">
+    <section aria-labelledby="create-title" data-testid="create-ledger" className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
+      <div className={`${CARD_HEAVY} grid grid-cols-1 gap-6 p-6 sm:p-8`}>
+        <div className="grid grid-cols-1 gap-3">
+          <h2 id="create-title" className="text-2xl leading-[1.1] font-bold tracking-tight text-bone">
             Create your ledger
           </h2>
-          <p className="max-w-xl text-[14.5px] leading-relaxed text-muted">It is kept in this browser. Creating it sends nothing: its id is worked out from your address and a random salt.</p>
+          <p className="max-w-xl text-[15px] leading-relaxed text-muted">It is kept in this browser. Creating it sends nothing: its id is worked out from your address and a random salt.</p>
         </div>
-        <dl className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2">
-          <div className="grid grid-cols-1 gap-1.5">
+        <dl className={`${INNER} px-6 py-2`}>
+          <div className={ROW}>
             <dt className={MICRO}>Owner, the only one who can anchor</dt>
-            <dd>{account ? <Hash value={checksum(account)} label="your address" /> : <span className="text-muted">Connect a wallet</span>}</dd>
+            <dd className="flex justify-end">{account ? <Hash value={checksum(account)} label="your address" /> : <span className="text-[15px] text-muted">Connect a wallet</span>}</dd>
           </div>
-          <div className="grid grid-cols-1 gap-1.5">
+          <div className={ROW}>
             <dt className={MICRO}>Paying wallet and signer</dt>
-            <dd className="text-[14px] text-bone">{more ? "As listed below" : "The same wallet, unless you say otherwise"}</dd>
+            <dd className="text-right text-[15px] text-bone">{more ? "As listed below" : "The same wallet, unless you say otherwise"}</dd>
           </div>
         </dl>
         <div>
-          <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="inline-flex min-h-9 items-center gap-2 font-mono text-[10.5px] tracking-[0.12em] text-muted uppercase transition-colors hover:text-bone motion-reduce:transition-none">
-            <Icon name={more ? "dash" : "plus"} size={12} />
+          <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="inline-flex min-h-10 items-center gap-2 text-sm font-medium text-muted transition-colors hover:text-bone motion-reduce:transition-none">
+            <Icon name={more ? "dash" : "plus"} size={14} />
             Other paying wallets or signers
           </button>
           {more ? (
-            <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <label className="grid grid-cols-1 gap-2">
                 <span className={MICRO}>Paying wallets, one a line</span>
-                <textarea value={payers} onChange={(e) => setPayers(e.target.value)} rows={3} spellCheck={false} placeholder={account || "0x…"} className={`${FIELD} py-2.5 font-mono text-[12.5px]`} />
+                <textarea value={payers} onChange={(e) => setPayers(e.target.value)} rows={3} spellCheck={false} placeholder={account || "0x…"} className={`${FIELD} py-3 font-mono text-[13px]`} />
               </label>
               <label className="grid grid-cols-1 gap-2">
                 <span className={MICRO}>Signers, one a line</span>
-                <textarea value={signers} onChange={(e) => setSigners(e.target.value)} rows={3} spellCheck={false} placeholder={account || "0x…"} className={`${FIELD} py-2.5 font-mono text-[12.5px]`} />
+                <textarea value={signers} onChange={(e) => setSigners(e.target.value)} rows={3} spellCheck={false} placeholder={account || "0x…"} className={`${FIELD} py-3 font-mono text-[13px]`} />
               </label>
             </div>
           ) : null}
@@ -200,7 +197,7 @@ function CreateLedger({ state, onCreate }: { state: WorkspaceState; onCreate(set
         <Gated gate={gate}>
           <button
             type="button"
-            className={PRIMARY}
+            className={`${PRIMARY} w-full sm:w-auto`}
             disabled={!gate.ok}
             data-testid="create"
             onClick={() => onCreate({ ...(lines(payers).length > 0 ? { payers: lines(payers) } : {}), ...(lines(signers).length > 0 ? { signers: lines(signers) } : {}), ...(verifier.trim() ? { verifier: verifier.trim() } : {}) })}
@@ -210,17 +207,17 @@ function CreateLedger({ state, onCreate }: { state: WorkspaceState; onCreate(set
         </Gated>
       </div>
 
-      <div className={`${CARD} grid grid-cols-1 content-start gap-4 p-6`} data-testid="trusted-registry">
-        <Micro marker>Trusted registry</Micro>
+      <div className={`${CARD} grid grid-cols-1 content-start justify-items-start gap-4 p-6`} data-testid="trusted-registry">
+        <h2 className={PANEL_TITLE}>Trusted registry</h2>
         <TrustChip trust={trusted.trust} />
         {trusted.address ? <Hash value={checksum(trusted.address)} label="the ReportAnchor contract" /> : null}
-        <p className="text-[14px] leading-relaxed text-bone/90 wrap-anywhere">{trusted.plain}</p>
-        <p className="text-[13px] leading-relaxed text-muted">{TRUST_MEANING[trusted.trust]}</p>
+        <p className="text-sm leading-relaxed text-bone wrap-anywhere">{trusted.plain}</p>
+        <p className="text-sm leading-relaxed text-muted">{TRUST_MEANING[trusted.trust]}</p>
         {trusted.canSupplyManually ? (
-          <label className="grid grid-cols-1 gap-2 border-t border-line pt-4">
+          <label className="grid w-full grid-cols-1 gap-2 border-t border-rule pt-4">
             <span className={MICRO}>A ReportAnchor address, if you have one</span>
-            <input value={verifier} onChange={(e) => setVerifier(e.target.value)} spellCheck={false} placeholder="0x…" data-testid="manual-anchor" className={`${FIELD} font-mono text-[12.5px]`} />
-            <span className="text-[12.5px] leading-relaxed text-muted">The ledger is then flagged "supplied by you". It can be left empty and set later.</span>
+            <input value={verifier} onChange={(e) => setVerifier(e.target.value)} spellCheck={false} placeholder="0x…" data-testid="manual-anchor" className={`${FIELD} font-mono text-[13px]`} />
+            <span className="text-[13px] leading-relaxed text-muted">The ledger is then flagged "supplied by you". It can be left empty and set later.</span>
           </label>
         ) : null}
       </div>
@@ -228,7 +225,7 @@ function CreateLedger({ state, onCreate }: { state: WorkspaceState; onCreate(set
   );
 }
 
-// ---- The one light card ------------------------------------------------------------------------
+// ---- The one heavy card ------------------------------------------------------------------------
 
 const ACTION_ICON: Record<NextAction, IconName> = {
   "confirm-registry": "question",
@@ -258,7 +255,7 @@ function NextCard({ state, busy, onAct }: { state: WorkspaceState; busy: boolean
   if (anchored) {
     facts.push([
       "Anchored",
-      <a key="a" href={explorerTx(anchored.txHash)} target="_blank" rel="noreferrer" className="underline decoration-ink/30 underline-offset-4 hover:decoration-ink">
+      <a key="a" href={explorerTx(anchored.txHash)} target="_blank" rel="noreferrer" className="underline decoration-white/30 underline-offset-4 hover:decoration-white">
         block {anchored.blockNumber.toLocaleString("en-US")}
       </a>,
     ]);
@@ -269,43 +266,44 @@ function NextCard({ state, busy, onAct }: { state: WorkspaceState; busy: boolean
       data-step={step.id}
       data-tone={step.tone}
       aria-labelledby="next-head"
-      className="on-paper flex min-h-[22rem] flex-col rounded-2xl bg-paper p-6 pb-4 text-ink sm:p-7 sm:pb-5 xl:sticky xl:top-20 xl:self-start"
+      className={`${CARD_HEAVY} flex min-h-[24rem] flex-col p-6 sm:p-8 xl:sticky xl:top-28 xl:self-start`}
     >
-      <Micro marker>Next</Micro>
-      <div key={step.id + step.head} className="rise mt-7 grid grid-cols-1 gap-3">
-        <h2 id="next-head" className="text-[1.95rem] leading-[1.04] font-semibold tracking-[-0.04em] text-balance">
+      <Micro>Next</Micro>
+      <div key={step.id + step.head} className="rise mt-6 grid grid-cols-1 gap-3">
+        <h2 id="next-head" className="text-[1.75rem] leading-[1.1] font-bold tracking-tight text-balance text-bone">
           {step.head}
         </h2>
-        <p className="text-[15px] leading-relaxed text-ink/75 wrap-anywhere">
+        <p className="text-[15px] leading-relaxed text-muted wrap-anywhere">
           {step.body} {step.code ? <CodePill>{step.code}</CodePill> : null}
         </p>
       </div>
-      {step.action ? (
-        <div className="grid grid-cols-1 justify-items-start gap-2.5 pt-7">
-          <button type="button" data-testid="next-cta" className={PRIMARY} disabled={busy || !step.gate.ok} onClick={() => step.action && onAct(step.action.kind)}>
-            <Icon name={ACTION_ICON[step.action.kind]} size={13} />
-            {step.action.label}
-          </button>
-          {step.gate.ok ? null : (
-            <p data-testid="next-gate" className="flex items-start gap-2 text-[13px] leading-relaxed text-ink/70">
-              <Icon name="alert" size={13} className="mt-[3px] text-hint" />
-              {step.gate.plain}
-            </p>
-          )}
-        </div>
-      ) : null}
       {facts.length > 0 ? (
-        <dl data-testid="next-facts" className="mt-7 grid grid-cols-1 border-t border-ink/15">
+        <dl data-testid="next-facts" className={`${INNER} mt-6 px-4 py-1`}>
           {facts.map(([k, v]) => (
-            <div key={k} className="grid min-h-11 grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-x-3 border-b border-ink/15 py-1.5 last:border-b-0">
+            <div key={k} className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-rule py-2 first:border-t-0">
               <dt className={MICRO}>{k}</dt>
-              <dd className="min-w-0 text-[14px] text-ink">{v}</dd>
+              <dd className="flex min-w-0 justify-end text-sm text-bone">{v}</dd>
             </div>
           ))}
         </dl>
       ) : null}
-      <div aria-hidden="true" className="min-h-6 flex-1" />
-      <p className="border-t border-ink/15 pt-4 font-mono text-[10.5px] leading-relaxed tracking-[0.12em] text-ink/55 uppercase">Kept in this browser · nothing is sent unless you ask</p>
+      {step.action ? (
+        <div className="mt-auto grid grid-cols-1 gap-3 pt-8">
+          <button type="button" data-testid="next-cta" className={`${PRIMARY} w-full`} disabled={busy || !step.gate.ok} onClick={() => step.action && onAct(step.action.kind)}>
+            <Icon name={ACTION_ICON[step.action.kind]} size={14} />
+            {step.action.label}
+          </button>
+          {step.gate.ok ? null : (
+            <p data-testid="next-gate" className="flex items-start gap-2 text-[13px] leading-relaxed text-muted">
+              <Icon name="alert" size={14} className="mt-[2px] text-hint" />
+              {step.gate.plain}
+            </p>
+          )}
+        </div>
+      ) : (
+        <div aria-hidden="true" className="min-h-6 flex-1" />
+      )}
+      <p className="mt-6 border-t border-rule pt-4 text-[13px] leading-relaxed text-muted">Kept in this browser. Nothing is sent unless you ask.</p>
     </section>
   );
 }
@@ -320,20 +318,20 @@ function PayerPanel({ state, busy, onRead, onBind }: { state: WorkspaceState; bu
   return (
     <div className={`${CARD} overflow-hidden`} data-testid="payer-panel">
       {ledger.verifier ? null : (
-        <p className="border-b border-line px-5 py-4 text-[14px] leading-relaxed text-muted sm:px-7">Binding is written on the ReportAnchor contract. None is set for this ledger, so binding is off, and so is building a report that names it.</p>
+        <p className="border-b border-white/10 px-6 py-4 text-sm leading-relaxed text-muted sm:px-8">Binding is written on the ReportAnchor contract. None is set for this ledger, so binding is off, and so is building a report that names it.</p>
       )}
       <ul>
         {ledger.payers.map((payer) => {
           const binding = state.payerBindings[payer] ?? "unknown";
           const mine = account === payer;
           return (
-            <li key={payer} data-testid="payer" data-binding={binding} className="grid grid-cols-1 items-center gap-x-6 gap-y-3 border-t border-line p-5 first:border-t-0 sm:px-7 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto]">
-              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+            <li key={payer} data-testid="payer" data-binding={binding} className="grid grid-cols-1 items-center gap-x-6 gap-y-3 border-t border-white/10 p-6 first:border-t-0 sm:px-8 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto]">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
                 <Hash value={checksum(payer)} label="the paying wallet" />
-                {mine ? <span className="font-mono text-[10px] tracking-[0.12em] text-muted uppercase">Connected</span> : null}
+                {mine ? <span className="text-xs font-medium text-muted">Connected</span> : null}
               </div>
-              <div className="grid grid-cols-1 gap-1.5">
-                <DotChip dot={BINDING_DOT[binding]} className={`w-fit ${BINDING_INK[binding]}`}>
+              <div className="grid grid-cols-1 justify-items-start gap-2">
+                <DotChip dot={BINDING_DOT[binding]} className={BINDING_INK[binding]}>
                   {BINDING_WORD[binding]}
                 </DotChip>
                 <p className="text-[13px] leading-snug text-muted">
@@ -352,14 +350,14 @@ function PayerPanel({ state, busy, onRead, onBind }: { state: WorkspaceState; bu
                     Bind this wallet
                   </button>
                 ) : null}
-                {binding === "unbound" && !mine ? <span className="max-w-[14rem] text-[12.5px] leading-snug text-muted md:text-right">Connect this wallet to bind it. No one else can.</span> : null}
+                {binding === "unbound" && !mine ? <span className="max-w-[14rem] text-[13px] leading-snug text-muted md:text-right">Connect this wallet to bind it. No one else can.</span> : null}
               </div>
             </li>
           );
         })}
       </ul>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3.5 sm:px-7">
-        <p className="text-[13px] text-muted">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-t border-rule px-6 py-4 sm:px-8">
+        <p className="text-sm text-muted">
           {state.bindingsRead ? (
             <>
               Read from QIE{state.bindingsRead.atBlock !== null ? <> at block {state.bindingsRead.atBlock.toLocaleString("en-US")}</> : null}.
@@ -395,7 +393,7 @@ function AddTransfer({ gate, busy, onAdd, inputRef }: { gate: Gate; busy: boolea
   return (
     <form
       data-testid="add-transfer"
-      className={`${CARD} grid grid-cols-1 gap-3 p-5 sm:p-6`}
+      className={`${CARD} grid grid-cols-1 gap-3 p-6 sm:p-8`}
       onSubmit={(e) => {
         e.preventDefault();
         if (gate.ok && text.trim() && !busy) void add();
@@ -414,16 +412,16 @@ function AddTransfer({ gate, busy, onAdd, inputRef }: { gate: Gate; busy: boolea
           autoComplete="off"
           placeholder="0x transaction hash, or a link to it in the explorer"
           aria-invalid={error !== null}
-          className={`${FIELD} min-w-0 flex-1 basis-72 font-mono text-[12.5px]`}
+          className={`${FIELD} min-w-0 flex-1 basis-72 font-mono text-[13px]`}
         />
-        <button type="submit" className={PRIMARY_SM + " min-h-11!"} disabled={!gate.ok || busy || text.trim() === ""} data-testid="add-transfer-go">
+        <button type="submit" className={PRIMARY} disabled={!gate.ok || busy || text.trim() === ""} data-testid="add-transfer-go">
           Read it from QIE
         </button>
       </div>
       {gate.ok ? <p className="text-[13px] text-muted">It is read from the chain by its hash. Nothing about a transfer is ever typed in.</p> : null}
       {gate.ok ? null : (
         <p className="flex items-start gap-2 text-[13px] leading-relaxed text-muted">
-          <Icon name="alert" size={13} className="mt-[3px] text-hint" />
+          <Icon name="alert" size={14} className="mt-[2px] text-hint" />
           {gate.plain}
         </p>
       )}
@@ -434,7 +432,7 @@ function AddTransfer({ gate, busy, onAdd, inputRef }: { gate: Gate; busy: boolea
           </Notice>
         </div>
       ) : null}
-      {note ? <p className="text-[13.5px] text-bone">{note}</p> : null}
+      {note ? <p className="text-sm text-bone">{note}</p> : null}
     </form>
   );
 }
@@ -448,7 +446,7 @@ function ReportPanel({ state, busy, onBuild, onAnchor, onDownload }: { state: Wo
     !gates.buildReport.ok && gates.buildReport.code === "allocation_displaced" && uncounted > 0 ? (
       <>
         {uncounted === 1 ? "A signature no longer counts" : `${uncounted} signatures no longer count`}, so no report can be built.{" "}
-        <button type="button" onClick={showDisplaced} data-testid="show-displaced" className="text-bone underline decoration-bone/40 underline-offset-4 transition-colors hover:decoration-bone motion-reduce:transition-none">
+        <button type="button" onClick={showDisplaced} data-testid="show-displaced" className="text-bone underline decoration-white/40 underline-offset-4 transition-colors hover:decoration-white motion-reduce:transition-none">
           Withdraw {uncounted === 1 ? "it" : "them"} first
         </button>
         .
@@ -459,10 +457,10 @@ function ReportPanel({ state, busy, onBuild, onAnchor, onDownload }: { state: Wo
   // An anchor writes a built report's hash: the workspace keeps its gate closed (`not_built`) until there is one.
   const anchorGate = gates.anchor;
   return (
-    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]" data-testid="report-panel">
-      <div className={`${CARD} grid grid-cols-1 gap-5 p-5 sm:p-7`}>
+    <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]" data-testid="report-panel">
+      <div className={`${CARD} grid grid-cols-1 gap-6 p-6 sm:p-8`}>
         {draft ? (
-          <dl className="grid grid-cols-1" data-testid="report-draft">
+          <dl className={`${INNER} px-6 py-2`} data-testid="report-draft">
             {(
               [
                 ["Position", <span key="p" className="num">{draft.seq}</span>],
@@ -471,24 +469,27 @@ function ReportPanel({ state, busy, onBuild, onAnchor, onDownload }: { state: Wo
                 ["Covers", <span key="c">{`${plural(draft.invoices, "invoice")}, ${plural(draft.transfers, "transfer")}`}</span>],
               ] as Array<[string, ReactNode]>
             ).map(([k, v]) => (
-              <div key={k} className="grid min-h-12 grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-4 border-t border-line py-2 first:border-t-0">
+              <div key={k} className={ROW}>
                 <dt className={MICRO}>{k}</dt>
-                <dd className="min-w-0 text-[14px] text-bone">{v}</dd>
+                <dd className="flex min-w-0 justify-end text-right text-[15px] text-bone">{v}</dd>
               </div>
             ))}
           </dl>
         ) : (
-          <p className="text-[14.5px] leading-relaxed text-muted">No report is built. Building freezes the ledger as it stands and reads its next position from the chain. Any change after that clears it.</p>
+          <p className="text-[15px] leading-relaxed text-muted">No report is built. Building freezes the ledger as it stands and reads its next position from the chain. Any change after that clears it.</p>
         )}
         {anchoring.records.length > 0 ? (
-          <div className="grid grid-cols-1 gap-2.5 border-t border-line pt-5">
+          <div className="grid grid-cols-1 gap-3">
             <p className={MICRO}>Anchored from this browser</p>
             <ul className="grid grid-cols-1 gap-2">
               {anchoring.records.map((r) => (
-                <li key={r.txHash} data-testid="anchor-record" className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-chain/35 bg-chain/[0.05] px-3.5 py-2.5 text-[13.5px] text-bone">
-                  <span className="font-mono text-[10.5px] tracking-[0.12em] text-chain uppercase">Position {r.seq}</span>
+                <li key={r.txHash} data-testid="anchor-record" className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-chain/45 bg-black/30 px-6 py-3 text-sm text-bone">
+                  <span className="flex items-center gap-2 text-xs font-bold text-chain">
+                    <Icon name="chain" size={12} />
+                    Position {r.seq}
+                  </span>
                   <Hash value={r.reportHash} label="the anchored hash" />
-                  <a href={explorerTx(r.txHash)} target="_blank" rel="noreferrer" className="text-[13px] text-muted underline decoration-bone/30 underline-offset-4 hover:text-bone">
+                  <a href={explorerTx(r.txHash)} target="_blank" rel="noreferrer" className="ml-auto text-[13px] text-muted underline decoration-white/30 underline-offset-4 hover:text-bone">
                     block {r.blockNumber.toLocaleString("en-US")}
                   </a>
                 </li>
@@ -497,34 +498,30 @@ function ReportPanel({ state, busy, onBuild, onAnchor, onDownload }: { state: Wo
           </div>
         ) : null}
       </div>
-      <div className={`${CARD} grid grid-cols-1 content-start gap-4 p-5`}>
-        <Gated gate={gates.buildReport} reason={buildReason}>
-          <button type="button" className={draft ? SECONDARY_SM : PRIMARY_SM} disabled={busy || !gates.buildReport.ok} onClick={onBuild} data-testid="build-report">
-            <Icon name="doc" size={13} />
+      <div className={`${CARD} grid grid-cols-1 content-start gap-2 p-6`}>
+        <Gated gate={gates.buildReport} reason={buildReason} className="justify-items-stretch!">
+          <button type="button" className={`${draft ? SECONDARY : PRIMARY} w-full`} disabled={busy || !gates.buildReport.ok} onClick={onBuild} data-testid="build-report">
+            <Icon name="doc" size={14} />
             {draft ? "Build it again" : "Build the report"}
           </button>
         </Gated>
         {anchoring.status === "off" ? (
-          <p data-testid="anchoring-off" className="flex items-start gap-2 border-t border-line pt-4 text-[13px] leading-relaxed text-muted">
-            <Icon name="alert" size={13} className="mt-[3px] text-hint" />
+          <p data-testid="anchoring-off" className="flex items-start gap-2 py-2 text-[13px] leading-relaxed text-muted">
+            <Icon name="alert" size={14} className="mt-[2px] text-hint" />
             {anchoring.off ?? "Anchoring is off."}
           </p>
         ) : (
-          <div className="border-t border-line pt-4">
-            <Gated gate={anchorGate} reason={sameReason ? "For the same reason." : undefined}>
-              <button type="button" className={draft ? PRIMARY_SM : SECONDARY_SM} disabled={busy || !anchorGate.ok} onClick={onAnchor} data-testid="anchor">
-                <Icon name="chain" size={13} />
-                Anchor on QIE
-              </button>
-            </Gated>
-          </div>
+          <Gated gate={anchorGate} reason={sameReason ? "For the same reason." : undefined} className="justify-items-stretch!">
+            <button type="button" className={`${draft ? PRIMARY : SECONDARY} w-full`} disabled={busy || !anchorGate.ok} onClick={onAnchor} data-testid="anchor">
+              <Icon name="chain" size={14} />
+              Anchor on QIE
+            </button>
+          </Gated>
         )}
-        <div className="border-t border-line pt-4">
-          <button type="button" className={SECONDARY_SM} onClick={onDownload} data-testid="download">
-            <Icon name="download" size={13} />
-            Download report.json
-          </button>
-        </div>
+        <button type="button" className={`${SECONDARY} w-full`} onClick={onDownload} data-testid="download">
+          <Icon name="download" size={14} />
+          Download report.json
+        </button>
       </div>
     </div>
   );
@@ -541,7 +538,7 @@ function Details({ state, onSetAnchor, onReset }: { state: WorkspaceState; onSet
     ["Owner", <Hash key="o" value={checksum(ledger.owner)} label="the owner" />],
     [
       "Signers",
-      <span key="s" className="flex flex-wrap gap-x-4 gap-y-1">
+      <span key="s" className="flex flex-wrap justify-end gap-x-4 gap-y-1">
         {ledger.signers.map((s) => (
           <Hash key={s} value={checksum(s)} label="a signer" />
         ))}
@@ -549,32 +546,32 @@ function Details({ state, onSetAnchor, onReset }: { state: WorkspaceState; onSet
     ],
     [
       "Registry",
-      <span key="r" className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <span key="r" className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
         {ledger.verifier ? <Hash value={checksum(ledger.verifier)} label="the ReportAnchor contract" /> : <span className="text-muted">Not set: anchoring is off</span>}
         <TrustChip trust={ledger.anchorTrust} />
         {registryUnconfirmed(ledger) ? (
-          <span data-testid="registry-unconfirmed" className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-hint/70 px-2.5 py-[5px] font-mono text-[10.5px] leading-none tracking-[0.12em] text-hint uppercase">
-            <Icon name="question" size={11} />
+          <span data-testid="registry-unconfirmed" className="inline-flex items-center gap-2 rounded-full border border-dashed border-hint/70 bg-white/[0.04] px-3 py-1.5 text-xs leading-none font-medium text-hint">
+            <Icon name="question" size={12} />
             Not confirmed
           </span>
         ) : null}
       </span>,
     ],
-    ["QIE RPCs", <span key="q" data-testid="rpc-sources" className="text-[13.5px] leading-relaxed text-bone/90">{state.rpcSources.probed ? state.rpcSources.plain : "Not asked yet: nothing has been read from the chain."}</span>],
+    ["QIE RPCs", <span key="q" data-testid="rpc-sources" className="max-w-xl text-sm leading-relaxed text-muted">{state.rpcSources.probed ? state.rpcSources.plain : "Not asked yet: nothing has been read from the chain."}</span>],
   ];
   return (
-    <div className={`${CARD} grid grid-cols-1 gap-5 p-5 sm:p-7`} data-testid="ledger-details">
-      <dl>
+    <div className={`${CARD} grid grid-cols-1 gap-6 p-6 sm:p-8`} data-testid="ledger-details">
+      <dl className={`${INNER} px-6 py-2`}>
         {rows.map(([k, v]) => (
-          <div key={k} className="grid min-h-12 grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-4 border-t border-line py-2 first:border-t-0 max-sm:grid-cols-1 max-sm:gap-y-1.5 max-sm:py-3">
+          <div key={k} className={ROW}>
             <dt className={MICRO}>{k}</dt>
-            <dd className="min-w-0 text-[14px] text-bone">{v}</dd>
+            <dd className="flex min-w-0 justify-end text-right text-[15px] text-bone">{v}</dd>
           </div>
         ))}
       </dl>
       {!ledger.verifier && state.trustedAnchor.canSupplyManually ? (
         <form
-          className="grid grid-cols-1 gap-2.5 rounded-xl border border-hint/40 bg-hint/[0.05] p-4"
+          className="grid grid-cols-1 gap-3 rounded-2xl border border-hint/50 bg-white/[0.03] p-6"
           onSubmit={(e) => {
             e.preventDefault();
             const r = onSetAnchor(address.trim());
@@ -582,23 +579,23 @@ function Details({ state, onSetAnchor, onReset }: { state: WorkspaceState; onSet
             if (r.ok) setAddress("");
           }}
         >
-          <label htmlFor="set-anchor" className={`${MICRO} text-hint`}>
+          <label htmlFor="set-anchor" className={`${MICRO} text-hint!`}>
             A ReportAnchor address, supplied by you
           </label>
           <div className="flex flex-wrap gap-2">
-            <input id="set-anchor" value={address} onChange={(e) => setAddress(e.target.value)} spellCheck={false} placeholder="0x…" className={`${FIELD} min-w-0 flex-1 basis-64 font-mono text-[12.5px]`} />
-            <button type="submit" className={`${SECONDARY_SM} min-h-11!`} disabled={address.trim() === ""}>
+            <input id="set-anchor" value={address} onChange={(e) => setAddress(e.target.value)} spellCheck={false} placeholder="0x…" className={`${FIELD} min-w-0 flex-1 basis-64 font-mono text-[13px]`} />
+            <button type="submit" className={SECONDARY} disabled={address.trim() === ""}>
               Set address
             </button>
           </div>
-          <p className="text-[12.5px] leading-relaxed text-muted">{TRUST_MEANING["user-supplied"]} It can be set only before anything is signed.</p>
+          <p className="text-[13px] leading-relaxed text-muted">{TRUST_MEANING["user-supplied"]} It can be set only before anything is signed.</p>
           {error ? <p className="text-[13px] text-bad">{error}</p> : null}
         </form>
       ) : null}
-      <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">
+      <div className="flex min-h-10 flex-wrap items-center gap-3 border-t border-rule pt-6">
         {sure ? (
           <>
-            <p className="text-[13.5px] text-bone">Forget this ledger and its saved draft? Nothing on chain is affected.</p>
+            <p className="text-sm text-bone">Forget this ledger and its saved draft? Nothing on chain is affected.</p>
             <button
               type="button"
               className={SECONDARY_SM}
@@ -615,7 +612,7 @@ function Details({ state, onSetAnchor, onReset }: { state: WorkspaceState; onSet
             </button>
           </>
         ) : (
-          <button type="button" data-testid="reset" onClick={() => setSure(true)} className="inline-flex min-h-9 items-center font-mono text-[10.5px] tracking-[0.12em] text-muted uppercase underline decoration-bone/30 underline-offset-4 transition-colors hover:text-bone motion-reduce:transition-none">
+          <button type="button" data-testid="reset" onClick={() => setSure(true)} className="inline-flex min-h-10 items-center text-sm font-medium text-muted underline decoration-white/30 underline-offset-4 transition-colors hover:text-bone motion-reduce:transition-none">
             Reset this ledger
           </button>
         )}
@@ -637,8 +634,8 @@ function DraftProblem({ draft, onReset }: { draft: WorkspaceState["draft"]; onRe
       <div data-testid="draft-problem" data-code={draft.problemCode ?? ""} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <p className="max-w-3xl">{draft.problem}</p>
         {!draft.canReset ? null : sure ? (
-          <div className="flex flex-wrap items-center gap-2.5">
-            <p className="text-[13.5px] text-bone">Remove the saved draft from this browser? Nothing on chain is affected.</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-sm text-bone">Remove the saved draft from this browser? Nothing on chain is affected.</p>
             <button
               type="button"
               className={SECONDARY_SM}
@@ -677,7 +674,7 @@ function SampleForm({ onUse }: { onUse(spec: { supplierName: string; supplierWal
   return (
     <form
       data-testid="sample-form"
-      className="grid grid-cols-1 gap-3 rounded-xl border border-line bg-raised p-4"
+      className={`${INNER} grid grid-cols-1 gap-3 p-6`}
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
@@ -688,23 +685,23 @@ function SampleForm({ onUse }: { onUse(spec: { supplierName: string; supplierWal
     >
       <p className={MICRO}>Or describe a few invoices, and a sample file is made</p>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Supplier's name" aria-label="Supplier's name" data-testid="sample-name" className={`${FIELD} text-[14px]`} />
-        <input value={wallet} onChange={(e) => setWallet(e.target.value)} placeholder="Supplier's wallet, 0x…" aria-label="Supplier's wallet" spellCheck={false} data-testid="sample-wallet" className={`${FIELD} font-mono text-[12.5px]`} />
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Supplier's name" aria-label="Supplier's name" data-testid="sample-name" className={`${FIELD} text-sm`} />
+        <input value={wallet} onChange={(e) => setWallet(e.target.value)} placeholder="Supplier's wallet, 0x…" aria-label="Supplier's wallet" spellCheck={false} data-testid="sample-wallet" className={`${FIELD} font-mono text-[13px]`} />
       </div>
       <ul className="grid grid-cols-1 gap-2">
         {rows.map((row, i) => (
           <li key={i} className="grid grid-cols-[minmax(0,1fr)_7rem_auto] gap-2">
-            <input value={row.id} onChange={(e) => set(i, { id: e.target.value })} aria-label={`Invoice ${i + 1}, its id`} placeholder="INV-2041" className={`${FIELD} font-mono text-[12.5px]`} />
-            <input value={row.amount} onChange={(e) => set(i, { amount: e.target.value })} aria-label={`Invoice ${i + 1}, its amount in QUSDC`} inputMode="decimal" placeholder="25.00" className={`${FIELD} num text-[14px]`} />
-            <button type="button" aria-label={`Remove invoice ${i + 1}`} disabled={rows.length === 1} onClick={() => setRows((r) => r.filter((_, at) => at !== i))} className="grid size-11 grid-cols-1 place-items-center rounded-xl border border-line text-muted transition-colors hover:text-bone disabled:opacity-40 motion-reduce:transition-none">
-              <Icon name="cross" size={13} />
+            <input value={row.id} onChange={(e) => set(i, { id: e.target.value })} aria-label={`Invoice ${i + 1}, its id`} placeholder="INV-2041" className={`${FIELD} font-mono text-[13px]`} />
+            <input value={row.amount} onChange={(e) => set(i, { amount: e.target.value })} aria-label={`Invoice ${i + 1}, its amount in QUSDC`} inputMode="decimal" placeholder="25.00" className={`${FIELD} num text-sm`} />
+            <button type="button" aria-label={`Remove invoice ${i + 1}`} disabled={rows.length === 1} onClick={() => setRows((r) => r.filter((_, at) => at !== i))} className="grid size-12 grid-cols-1 place-items-center rounded-xl border border-white/10 text-muted transition-colors hover:border-white/30 hover:text-bone disabled:opacity-40 motion-reduce:transition-none">
+              <Icon name="cross" size={14} />
             </button>
           </li>
         ))}
       </ul>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <button type="button" onClick={() => setRows((r) => [...r, { id: "", amount: "" }])} className="inline-flex min-h-9 items-center gap-2 font-mono text-[10.5px] tracking-[0.12em] text-muted uppercase transition-colors hover:text-bone motion-reduce:transition-none">
-          <Icon name="plus" size={12} />
+        <button type="button" onClick={() => setRows((r) => [...r, { id: "", amount: "" }])} className="inline-flex min-h-10 items-center gap-2 text-sm font-medium text-muted transition-colors hover:text-bone motion-reduce:transition-none">
+          <Icon name="plus" size={14} />
           Another invoice
         </button>
         <button type="submit" className={SECONDARY_SM} disabled={busy} data-testid="sample-go">
@@ -712,7 +709,7 @@ function SampleForm({ onUse }: { onUse(spec: { supplierName: string; supplierWal
         </button>
       </div>
       {said ? (
-        <p role={said.ok ? "status" : "alert"} className={`text-[13.5px] leading-relaxed ${said.ok ? "text-bone" : "text-bad"}`}>
+        <p role={said.ok ? "status" : "alert"} className={`text-sm leading-relaxed ${said.ok ? "text-bone" : "text-bad"}`}>
           {said.text}
         </p>
       ) : null}
@@ -880,12 +877,12 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
   const info = { mode: "mainnet" as const, authorizedSigners: ledger?.signers ?? [] };
 
   return (
-    <div className="grid grid-cols-1 gap-5 pb-28" data-testid="ledger-page" data-wallet={state.wallet.status} data-ledger={ledger ? "open" : "none"}>
-      {banner ?? <MainnetBanner />}
-
-      <PageHead label="Ledger · QIE mainnet" title="Your ledger." muted="Mainnet, read by transaction hash." art={ledger ? undefined : <StillWeave name="ledger" className="size-full" />}>
+    <div className="grid grid-cols-1 gap-8 pb-28" data-testid="ledger-page" data-wallet={state.wallet.status} data-ledger={ledger ? "open" : "none"}>
+      <PageHead title="Your ledger." muted="Mainnet, read by transaction hash.">
         Import what you instructed, add the payments that settled it, and sign only what the chain cannot say. Nothing here is a fixture.
       </PageHead>
+
+      {banner ?? <MainnetBanner />}
 
       <DraftProblem
         draft={state.draft}
@@ -916,15 +913,15 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
         <>
           {unconfirmed && ledger.verifier ? <ConfirmRegistry address={ledger.verifier} onConfirm={(address) => actions.setAnchorAddress(address)} /> : null}
           {state.displaced.length > 0 ? (
-            <div role="alert" id={DISPLACED_NOTICE_ID} tabIndex={-1} data-testid="displaced-notice" className="grid grid-cols-1 gap-3 rounded-2xl border border-bad/50 bg-bad/[0.06] p-5 outline-offset-4">
-              <p className="flex items-center gap-2 font-mono text-[10.5px] tracking-[0.14em] text-bad uppercase">
-                <Icon name="cross" size={13} />
+            <div role="alert" id={DISPLACED_NOTICE_ID} tabIndex={-1} data-testid="displaced-notice" className="grid grid-cols-1 gap-4 rounded-3xl border border-bad/55 bg-black/40 p-6 outline-offset-4 sm:p-8">
+              <p className={`${PANEL_TITLE} flex items-center gap-3 text-bad!`}>
+                <Icon name="cross" size={16} />
                 {plural(state.displaced.length, "signature")} no longer {state.displaced.length === 1 ? "counts" : "count"}
               </p>
-              <ul className="grid grid-cols-1 gap-2.5">
+              <ul className="grid grid-cols-1">
                 {state.displaced.map((d) => (
-                  <li key={d.digest} data-reason={d.reason ?? "reference_displaced"} className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="max-w-3xl text-[14px] leading-relaxed text-bone">{d.plain}</p>
+                  <li key={d.digest} data-reason={d.reason ?? "reference_displaced"} className="flex flex-wrap items-center justify-between gap-4 border-t border-rule py-4 last:pb-0">
+                    <p className="max-w-3xl text-[15px] leading-relaxed text-bone">{d.plain}</p>
                     <button type="button" className={PRIMARY_SM} onClick={() => withdraw(d.digest)} data-testid="withdraw-displaced">
                       Withdraw it
                     </button>
@@ -934,19 +931,18 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
             </div>
           ) : null}
 
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]">
-            <section aria-labelledby="live-board-title" className={`${CARD} min-w-0 overflow-hidden`}>
-              <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-line px-4 py-3.5 sm:px-5">
-                <Micro as="h2" id="live-board-title" marker>
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
+            <section aria-labelledby="live-board-title" className={`${CARD_SOLID} min-w-0 overflow-hidden`}>
+              <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-rule px-4 py-4 sm:px-8">
+                <h2 id="live-board-title" className="text-lg leading-tight font-bold tracking-tight text-bone">
                   Ledger board
-                </Micro>
+                </h2>
                 <BoardLegend />
               </header>
               {view.invoices.length === 0 ? (
-                <div className="relative isolate grid min-h-[20rem] grid-cols-1 content-center gap-3 overflow-hidden p-7" data-testid="board-empty">
-                  <StillWeave name="fact-imported" className="pointer-events-none absolute inset-y-0 right-0 -z-10 w-[55%] opacity-70" />
-                  <p className="text-xl leading-snug font-medium tracking-[-0.02em] text-bone">Nothing is on the loom yet.</p>
-                  <p className="max-w-sm text-[14.5px] leading-relaxed text-muted">Each invoice you import hangs here as a thread. Each payment runs across them, and every crossing asks whether that payment paid that invoice.</p>
+                <div className="grid min-h-[20rem] grid-cols-1 content-center gap-3 p-6 sm:p-8" data-testid="board-empty">
+                  <p className={PANEL_TITLE}>Nothing is on the loom yet.</p>
+                  <p className="max-w-sm text-[15px] leading-relaxed text-muted">Each invoice you import hangs here as a thread. Each payment runs across them, and every crossing asks whether that payment paid that invoice.</p>
                 </div>
               ) : (
                 <LedgerBoard
@@ -966,14 +962,14 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
 
           <StatBlocks view={view} />
 
-          <section aria-labelledby="payers-title" className="grid grid-cols-1 gap-5 pt-6">
-            <SectionRule n={1} id="payers-title" title="Paying wallets" aside={<span>each binds itself to one ledger, permanently</span>} />
+          <section aria-labelledby="payers-title" className="grid grid-cols-1 gap-6 pt-8">
+            <SectionRule id="payers-title" title="Paying wallets" aside={<span>Each binds itself to one ledger, permanently</span>} />
             <PayerPanel state={state} busy={busy} onRead={() => void actions.refreshPayerBindings()} onBind={() => setBindOpen(true)} />
           </section>
 
-          <section aria-labelledby="live-invoices-title" className="grid grid-cols-1 gap-5 pt-6">
-            <SectionRule n={2} id="live-invoices-title" title="Invoices" aside={<span className="num">{plural(view.invoices.length, "instruction")}, imported</span>} />
-            <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <section aria-labelledby="live-invoices-title" className="grid grid-cols-1 gap-6 pt-8">
+            <SectionRule id="live-invoices-title" title="Invoices" aside={<span className="num">{plural(view.invoices.length, "instruction")}, imported</span>} />
+            <ul className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
               {view.invoices.map((inv) => (
                 <InvoiceCard
                   key={inv.invoiceKey}
@@ -982,7 +978,7 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
                   action={
                     BigInt(inv.remaining) > 0n ? (
                       <button type="button" className={SECONDARY_SM} disabled={busy || !gates.pay.ok} title={gates.pay.ok ? undefined : gates.pay.plain} onClick={() => setPayFor(inv.invoiceKey)} data-testid="pay">
-                        <Icon name="wallet" size={13} />
+                        <Icon name="wallet" size={14} />
                         Pay
                       </button>
                     ) : undefined
@@ -993,15 +989,14 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
             </ul>
             {gates.pay.ok ? null : (
               <p data-testid="pay-gate" className="flex items-start gap-2 text-[13px] leading-relaxed text-muted">
-                <Icon name="alert" size={13} className="mt-[3px] text-hint" />
+                <Icon name="alert" size={14} className="mt-[2px] text-hint" />
                 Paying is closed: {gates.pay.plain}
               </p>
             )}
           </section>
 
-          <section ref={transfers} aria-labelledby="live-transfers-title" className="grid scroll-mt-24 grid-cols-1 gap-5 pt-6">
+          <section ref={transfers} aria-labelledby="live-transfers-title" className="grid scroll-mt-28 grid-cols-1 gap-6 pt-8">
             <SectionRule
-              n={3}
               id="live-transfers-title"
               title="Transfers"
               aside={
@@ -1016,25 +1011,24 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
             <AddTransfer gate={gates.addTransfer} busy={busy} onAdd={(hash) => actions.addTransfer(hash)} inputRef={addInput} />
           </section>
 
-          <section aria-labelledby="report-title" className="grid grid-cols-1 gap-5 pt-6">
-            <SectionRule n={4} id="report-title" title="Report and anchor" aside={<span>only the hash goes on chain</span>} />
+          <section aria-labelledby="report-title" className="grid grid-cols-1 gap-6 pt-8">
+            <SectionRule id="report-title" title="Report and anchor" aside={<span>Only the hash goes on chain</span>} />
             <ReportPanel state={state} busy={busy} onBuild={() => void actions.buildReport()} onAnchor={() => setAnchorOpen(true)} onDownload={() => told(actions.downloadReport())} />
           </section>
 
-          <section aria-labelledby="live-verify-title" className="grid grid-cols-1 gap-5 pt-6">
+          <section aria-labelledby="live-verify-title" className="grid grid-cols-1 gap-6 pt-8">
             <SectionRule
-              n={5}
               id="live-verify-title"
               title="Verify, live"
               aside={
-                <button type="button" className={PRIMARY_SM} disabled={busy || !gates.verify.ok} title={gates.verify.ok ? undefined : gates.verify.plain} onClick={() => void actions.verify()} data-testid="verify-live">
+                <button type="button" className={SECONDARY_SM} disabled={busy || !gates.verify.ok} title={gates.verify.ok ? undefined : gates.verify.plain} onClick={() => void actions.verify()} data-testid="verify-live">
                   <Icon name="play" size={12} />
                   {state.verification.status === "done" ? "Verify again" : "Verify"}
                 </button>
               }
             />
-            <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]">
-              <div className={`${CARD} min-w-0 p-4 sm:p-6`}>
+            <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
+              <div className={`${CARD} min-w-0 p-6 sm:p-8`}>
                 <VerifyChecks
                   state={verification}
                   fixture={false}
@@ -1043,19 +1037,19 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
                   runLabel="Verify"
                 />
               </div>
-              <div className="grid grid-cols-1 gap-4">
-                <div className={`${CARD} grid grid-cols-1 gap-2.5 p-4 sm:p-5`}>
-                  <Micro marker>Sources</Micro>
-                  <p className="text-[13.5px] leading-relaxed text-bone/90">{state.rpcSources.probed ? state.rpcSources.plain : "Nothing has been read from the chain yet."}</p>
-                  <p className="text-[12.5px] leading-relaxed text-muted">A browser can use only the RPCs that answer it. The command line can use them all.</p>
+              <div className="grid grid-cols-1 gap-6">
+                <div className={`${CARD} grid grid-cols-1 gap-3 p-6`}>
+                  <h3 className={PANEL_TITLE}>Sources</h3>
+                  <p className="text-sm leading-relaxed text-bone">{state.rpcSources.probed ? state.rpcSources.plain : "Nothing has been read from the chain yet."}</p>
+                  <p className="text-[13px] leading-relaxed text-muted">A browser can use only the RPCs that answer it. The command line can use them all.</p>
                 </div>
                 <CliCard onDownload={() => told(actions.downloadReport())} />
               </div>
             </div>
           </section>
 
-          <section aria-labelledby="details-title" className="grid grid-cols-1 gap-5 pt-6">
-            <SectionRule n={6} id="details-title" title="This ledger" aside={<span>kept in this browser</span>} />
+          <section aria-labelledby="details-title" className="grid grid-cols-1 gap-6 pt-8">
+            <SectionRule id="details-title" title="This ledger" aside={<span>Kept in this browser</span>} />
             <Details state={state} onSetAnchor={(a) => actions.setAnchorAddress(a)} onReset={() => actions.reset()} />
           </section>
 
@@ -1088,7 +1082,7 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
       ) : null}
 
       {!ledger ? (
-        <p className="flex flex-wrap items-center gap-3 pt-2 text-[14px] text-muted">
+        <p className="flex flex-wrap items-center gap-4 text-[15px] text-muted">
           Want to see it work first?
           <Link to="/app/demo" className={SECONDARY_SM}>
             Open the judge path
@@ -1096,10 +1090,10 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
         </p>
       ) : null}
 
-      <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 top-20 z-40 grid grid-cols-1 justify-items-center gap-2 px-4">
+      <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 top-20 z-40 grid grid-cols-1 justify-items-center gap-2 px-4 xl:top-24">
         {said.map((t) => (
-          <p key={t.id} data-testid="said" data-tone={t.tone} className={`rise pointer-events-auto flex max-w-xl items-start gap-2.5 rounded-2xl border bg-raised px-4 py-2.5 text-[13.5px] leading-relaxed text-bone shadow-lg shadow-black/50 ${t.tone === "bad" ? "border-bad/50" : "border-line"}`}>
-            <Icon name={t.tone === "bad" ? "alert" : "check"} size={14} className={`mt-[3px] ${t.tone === "bad" ? "text-bad" : "text-chain"}`} />
+          <p key={t.id} data-testid="said" data-tone={t.tone} className={`rise pointer-events-auto flex max-w-xl items-start gap-3 rounded-2xl border bg-black/80 px-6 py-4 text-sm leading-relaxed font-medium text-bone shadow-glass backdrop-blur-xl ${t.tone === "bad" ? "border-bad/55" : "border-white/15"}`}>
+            <Icon name={t.tone === "bad" ? "alert" : "check"} size={14} className={`mt-[3px] ${t.tone === "bad" ? "text-bad" : "text-bone"}`} />
             {t.text}
           </p>
         ))}

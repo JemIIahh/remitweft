@@ -4,7 +4,7 @@ import { checksum, formatQusdc, parseQusdc, shortHex } from "../../lib/format";
 import { invoiceEvidenceLabel } from "../../lib/status";
 import type { AnchorQuote, AnchorTrust, BindQuote, Gate, PayQuote, WorkspaceActions } from "../../workspace/api";
 import { TrustChip } from "../TrustChip";
-import { Amount, CodePill, DialogHead, EvidenceChip, Hash, Icon, MICRO, Notice, PRIMARY, SECONDARY, StatusChip, useDialog } from "../ui";
+import { Amount, CodePill, DialogHead, EvidenceChip, FIELD, Hash, INNER, Icon, MICRO, Notice, PRIMARY, SECONDARY, SECONDARY_SM, SHEET_BODY, SHEET_FOOT, SHEET_WINDOW, StatusChip, useDialog } from "../ui";
 import { sameAccount, useConfirmSheet, walletKey, type Refusal, type SheetWallet } from "./useSheet";
 
 // The pay, bind and anchor sheets: markup only. What a sheet does (its quote, kept true to the
@@ -25,11 +25,11 @@ function useReveal(said: string) {
 function SignsAs({ wallet, quoted, doubted = false }: { wallet: SheetWallet; quoted: string | null; doubted?: boolean }) {
   const differs = wallet.account !== null && quoted !== null && !sameAccount(wallet.account, quoted);
   return (
-    <div data-testid="signs-as" data-account={wallet.account ?? ""} data-doubted={doubted} className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border px-4 py-3 ${doubted || differs || !wallet.account || !wallet.chainOk ? "border-hint/55 bg-hint/[0.06]" : "border-line bg-ink"}`}>
+    <div data-testid="signs-as" data-account={wallet.account ?? ""} data-doubted={doubted} className={`flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border bg-black/30 px-6 py-3 ${doubted || differs || !wallet.account || !wallet.chainOk ? "border-hint/60" : "border-white/[0.06]"}`}>
       <span className={MICRO}>{wallet.reading ? "Reading your wallet" : doubted ? "This page last read your wallet as" : "Your wallet signs as"}</span>
-      {wallet.reading ? <span className="skeleton block h-4 w-36 rounded" aria-hidden="true" /> : wallet.account ? <Hash value={checksum(wallet.account)} label="the account that will sign" head={8} tail={6} /> : <span className="text-[14px] text-hint">No account connected</span>}
+      {wallet.reading ? <span className="skeleton block h-4 w-36 rounded" aria-hidden="true" /> : wallet.account ? <Hash value={checksum(wallet.account)} label="the account that will sign" head={8} tail={6} /> : <span className="text-sm text-hint">No account connected</span>}
       {/* after a stale refusal the wallet has said otherwise, and until the page reads it again "right now" would be a guess */}
-      <span className={`font-mono text-[10px] tracking-[0.12em] uppercase ${doubted ? "text-hint" : "text-muted"}`}>{wallet.reading ? "" : doubted ? "it has moved since" : wallet.account && !wallet.chainOk ? "on another network" : "right now"}</span>
+      <span className={`ml-auto text-xs font-medium ${doubted ? "text-hint" : "text-muted"}`}>{wallet.reading ? "" : doubted ? "it has moved since" : wallet.account && !wallet.chainOk ? "on another network" : "right now"}</span>
     </div>
   );
 }
@@ -41,12 +41,12 @@ function SignsAs({ wallet, quoted, doubted = false }: { wallet: SheetWallet; quo
  */
 function WalletChanged({ wallet, was, verb }: { wallet: SheetWallet; was: string | null; verb: string | null }) {
   const now = wallet.account;
-  const mono = (a: string) => <span className="font-mono text-[12.5px]">{shortHex(checksum(a), 8, 6)}</span>;
+  const mono = (a: string) => <span className="font-mono text-[13px]">{shortHex(checksum(a), 8, 6)}</span>;
   const ref = useReveal(`${walletKey(wallet)}|${verb}`);
   return (
     <div ref={ref} role="alert" data-testid="wallet-changed" className="scroll-my-4">
       <Notice tone="hint" icon="alert">
-        <span className="font-medium">Your wallet changed.</span>{" "}
+        <span className="font-bold">Your wallet changed.</span>{" "}
         {!now ? (
           "No account is connected now."
         ) : verb ? (
@@ -65,12 +65,19 @@ function WalletChanged({ wallet, was, verb }: { wallet: SheetWallet; was: string
   );
 }
 
+/** The box a tick sits in: its edge turns white once it is ticked. */
+const TICK = `${INNER} flex cursor-pointer items-start gap-3 p-4 transition-colors duration-300 has-[:checked]:border-white has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-white motion-reduce:transition-none`;
+
+/** What a sheet must say plainly before it is confirmed: real funds, for good, costs gas. Amber-edged, never amber-filled. */
+const WARN = "grid grid-cols-1 gap-4 rounded-2xl border border-hint/55 bg-white/[0.03] p-6";
+const WARN_HEAD = "flex items-center gap-2 text-[15px] font-bold text-hint";
+
 /** The tick that a changed sheet asks for again. */
 function ReadAgain({ checked, onChange, children, testid }: { checked: boolean; onChange(next: boolean): void; children: ReactNode; testid: string }) {
   return (
-    <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-ink p-4 has-[:checked]:border-bone/60 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-bone">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} data-testid={testid} className="mt-[3px] size-4 shrink-0 accent-[var(--color-bone)]" />
-      <span className="text-[14px] leading-relaxed text-bone">{children}</span>
+    <label className={TICK}>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} data-testid={testid} className="mt-[3px] size-4 shrink-0 accent-white" />
+      <span className="text-[15px] leading-relaxed text-bone">{children}</span>
     </label>
   );
 }
@@ -90,8 +97,8 @@ function Refused({ refusal, onReadWallet }: { refusal: Refusal | null; onReadWal
           {refusal.plain} <CodePill>{refusal.code}</CodePill>
         </p>
         {onReadWallet ? (
-          <button type="button" onClick={onReadWallet} data-testid="read-wallet" className="mt-2.5 inline-flex min-h-9 items-center gap-2 rounded-full border border-bone/35 px-3.5 font-mono text-[10.5px] tracking-[0.12em] text-bone uppercase transition-colors hover:border-bone/70 motion-reduce:transition-none">
-            <Icon name="replay" size={12} />
+          <button type="button" onClick={onReadWallet} data-testid="read-wallet" className={`${SECONDARY_SM} mt-4`}>
+            <Icon name="replay" size={14} />
             Read my wallet again
           </button>
         ) : null}
@@ -105,12 +112,12 @@ function Way({ checked, onChange, title, children, chip }: { checked: boolean; o
   return (
     <label className="relative block min-w-0 cursor-pointer">
       <input type="radio" name="pay-way" checked={checked} onChange={onChange} className="peer sr-only" />
-      <span className="grid h-full grid-cols-1 content-start gap-2 rounded-xl border border-line bg-ink p-4 transition-colors peer-checked:border-bone/70 peer-checked:bg-raised peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-bone hover:border-bone/35 motion-reduce:transition-none">
-        <span className="pr-6">{chip}</span>
-        <span className="text-[15px] leading-snug font-medium text-bone">{title}</span>
+      <span className={`${INNER} grid h-full grid-cols-1 content-start gap-2 p-4 transition-colors duration-300 peer-checked:border-white peer-checked:bg-white/[0.06] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-white hover:border-white/30 motion-reduce:transition-none`}>
+        <span className="flex min-h-4 items-center pr-6">{chip}</span>
+        <span className="text-[15px] leading-snug font-bold text-bone">{title}</span>
         <span className="text-[13px] leading-relaxed text-muted">{children}</span>
       </span>
-      <span aria-hidden="true" className="absolute top-4 right-4 grid size-4 grid-cols-1 place-items-center rounded-full border border-dim text-ink peer-checked:border-bone peer-checked:bg-bone [&>svg]:opacity-0 peer-checked:[&>svg]:opacity-100">
+      <span aria-hidden="true" className="absolute top-4 right-4 grid size-4 grid-cols-1 place-items-center rounded-full border border-dim text-black peer-checked:border-white peer-checked:bg-white [&>svg]:opacity-0 peer-checked:[&>svg]:opacity-100">
         <Icon name="check" size={10} />
       </span>
     </label>
@@ -122,8 +129,8 @@ function Lines({ lines }: { lines: readonly string[] }) {
   return (
     <ul className="grid grid-cols-1 gap-2">
       {lines.map((line) => (
-        <li key={line} className="flex gap-2.5 text-[14px] leading-relaxed text-bone">
-          <span aria-hidden="true" className="mt-[0.62em] size-1 shrink-0 rounded-full bg-bone/60" />
+        <li key={line} className="flex gap-3 text-[15px] leading-relaxed text-bone">
+          <span aria-hidden="true" className="mt-[0.6em] size-1 shrink-0 rounded-full bg-white/60" />
           <span className="min-w-0 wrap-anywhere">{line}</span>
         </li>
       ))}
@@ -131,11 +138,14 @@ function Lines({ lines }: { lines: readonly string[] }) {
   );
 }
 
+/** A sheet's facts, as rows in one inner panel. */
+const ROWS = `${INNER} px-6 py-2`;
+
 function Row({ k, children }: { k: string; children: ReactNode }) {
   return (
-    <div className="grid min-h-11 grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-x-4 border-t border-line py-2 first:border-t-0">
+    <div className="flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-rule py-3 first:border-t-0">
       <dt className={MICRO}>{k}</dt>
-      <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[14px] text-bone">{children}</dd>
+      <dd className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 text-right text-[15px] text-bone">{children}</dd>
     </div>
   );
 }
@@ -210,26 +220,26 @@ export function PayDialog({ open, invoice, gate, actions, wallet, walletAsked, o
   return (
     <dialog ref={ref} className="window" aria-labelledby="pay-title" style={{ "--window-w": "40rem" } as CSSProperties}>
       {open && invoice ? (
-        <div data-testid="pay-dialog" data-step={quote ? "confirm" : "choose"} className="flex max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-2xl border border-line bg-panel">
+        <div data-testid="pay-dialog" data-step={quote ? "confirm" : "choose"} className={SHEET_WINDOW}>
           <DialogHead kicker={quote ? "Confirm the payment" : "Pay an invoice"} title={quote ? `Send ${quote.amountText} QUSDC` : invoice.endToEndId} titleId="pay-title" onClose={onClose}>
             {quote ? "Read it once more. Your wallet will ask you to approve it, and it costs a little QIE for gas." : `${invoice.creditorName} is owed ${formatQusdc(invoice.remaining)} QUSDC on this invoice.`}
           </DialogHead>
 
           {quote ? (
-            <div className="grid grid-cols-1 gap-5 overflow-y-auto px-5 py-6 sm:px-7">
+            <div className={SHEET_BODY}>
               <Refused refusal={sheet.refusal} onReadWallet={sheet.readWallet} />
               {changed ? <WalletChanged wallet={wallet} was={changed.was} verb="sends from" /> : null}
-              <div data-testid="real-funds" className="grid grid-cols-1 gap-3 rounded-xl border border-hint/55 bg-hint/[0.07] p-4">
-                <p className="flex items-center gap-2 font-mono text-[10.5px] tracking-[0.14em] text-hint uppercase">
-                  <Icon name="alert" size={14} />
-                  Real QUSDC · QIE mainnet · cannot be undone
+              <div data-testid="real-funds" className={WARN}>
+                <p className={WARN_HEAD}>
+                  <Icon name="alert" size={16} />
+                  Real QUSDC on QIE mainnet. It cannot be undone.
                 </p>
                 <Lines lines={quote.lines} />
               </div>
               <SignsAs wallet={wallet} quoted={quote.from} doubted={sheet.doubted} />
-              <dl>
+              <dl className={ROWS}>
                 <Row k="Amount">
-                  <span className="text-[17px] font-medium tracking-[-0.02em]">
+                  <span className="text-2xl leading-none font-bold tracking-tight">
                     <Amount units={quote.amount} />
                   </span>
                 </Row>
@@ -242,7 +252,7 @@ export function PayDialog({ open, invoice, gate, actions, wallet, walletAsked, o
                 </Row>
                 <Row k="For">
                   <span>{quote.invoice}</span>
-                  {quote.withReference ? <EvidenceChip kind="CHAIN" quiet /> : <span className="font-mono text-[10px] tracking-[0.12em] text-hint uppercase">No reference</span>}
+                  {quote.withReference ? <EvidenceChip kind="CHAIN" quiet /> : <span className="text-xs font-bold text-hint">No reference</span>}
                 </Row>
                 {quote.reference ? (
                   <Row k="Reference">
@@ -257,23 +267,23 @@ export function PayDialog({ open, invoice, gate, actions, wallet, walletAsked, o
               ) : null}
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-6 overflow-y-auto px-5 py-6 sm:px-7">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-raised p-4">
-                <span className="grid grid-cols-1 gap-1">
-                  <span className="text-[13px] text-muted">{invoice.creditorName}</span>
-                  <span className="text-xl leading-tight font-medium tracking-[-0.02em] text-bone">
+            <div className={SHEET_BODY}>
+              <div className={`${INNER} flex flex-wrap items-center justify-between gap-4 p-6`}>
+                <span className="grid grid-cols-1 gap-2">
+                  <span className={MICRO}>{invoice.creditorName}</span>
+                  <span className="text-3xl leading-none font-bold tracking-tight text-bone">
                     <Amount units={invoice.remaining} />
                   </span>
                 </span>
                 <StatusChip status={invoice.status} evidence={invoiceEvidenceLabel(invoice)} />
               </div>
-              <fieldset className="grid grid-cols-1 gap-2.5">
-                <legend className={`${MICRO} mb-2.5`}>How the payment says what it is for</legend>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <fieldset className="grid grid-cols-1 gap-2">
+                <legend className={`${MICRO} mb-3`}>How the payment says what it is for</legend>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <Way checked={withReference} onChange={() => setWithReference(true)} title="With its reference" chip={<EvidenceChip kind="CHAIN" quiet />}>
                     The payment carries this invoice's own id in its calldata. The ledger settles it from the chain alone, with no signature.
                   </Way>
-                  <Way checked={!withReference} onChange={() => setWithReference(false)} title="A plain transfer" chip={<span className="font-mono text-[10px] tracking-[0.12em] text-hint uppercase">Hint, until signed</span>}>
+                  <Way checked={!withReference} onChange={() => setWithReference(false)} title="A plain transfer" chip={<span className="text-xs font-bold text-hint">Hint, until signed</span>}>
                     Nothing in it names the invoice. It shows as a hint, and settles nothing until a signer says what it paid.
                   </Way>
                 </div>
@@ -282,7 +292,7 @@ export function PayDialog({ open, invoice, gate, actions, wallet, walletAsked, o
                 <label htmlFor="pay-amount" className={MICRO}>
                   Amount
                 </label>
-                <div className="flex items-baseline gap-2">
+                <div className="flex items-baseline gap-3">
                   <input
                     id="pay-amount"
                     inputMode="decimal"
@@ -291,9 +301,9 @@ export function PayDialog({ open, invoice, gate, actions, wallet, walletAsked, o
                     value={amountText}
                     onChange={(e) => setAmountText(e.target.value)}
                     aria-invalid={!parsed.ok}
-                    className="num w-[9.5rem] rounded-lg border border-dim bg-transparent px-2.5 py-1 text-[1.75rem] leading-tight font-medium tracking-[-0.03em] text-bone transition-colors hover:border-bone/60 aria-invalid:border-bad motion-reduce:transition-none"
+                    className={`${FIELD} num w-40 py-1 text-[1.75rem] leading-tight font-bold tracking-tight`}
                   />
-                  <span className="font-mono text-[11px] tracking-[0.1em] text-muted">QUSDC</span>
+                  <span className="text-sm text-muted">QUSDC</span>
                 </div>
                 <p className="text-[13px] text-muted">Less than the whole is a part payment: the invoice stays partly owed.</p>
               </div>
@@ -314,8 +324,8 @@ export function PayDialog({ open, invoice, gate, actions, wallet, walletAsked, o
             </div>
           )}
 
-          <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-4 sm:px-7">
-            <p className="text-[12.5px] text-muted max-sm:hidden">{quote ? "Nothing has been sent yet." : "Nothing is sent by reviewing."}</p>
+          <footer className={`${SHEET_FOOT} justify-between!`}>
+            <p className="text-[13px] text-muted max-sm:hidden">{quote ? "Nothing has been sent yet." : "Nothing is sent by reviewing."}</p>
             <div className="ml-auto flex gap-2">
               <button type="button" className={SECONDARY} onClick={quote ? () => setAsked(null) : onClose}>
                 {quote ? "Back" : "Cancel"}
@@ -353,11 +363,11 @@ export function BindDialog({ open, actions, wallet, walletAsked, onSaidHere, onR
   return (
     <dialog ref={ref} className="window" aria-labelledby="bind-title" style={{ "--window-w": "38rem" } as CSSProperties}>
       {open ? (
-        <div data-testid="bind-dialog" className="flex max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-2xl border border-line bg-panel">
+        <div data-testid="bind-dialog" className={SHEET_WINDOW}>
           <DialogHead kicker="Paying wallet" title="Bind this wallet to the ledger" titleId="bind-title" onClose={onClose}>
             A wallet's payments count for a ledger only once the wallet itself has said, on chain, that it serves that ledger.
           </DialogHead>
-          <div className="grid grid-cols-1 gap-5 overflow-y-auto px-5 py-6 sm:px-7">
+          <div className={SHEET_BODY}>
             <Refused refusal={sheet.refusal} onReadWallet={sheet.readWallet} />
             {changed ? <WalletChanged wallet={wallet} was={changed.was} verb={quote ? "binds" : null} /> : null}
             {error ? (
@@ -369,15 +379,15 @@ export function BindDialog({ open, actions, wallet, walletAsked, onSaidHere, onR
             ) : null}
             {quote ? (
               <>
-                <div data-testid="permanent" className="grid grid-cols-1 gap-3 rounded-xl border border-hint/55 bg-hint/[0.07] p-4">
-                  <p className="flex items-center gap-2 font-mono text-[10.5px] tracking-[0.14em] text-hint uppercase">
-                    <Icon name="alert" size={14} />
-                    Permanent · one ledger, for good
+                <div data-testid="permanent" className={WARN}>
+                  <p className={WARN_HEAD}>
+                    <Icon name="alert" size={16} />
+                    Permanent: one ledger, for good.
                   </p>
                   <Lines lines={quote.lines} />
                 </div>
                 <SignsAs wallet={wallet} quoted={quote.account} doubted={sheet.doubted} />
-                <dl>
+                <dl className={ROWS}>
                   <Row k="Wallet">
                     <Hash value={checksum(quote.account)} label="the wallet" />
                   </Row>
@@ -388,15 +398,15 @@ export function BindDialog({ open, actions, wallet, walletAsked, onSaidHere, onR
                     <Hash value={checksum(quote.contract)} label="the ReportAnchor contract" />
                   </Row>
                 </dl>
-                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-ink p-4 has-[:checked]:border-bone/60 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-bone">
-                  <input type="checkbox" checked={sheet.ticked} onChange={(e) => sheet.setTicked(e.target.checked)} data-testid="bind-understood" className="mt-[3px] size-4 shrink-0 accent-[var(--color-bone)]" />
-                  <span className="text-[14px] leading-relaxed text-bone">I understand that this cannot be undone, and that this wallet will serve only this ledger from now on.</span>
+                <label className={TICK}>
+                  <input type="checkbox" checked={sheet.ticked} onChange={(e) => sheet.setTicked(e.target.checked)} data-testid="bind-understood" className="mt-[3px] size-4 shrink-0 accent-white" />
+                  <span className="text-[15px] leading-relaxed text-bone">I understand that this cannot be undone, and that this wallet will serve only this ledger from now on.</span>
                 </label>
               </>
             ) : null}
           </div>
-          <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-4 sm:px-7">
-            <p className="text-[12.5px] text-muted max-sm:hidden">It costs a little QIE for gas, and no QUSDC.</p>
+          <footer className={`${SHEET_FOOT} justify-between!`}>
+            <p className="text-[13px] text-muted max-sm:hidden">It costs a little QIE for gas, and no QUSDC.</p>
             <div className="ml-auto flex gap-2">
               <button type="button" className={SECONDARY} onClick={onClose}>
                 Cancel
@@ -438,11 +448,11 @@ export function AnchorDialog({
   return (
     <dialog ref={ref} className="window" aria-labelledby="anchor-title" style={{ "--window-w": "38rem" } as CSSProperties}>
       {open ? (
-        <div data-testid="anchor-dialog" className="flex max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-2xl border border-line bg-panel">
+        <div data-testid="anchor-dialog" className={SHEET_WINDOW}>
           <DialogHead kicker="Confirm the anchor" title="Anchor this report's hash" titleId="anchor-title" onClose={onClose}>
             Only the hash goes on chain. Invoice ids, suppliers and amounts stay in the file.
           </DialogHead>
-          <div className="grid grid-cols-1 gap-5 overflow-y-auto px-5 py-6 sm:px-7">
+          <div className={SHEET_BODY}>
             <Refused refusal={sheet.refusal} onReadWallet={sheet.readWallet} />
             {changed ? <WalletChanged wallet={wallet} was={changed.was} verb={quote ? "is signed by" : null} /> : null}
             {error ? (
@@ -454,20 +464,20 @@ export function AnchorDialog({
             ) : null}
             {quote ? (
               <>
-                <div data-testid="anchor-real" className="grid grid-cols-1 gap-3 rounded-xl border border-hint/55 bg-hint/[0.07] p-4">
-                  <p className="flex items-center gap-2 font-mono text-[10.5px] tracking-[0.14em] text-hint uppercase">
-                    <Icon name="alert" size={14} />
-                    A real transaction · QIE mainnet · costs gas
+                <div data-testid="anchor-real" className={WARN}>
+                  <p className={WARN_HEAD}>
+                    <Icon name="alert" size={16} />
+                    A real transaction on QIE mainnet. It costs gas.
                   </p>
                   <Lines lines={quote.lines} />
                 </div>
                 <SignsAs wallet={wallet} quoted={quote.account} doubted={sheet.doubted} />
-                <dl>
+                <dl className={ROWS}>
                   <Row k="Report hash">
                     <Hash value={quote.reportHash} label="the report hash" head={12} tail={8} />
                   </Row>
                   <Row k="Position">
-                    <span className="num text-[15px]">{quote.seq}</span>
+                    <span className="num font-bold">{quote.seq}</span>
                     <span className="text-[13px] text-muted">{quote.prevReportHash ? "after the report it follows" : "the first for this ledger"}</span>
                   </Row>
                   <Row k="Registry">
@@ -483,8 +493,8 @@ export function AnchorDialog({
               </>
             ) : null}
           </div>
-          <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-4 sm:px-7">
-            <p className="text-[12.5px] text-muted max-sm:hidden">Nothing has been sent yet.</p>
+          <footer className={`${SHEET_FOOT} justify-between!`}>
+            <p className="text-[13px] text-muted max-sm:hidden">Nothing has been sent yet.</p>
             <div className="ml-auto flex gap-2">
               <button type="button" className={SECONDARY} onClick={onClose}>
                 Cancel

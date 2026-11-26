@@ -23,16 +23,16 @@ export function InvoiceCard({ inv, onOpen, action }: { inv: InvoiceView; onOpen(
   const conflicted = inv.allocations.filter(isDisplaced);
   const displaced = conflicted.length;
   return (
-    <li data-testid="invoice-card" data-status={inv.status} className={`${LINK_CARD} group flex min-w-0 flex-col p-6 sm:p-7`}>
+    <li data-testid="invoice-card" data-status={inv.status} className={`${LINK_CARD} group flex min-w-0 flex-col p-6 sm:p-8`}>
       <div className="flex items-center gap-3">
         <StatusChip status={inv.status} evidence={invoiceEvidenceLabel(inv)} />
-        <span className="ml-auto text-xl leading-tight font-medium tracking-[-0.02em] text-bone">
+        <span className="ml-auto text-2xl leading-tight font-bold tracking-tight text-bone">
           <Amount units={inv.amount} />
         </span>
       </div>
-      <h3 className="mt-6 text-xl leading-snug font-medium tracking-[-0.02em] text-bone">{inv.endToEndId}</h3>
-      <p className="mt-1.5 truncate text-[14px] text-muted">{inv.creditorName}</p>
-      <ul aria-label="Kinds of fact behind this invoice" className="mt-4 flex flex-wrap gap-1.5">
+      <h3 className="mt-6 text-xl leading-snug font-bold tracking-tight text-bone">{inv.endToEndId}</h3>
+      <p className="mt-1 truncate text-[15px] text-muted">{inv.creditorName}</p>
+      <ul aria-label="Kinds of fact behind this invoice" className="mt-4 flex flex-wrap gap-2">
         {kinds.map((kind) => (
           <li key={kind}>
             <EvidenceChip kind={kind} />
@@ -46,19 +46,19 @@ export function InvoiceCard({ inv, onOpen, action }: { inv: InvoiceView; onOpen(
       </ul>
       <div className="mt-6 grid grid-cols-1 gap-2">
         <Meter chain={sumBy(inv, "CHAIN")} signer={sumBy(inv, "SIGNER")} whole={inv.amount} />
-        <p className="text-[13px] text-muted">
+        <p className="text-sm text-muted">
           <span className="num text-bone">{formatQusdc(inv.allocated)}</span> of <span className="num">{formatQusdc(inv.amount)}</span> covered by evidence
         </p>
       </div>
-      {action ? <div className="relative z-10 mt-5 flex flex-wrap gap-2">{action}</div> : null}
-      <div className="mt-auto flex items-center gap-3 pt-7">
-        <div className="grid grid-cols-1 min-w-0 flex-1 gap-1">
-          <p className="truncate text-[14px] leading-snug text-bone">{SOURCE_TEXT[inv.source]}</p>
+      {action ? <div className="relative z-10 mt-6 flex flex-wrap gap-2">{action}</div> : null}
+      <div className="mt-auto flex items-center gap-4 pt-8">
+        <div className="grid min-w-0 flex-1 grid-cols-1 gap-1">
+          <p className="truncate text-sm leading-snug text-bone">{SOURCE_TEXT[inv.source]}</p>
           <p translate="no" className="truncate font-mono text-[12px] text-muted">
             {inv.msgId}
           </p>
         </div>
-        <button type="button" onClick={onOpen} aria-label={`Open the evidence for ${inv.endToEndId}`} className={`${ICON_ROUND} after:absolute after:inset-0 after:rounded-2xl after:content-['']`}>
+        <button type="button" onClick={onOpen} aria-label={`Open the evidence for ${inv.endToEndId}`} className={`${ICON_ROUND} after:absolute after:inset-0 after:rounded-3xl after:content-['']`}>
           <Icon name="arrow" size={16} className="transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0" />
         </button>
       </div>
@@ -73,9 +73,9 @@ export function DisplacedChip({ count = 1, kind = "reference_displaced" }: { cou
     <span
       data-testid="displaced-chip"
       data-kind={kind}
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-[5px] font-mono text-[10px] leading-none tracking-[0.12em] text-bad uppercase ${kind === "over_cap" ? "border-dashed border-bad/70" : "border-bad/55"}`}
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1.5 font-sans text-xs leading-none font-medium text-bad ${kind === "over_cap" ? "border-dashed border-bad/70" : "border-bad/55"}`}
     >
-      <Icon name={CONFLICT_ICON[kind]} size={11} />
+      <Icon name={CONFLICT_ICON[kind]} size={12} />
       {count > 1 ? `${count} ${word.toLowerCase()}` : word}
     </span>
   );
@@ -89,14 +89,14 @@ export function ImportCard({ onImport }: { onImport(): void }) {
         type="button"
         onClick={onImport}
         data-testid="import-card"
-        className="group flex w-full flex-col items-start justify-between gap-6 rounded-2xl border border-dashed border-dim/70 p-6 text-left transition-colors hover:border-bone/50 hover:bg-panel motion-reduce:transition-none sm:p-7"
+        className="group flex w-full flex-col items-start justify-between gap-6 rounded-3xl border border-dashed border-dim p-6 text-left transition-colors duration-300 hover:border-white/50 hover:bg-white/[0.03] motion-reduce:transition-none sm:p-8"
       >
-        <span className="grid grid-cols-1 size-11 place-items-center rounded-full border border-line text-muted transition-colors group-hover:border-bone/40 group-hover:text-bone motion-reduce:transition-none">
+        <span className="grid size-11 grid-cols-1 place-items-center rounded-full border border-white/15 text-muted transition-colors duration-300 group-hover:border-white/40 group-hover:text-bone motion-reduce:transition-none">
           <Icon name="plus" size={16} />
         </span>
-        <span className="grid grid-cols-1 gap-1.5">
-          <span className="text-xl leading-snug font-medium tracking-[-0.02em] text-bone">Import pain.001</span>
-          <span className="max-w-[18rem] text-[14px] leading-relaxed text-muted">Add instructions from a file. Importing the same file twice changes nothing.</span>
+        <span className="grid grid-cols-1 gap-2">
+          <span className="text-xl leading-snug font-bold tracking-tight text-bone">Import pain.001</span>
+          <span className="max-w-[18rem] text-[15px] leading-relaxed text-muted">Add instructions from a file. Importing the same file twice changes nothing.</span>
         </span>
       </button>
     </li>
@@ -115,7 +115,7 @@ export function TransferList({ view, onOpen }: { view: LedgerView; onOpen(eventK
   const nameOf = (address: string) => view.invoices.find((i) => i.creditorWallet.toLowerCase() === address.toLowerCase())?.creditorName;
   const refOf = (ev: EventView) => (ev.refUetr ? view.invoices.find((i) => i.uetr.toLowerCase() === ev.refUetr?.toLowerCase())?.endToEndId : undefined);
   if (view.events.length === 0) {
-    return <p className={`${CARD} p-6 text-[14.5px] text-muted`}>No QUSDC transfers to these suppliers yet. Invoices stay outstanding until evidence arrives.</p>;
+    return <p className={`${CARD} p-6 text-[15px] text-muted sm:p-8`}>No QUSDC transfers to these suppliers yet. Invoices stay outstanding until evidence arrives.</p>;
   }
   return (
     <ul className={`${CARD} overflow-hidden`} data-testid="transfer-list">
@@ -123,29 +123,31 @@ export function TransferList({ view, onOpen }: { view: LedgerView; onOpen(eventK
         const st = eventStatusInfo(ev);
         const ref = refOf(ev);
         return (
-          <li key={ev.eventKey} className="group relative grid grid-cols-1 items-center gap-x-6 gap-y-3 border-t border-line p-5 transition-colors first:border-t-0 hover:bg-raised/50 motion-reduce:transition-none sm:px-7 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1.3fr)_minmax(0,1fr)_auto]">
+          <li key={ev.eventKey} className="group relative grid grid-cols-1 items-center gap-x-6 gap-y-4 border-t border-rule p-6 transition-colors duration-300 first:border-t-0 hover:bg-white/[0.03] motion-reduce:transition-none sm:px-8 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1.3fr)_minmax(0,1fr)_auto]">
             <div className="grid grid-cols-1 min-w-0 gap-2">
               <div className="flex items-center gap-3">
                 <EvidenceChip kind="CHAIN" />
-                <code translate="no" className="truncate font-mono text-[13px] text-bone">
+                <code translate="no" className="truncate rounded-md bg-white/[0.06] px-2 py-1 font-mono text-[12.5px] text-bone">
                   {shortHex(ev.txHash, 8, 6)}
                 </code>
               </div>
-              <p className="num text-[13px] text-muted">
-                Block {ev.blockNumber.toLocaleString("en-US")} · log {ev.logIndex}
+              <p className="num text-sm text-muted">
+                Block {ev.blockNumber.toLocaleString("en-US")}, log {ev.logIndex}
               </p>
             </div>
             <div className="grid grid-cols-1 min-w-0 gap-1">
-              <p className="truncate text-[14px] text-bone">to {nameOf(ev.to) ?? shortHex(ev.to, 6, 4)}</p>
-              <p className="truncate text-[13px] text-muted">{ref ? `Carries ${ref}'s reference in its calldata` : ev.refUetr ? "Carries a reference that matches no invoice" : "A plain transfer: it carries no reference"}</p>
+              <p className="truncate text-[15px] text-bone">to {nameOf(ev.to) ?? shortHex(ev.to, 6, 4)}</p>
+              <p className="truncate text-sm text-muted">{ref ? `Carries ${ref}'s reference in its calldata` : ev.refUetr ? "Carries a reference that matches no invoice" : "A plain transfer: it carries no reference"}</p>
             </div>
-            <div className="grid grid-cols-1 gap-2 md:justify-items-end">
-              <span className="text-xl leading-tight font-medium tracking-[-0.02em] text-bone">
+            <div className="grid grid-cols-1 justify-items-start gap-2 md:justify-items-end">
+              <span className="text-2xl leading-tight font-bold tracking-tight text-bone">
                 <Amount units={ev.value} />
               </span>
-              <DotChip dot={EVENT_DOT[st.tone]}>{st.label}</DotChip>
+              <DotChip dot={EVENT_DOT[st.tone]} className={st.tone === "ambiguous" ? "text-hint" : ""}>
+                {st.label}
+              </DotChip>
             </div>
-            <button type="button" onClick={() => onOpen(ev.eventKey)} aria-label={`Open the evidence for transfer ${shortHex(ev.txHash)}`} className={`${ICON_ROUND} justify-self-end after:absolute after:inset-0 after:content-[''] max-md:absolute max-md:top-5 max-md:right-5`}>
+            <button type="button" onClick={() => onOpen(ev.eventKey)} aria-label={`Open the evidence for transfer ${shortHex(ev.txHash)}`} className={`${ICON_ROUND} justify-self-end after:absolute after:inset-0 after:content-[''] max-md:absolute max-md:top-6 max-md:right-6`}>
               <Icon name="arrow" size={16} className="transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0" />
             </button>
           </li>
@@ -172,23 +174,24 @@ export function StatBlocks({ view }: { view: LedgerView }) {
     { label: "On chain, not assigned", units: view.totals.unallocatedOnChain, note: "Arrived, and tied to no invoice.", kinds: ["CHAIN"], testId: "stat-unassigned" },
   ];
   return (
-    <dl className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4" data-testid="stats">
+    <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 xl:grid-cols-4" data-testid="stats">
       {stats.map((stat) => (
-        <div key={stat.label} data-testid={stat.testId} className={`${CARD} flex min-h-[10rem] min-w-0 flex-col p-4 sm:p-5`}>
-          <dt className="grid grid-cols-1 gap-2.5">
-            <span className="flex min-h-3 flex-wrap gap-x-2.5 gap-y-1.5">
-              {stat.kinds.length === 0 ? <span className="font-mono text-[10px] leading-none tracking-[0.12em] text-dim uppercase">Derived</span> : null}
+        <div key={stat.label} data-testid={stat.testId} className={`${CARD} flex min-w-0 flex-col gap-4 p-6`}>
+          <dt className={`${MICRO} leading-tight`}>{stat.label}</dt>
+          <dd className="grid grid-cols-1 gap-2">
+            <span className="block text-4xl leading-none font-bold tracking-tight text-bone">
+              <Amount units={stat.units} />
+            </span>
+            <span className="block text-sm leading-snug text-muted">{stat.note}</span>
+          </dd>
+          <dd className="mt-auto border-t border-rule pt-4">
+            {/* one line, one height, whatever it holds: the four feet stay on one line across the row */}
+            <span className="flex h-4 items-center gap-3">
+              {stat.kinds.length === 0 ? <span className="text-[10.5px] leading-none font-bold tracking-[0.1em] text-muted uppercase">Derived</span> : null}
               {stat.kinds.map((kind) => (
                 <EvidenceChip key={kind} kind={kind} quiet />
               ))}
             </span>
-            <span className={`${MICRO} text-bone/90`}>{stat.label}</span>
-          </dt>
-          <dd className="mt-auto pt-5">
-            <span className="block text-[1.7rem] leading-none font-medium tracking-[-0.035em] text-bone sm:text-[2.35rem]">
-              <Amount units={stat.units} />
-            </span>
-            <span className="mt-2.5 block text-[13px] leading-snug text-muted max-sm:hidden">{stat.note}</span>
           </dd>
         </div>
       ))}

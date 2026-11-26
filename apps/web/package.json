@@ -14,7 +14,7 @@
     "e2e:chain": "node e2e/chain/run.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/schibsted-grotesk": "^5.3.0",
+    "@fontsource-variable/space-grotesk": "^5.3.0",
     "@fontsource/ibm-plex-mono": "^5.2.0",
     "@remitweft/chain": "workspace:*",
     "@remitweft/core": "workspace:*",

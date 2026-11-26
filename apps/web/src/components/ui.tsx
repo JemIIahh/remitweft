@@ -1,6 +1,9 @@
-// RemitWeft's look, as classes and small parts: a near-black ground, bone type, hairlines, pills,
-// and tiny uppercase mono labels. Every page takes its buttons, cards, chips and labels from here,
-// so that they are one product with each other.
+// RemitWeft's look, as classes and small parts: a black void, glass panels on it, one typeface, and
+// white as the only accent. Every page takes its buttons, cards, chips and labels from here, so
+// that they are one product with each other.
+//
+// What is in capitals, and only this: a field's or a row's label, a step's name, and the three
+// evidence stamps (CHAIN, SIGNER, IMPORTED). Everything else is written as a sentence.
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { EvidenceLabel, InvoiceStatus } from "@remitweft/core";
@@ -9,59 +12,69 @@ import { LABEL_MEANING, invoiceStatusInfo, type ConflictKind, type Tone } from "
 
 // ---- Classes -----------------------------------------------------------------------------------
 
-const PILL_BASE =
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-full font-mono font-medium tracking-[0.12em] whitespace-nowrap uppercase transition-colors motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-45 aria-disabled:cursor-not-allowed aria-disabled:opacity-45";
+const BUTTON_BASE =
+  "inline-flex shrink-0 items-center justify-center gap-2 rounded-xl font-sans font-bold whitespace-nowrap transition-[background-color,border-color,box-shadow,color,opacity,transform] duration-300 motion-reduce:transition-none active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100 aria-disabled:cursor-not-allowed aria-disabled:opacity-45";
 
-/** A pill's size: the usual one (44px tall), or the small one for a card's foot or a table row. */
-export const PILL = `${PILL_BASE} min-h-11 px-5 text-[11px]`;
-export const PILL_SM = `${PILL_BASE} min-h-9 px-3.5 text-[10.5px]`;
+/** A button's size: the usual one (48px tall), or the small one for a bar, a card's foot or a table row. */
+const PILL = `${BUTTON_BASE} min-h-12 px-6 text-[15px]`;
+const PILL_SM = `${BUTTON_BASE} min-h-10 px-4 text-[13.5px]`;
 
-const PRIMARY_INK =
-  "bg-bone text-ink hover:bg-white disabled:hover:bg-bone [.on-paper_&]:bg-ink [.on-paper_&]:text-bone [.on-paper_&]:hover:bg-black";
-const SECONDARY_INK =
-  "border border-line bg-raised text-bone hover:border-bone/40 disabled:hover:border-line [.on-paper_&]:border-ink/25 [.on-paper_&]:bg-transparent [.on-paper_&]:text-ink [.on-paper_&]:hover:border-ink/60";
+const PRIMARY_INK = "face-primary hover:shadow-glow-soft disabled:hover:shadow-none";
+const SECONDARY_INK = "border border-white/10 bg-white/10 text-bone hover:border-white/20 hover:bg-white/20 disabled:hover:border-white/10 disabled:hover:bg-white/10";
 
-/** The bone pill: the one thing to do next. */
+/** The white button, running to grey: the one thing to do next. */
 export const PRIMARY = `${PILL} ${PRIMARY_INK}`;
 export const PRIMARY_SM = `${PILL_SM} ${PRIMARY_INK}`;
-/** The raised dark pill: another thing to do. */
+/** The glass button: another thing to do. */
 export const SECONDARY = `${PILL} ${SECONDARY_INK}`;
 export const SECONDARY_SM = `${PILL_SM} ${SECONDARY_INK}`;
 
-/** A rounded panel on the ground. */
-export const CARD = "rounded-2xl border border-line bg-panel";
-/** A card that is a way on: its border lifts on hover and while a link inside has the keyboard. */
-export const LINK_CARD = `${CARD} relative transition-colors hover:border-bone/30 has-[:focus-visible]:border-bone/50 motion-reduce:transition-none`;
+/** A glass panel on the void. */
+export const CARD = "rounded-3xl glass";
+/** The one card a screen is about: darker, and further forward. */
+export const CARD_HEAVY = "rounded-3xl glass-heavy";
+/** The darker panel a card keeps its rows in. Nothing else sits inside a card. */
+export const INNER = "rounded-2xl glass-inner";
+/** The ledger board's card: the same edge, on an opaque ground, so that what stays put while the board scrolls can cover what passes under it. */
+export const CARD_SOLID = "rounded-3xl border border-glass-border bg-panel shadow-glass";
+/** A drawer from the right, and a window in the middle: the heaviest glass, over a dimmed and blurred page. */
+export const SHEET_DRAWER = "flex h-full flex-col border-l border-glass-border bg-[#060606]/95 backdrop-blur-2xl";
+export const SHEET_WINDOW = "flex max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-3xl border border-glass-border bg-[#060606]/95 shadow-2xl shadow-black backdrop-blur-2xl";
+/** A sheet's foot: where its buttons are. */
+export const SHEET_FOOT = "flex flex-wrap items-center justify-end gap-2 border-t border-rule px-6 py-4 sm:px-8";
+/** A sheet's body: what scrolls between its head and its foot. */
+export const SHEET_BODY = "grid grid-cols-1 content-start gap-6 overflow-y-auto px-6 py-6 sm:px-8";
+/** A card that is a way on: its edge lifts on hover and while a link inside has the keyboard. */
+export const LINK_CARD = `${CARD} relative transition-colors duration-300 hover:border-white/30 has-[:focus-visible]:border-white/50 motion-reduce:transition-none`;
 
-/** The tiny uppercase label over or beside what it names. */
-export const MICRO = "font-mono text-[10.5px] leading-none tracking-[0.14em] text-soft uppercase";
+/** The label over a field or beside a row's value: small, bold, in capitals. */
+export const MICRO = "font-sans text-[11px] leading-none font-bold tracking-[0.12em] text-soft uppercase";
 
-/** A page's headline, in the display type. */
-export const H1 = "text-[2.15rem] leading-[1.02] font-semibold tracking-[-0.04em] text-bone sm:text-5xl";
+/** A small glass pill: what the data is (a local fixture, mainnet), an address. */
+export const GLASS_PILL =
+  "inline-flex min-h-10 shrink-0 items-center gap-2 rounded-full border border-white/15 bg-black/40 px-4 font-sans text-[13px] font-bold whitespace-nowrap text-bone backdrop-blur-xl";
+
+/** A page's headline. */
+const H1 = "text-4xl leading-[1.05] font-bold tracking-tighter text-bone sm:text-5xl";
 /** A landing section's headline. */
-export const H2 = "text-[2.1rem] leading-[1.03] font-semibold tracking-[-0.04em] text-bone md:text-[3.4rem]";
+export const H2 = "text-4xl leading-[1.05] font-bold tracking-tight text-bone md:text-5xl";
 /** A panel's title. */
-export const PANEL_TITLE = "text-lg leading-snug font-medium tracking-[-0.02em] text-bone";
-
-/** A link in running text. */
-export const TEXT_LINK =
-  "text-bone underline decoration-bone/40 underline-offset-4 transition-colors hover:decoration-bone motion-reduce:transition-none [.on-paper_&]:text-ink [.on-paper_&]:decoration-ink/40";
+export const PANEL_TITLE = "text-xl leading-snug font-bold tracking-tight text-bone";
 
 /** A text field. Its edge is the only thing that says "type here", so it is 3:1 on the ground. */
 export const FIELD =
-  "min-h-11 w-full rounded-xl border border-dim bg-ink px-3 text-bone transition-colors placeholder:text-muted hover:border-bone/60 motion-reduce:transition-none aria-invalid:border-bad";
+  "min-h-12 w-full rounded-xl border border-dim bg-black/20 px-4 text-[15px] text-bone transition-colors duration-300 placeholder:text-muted hover:border-white/50 focus-visible:border-white motion-reduce:transition-none aria-invalid:border-bad";
 
-/** A segmented control: one rounded track, the chosen choice filled. */
-export const SEGMENTS = "inline-flex max-w-full items-center gap-1 rounded-full border border-line bg-panel p-1";
+/** A segmented control: one rounded track, the chosen choice a white pill. */
+export const SEGMENTS = "inline-flex max-w-full items-center gap-1 rounded-xl border border-white/10 bg-black/30 p-1";
 export const SEGMENT =
-  "inline-flex min-h-9 shrink-0 items-center gap-2 rounded-full px-3.5 font-mono text-[10.5px] tracking-[0.12em] whitespace-nowrap text-muted uppercase transition-colors hover:text-bone motion-reduce:transition-none aria-pressed:bg-bone aria-pressed:text-ink aria-[current=step]:bg-bone aria-[current=step]:text-ink aria-selected:bg-bone aria-selected:text-ink";
+  "inline-flex min-h-9 shrink-0 items-center justify-center gap-2 rounded-lg px-4 font-sans text-sm font-medium whitespace-nowrap text-muted transition-colors duration-300 hover:text-bone motion-reduce:transition-none aria-pressed:bg-white aria-pressed:text-black aria-[current=step]:bg-white aria-[current=step]:text-black aria-selected:bg-white aria-selected:text-black";
 
-/** A round icon button. */
-export const ICON_BUTTON =
-  "grid size-9 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-raised hover:text-bone motion-reduce:transition-none [.on-paper_&]:text-ink/60 [.on-paper_&]:hover:bg-ink/10 [.on-paper_&]:hover:text-ink";
-/** The round arrow at the foot of a card: the card's way on. */
+/** A small square icon button. */
+export const ICON_BUTTON = "grid size-9 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-white/10 hover:text-bone motion-reduce:transition-none";
+/** The round arrow at the foot of a card: the card's way on. It turns white when the card is pointed at. */
 export const ICON_ROUND =
-  "grid size-11 shrink-0 place-items-center rounded-full bg-bone text-ink transition-transform motion-reduce:transition-none [.on-paper_&]:bg-ink [.on-paper_&]:text-bone";
+  "grid size-11 shrink-0 place-items-center rounded-full border border-white/10 bg-white/10 text-bone transition-colors duration-300 group-hover:border-white group-hover:bg-white group-hover:text-black motion-reduce:transition-none";
 
 // ---- Icons -------------------------------------------------------------------------------------
 
@@ -187,7 +200,7 @@ export function Icon({ name, size = 16, className }: { name: IconName; size?: nu
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.4"
+      strokeWidth="1.5"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -200,16 +213,14 @@ export function Icon({ name, size = 16, className }: { name: IconName; size?: nu
 
 // ---- Labels and chips --------------------------------------------------------------------------
 
-/** The tiny label, with the jade mark after it when it heads something. */
+/** The small label in capitals. */
 export function Micro({
   children,
-  marker = false,
   className = "",
   as: As = "p",
   id,
 }: {
   children: ReactNode;
-  marker?: boolean;
   className?: string;
   as?: "p" | "span" | "h2" | "h3" | "div" | "dt";
   id?: string;
@@ -217,12 +228,6 @@ export function Micro({
   return (
     <As id={id} className={`${MICRO} ${className}`}>
       {children}
-      {marker ? (
-        <span aria-hidden="true" className="text-chain">
-          {" "}
-          &gt;
-        </span>
-      ) : null}
     </As>
   );
 }
@@ -233,33 +238,36 @@ const EVIDENCE: Record<EvidenceLabel, { icon: IconName; ink: string }> = {
   IMPORTED: { icon: "doc", ink: "text-imported" },
 };
 
-/** CHAIN / SIGNER / IMPORTED: always an icon and the word, never the colour alone. */
+/**
+ * CHAIN / SIGNER / IMPORTED, as a stamp: always an icon and the word, never the colour alone. The
+ * colour is the word's and a thin edge's, and never a fill.
+ */
 export function EvidenceChip({ kind, quiet = false, className = "" }: { kind: EvidenceLabel; quiet?: boolean; className?: string }) {
   const { icon, ink } = EVIDENCE[kind];
   return (
     <span
       title={`${kind}: ${LABEL_MEANING[kind].long}`}
       data-evidence={kind}
-      className={`inline-flex shrink-0 items-center gap-1.5 font-mono text-[10px] leading-none tracking-[0.12em] uppercase ${ink} ${
-        quiet ? "" : "rounded-full border border-current/30 px-2 py-[5px]"
+      className={`inline-flex shrink-0 items-center gap-1.5 font-sans text-[10.5px] leading-none font-bold tracking-[0.1em] uppercase ${ink} ${
+        quiet ? "" : "rounded-full border border-current/35 px-2.5 py-1.5"
       } ${className}`}
     >
-      <Icon name={icon} size={11} />
+      <Icon name={icon} size={12} />
       {kind}
     </span>
   );
 }
 
 const STATUS_DOT: Record<Tone, string> = {
-  settled: "bg-[var(--dot)]",
+  settled: "bg-[var(--dot)] shadow-[0_0_8px_var(--dot)]",
   partial: "bg-[linear-gradient(to_right,var(--dot)_50%,transparent_50%)] ring-1 ring-inset ring-[var(--dot)]",
   unresolved: "bg-hint",
-  outstanding: "bg-current opacity-35",
+  outstanding: "bg-current opacity-40",
 };
 
 /**
  * An invoice's status, in a word with a dot. The dot takes the colour of the evidence that covers
- * the invoice (jade CHAIN, periwinkle SIGNER), amber when a payment fits and nothing proves it.
+ * the invoice (CHAIN, SIGNER), amber when a payment fits and nothing proves it.
  */
 export function StatusChip({ status, evidence = "CHAIN", compact = false, className = "" }: { status: InvoiceStatus; evidence?: EvidenceLabel; compact?: boolean; className?: string }) {
   const s = invoiceStatusInfo(status);
@@ -268,8 +276,8 @@ export function StatusChip({ status, evidence = "CHAIN", compact = false, classN
     <span
       title={s.blurb}
       data-status={status}
-      className={`inline-flex shrink-0 items-center gap-1.5 font-mono leading-none whitespace-nowrap uppercase ${
-        compact ? "text-[9.5px] tracking-[0.1em]" : "rounded-full border border-current/25 px-2.5 py-[5px] text-[10.5px] tracking-[0.12em]"
+      className={`inline-flex shrink-0 items-center gap-1.5 font-sans leading-none font-medium whitespace-nowrap ${s.tone === "unresolved" ? "text-hint" : "text-bone"} ${
+        compact ? "text-[11.5px]" : "rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs"
       } ${className}`}
       style={{ "--dot": dot } as CSSProperties}
     >
@@ -282,7 +290,7 @@ export function StatusChip({ status, evidence = "CHAIN", compact = false, classN
 /** A plain chip with a dot: a transfer's state, a mode, a verdict. */
 export function DotChip({
   children,
-  dot = "bg-current opacity-35",
+  dot = "bg-current opacity-40",
   className = "",
   title,
 }: {
@@ -294,7 +302,7 @@ export function DotChip({
   return (
     <span
       title={title}
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-current/25 px-2.5 py-[5px] font-mono text-[10.5px] leading-none tracking-[0.12em] whitespace-nowrap uppercase ${className}`}
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1.5 font-sans text-xs leading-none font-medium whitespace-nowrap ${className}`}
     >
       <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${dot}`} />
       {children}
@@ -308,7 +316,7 @@ export function CodePill({ children, tone = "bad" }: { children: ReactNode; tone
     <code
       translate="no"
       className={`inline-block max-w-full rounded-md border px-1.5 py-0.5 align-baseline font-mono text-[11px] leading-tight break-all ${
-        tone === "bad" ? "border-bad/40 text-bad" : "border-current/25 text-soft"
+        tone === "bad" ? "border-bad/45 text-bad" : "border-white/15 text-soft"
       }`}
     >
       {children}
@@ -316,12 +324,12 @@ export function CodePill({ children, tone = "bad" }: { children: ReactNode; tone
   );
 }
 
-/** An amount of QUSDC: the figure in the text's type, the unit small and mono beside it. */
+/** An amount of QUSDC: the figure large, the unit small and quiet beside it. */
 export function Amount({ units, unit = true, className = "" }: { units: string | bigint; unit?: boolean; className?: string }) {
   return (
     <span className={`whitespace-nowrap ${className}`}>
       <span className="num">{formatQusdc(units)}</span>
-      {unit ? <span className="ml-[0.35em] font-mono text-[0.58em] font-normal tracking-[0.1em] text-soft">QUSDC</span> : null}
+      {unit ? <span className="ml-[0.4em] font-sans text-[max(0.5em,11px)] font-normal tracking-normal text-soft">QUSDC</span> : null}
     </span>
   );
 }
@@ -361,7 +369,7 @@ export function CopyButton({ value, label, className = "" }: { value: string; la
   return (
     <button
       type="button"
-      className={`${ICON_BUTTON} size-7 ${done ? "text-chain" : ""} ${className}`}
+      className={`${ICON_BUTTON} size-7 ${done ? "text-bone" : ""} ${className}`}
       onClick={() => void copy(value)}
       aria-label={done ? "Copied" : `Copy ${label}`}
       title={done ? "Copied" : `Copy ${label}`}
@@ -371,7 +379,7 @@ export function CopyButton({ value, label, className = "" }: { value: string; la
   );
 }
 
-/** A hash or an address: mono, shortened on screen, whole when copied, with a way to the explorer. */
+/** A hash or an address: mono in a small dark pill, shortened on screen, whole when copied, with a way to the explorer. */
 export function Hash({
   value,
   label,
@@ -389,7 +397,7 @@ export function Hash({
 }) {
   return (
     <span className="inline-flex max-w-full min-w-0 items-center gap-0.5 align-middle">
-      <code translate="no" title={value} className={`min-w-0 font-mono text-[12.5px] text-bone [.on-paper_&]:text-ink ${full ? "break-all" : "truncate"}`}>
+      <code translate="no" title={value} className={`min-w-0 rounded-md bg-white/[0.06] px-2 py-1 font-mono text-[12.5px] text-bone ${full ? "break-all" : "truncate"}`}>
         {full ? value : shortHex(value, head, tail)}
       </code>
       <CopyButton value={value} label={label} />
@@ -409,14 +417,14 @@ export function Hash({
   );
 }
 
-/** One fact of a list: its name, its value, and which kind of fact it is when that matters. */
+/** One fact of a list, as a row: its label at the left, its value at the right, a hairline between rows. */
 export function Fact({ k, children, label }: { k: string; children: ReactNode; label?: EvidenceLabel }) {
   return (
-    <div className="grid min-h-12 grid-cols-[8.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-1 border-t border-rule py-2 first:border-t-0 max-sm:grid-cols-1 max-sm:gap-y-1.5 max-sm:py-2.5">
+    <div className="flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-rule py-3 first:border-t-0">
       <dt className={MICRO}>{k}</dt>
-      <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[14px] text-bone [.on-paper_&]:text-ink">
+      <dd className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-right text-[15px] text-bone">
         {children}
-        {label ? <EvidenceChip kind={label} quiet className="ml-auto" /> : null}
+        {label ? <EvidenceChip kind={label} quiet /> : null}
       </dd>
     </div>
   );
@@ -470,13 +478,13 @@ export function DialogHead({
   closeLabel?: string;
 }) {
   return (
-    <header className="flex items-start gap-4 border-b border-line px-5 pt-5 pb-4 sm:px-7 sm:pt-6">
-      <div className="grid grid-cols-1 min-w-0 flex-1 gap-2.5">
-        <Micro marker>{kicker}</Micro>
-        <h2 id={titleId} className="text-[1.6rem] leading-[1.08] font-semibold tracking-[-0.03em] text-bone wrap-anywhere">
+    <header className="flex items-start gap-4 border-b border-rule px-6 pt-6 pb-5 sm:px-8 sm:pt-8">
+      <div className="grid min-w-0 flex-1 grid-cols-1 gap-3">
+        <Micro>{kicker}</Micro>
+        <h2 id={titleId} className="text-2xl leading-[1.1] font-bold tracking-tight text-bone wrap-anywhere">
           {title}
         </h2>
-        {children ? <div className="max-w-xl text-[14px] leading-relaxed text-muted">{children}</div> : null}
+        {children ? <div className="max-w-xl text-[15px] leading-relaxed text-muted">{children}</div> : null}
       </div>
       <button type="button" className={`${ICON_BUTTON} -mt-1 -mr-2`} onClick={onClose} aria-label={closeLabel}>
         <Icon name="cross" size={16} />
@@ -497,21 +505,18 @@ export function EmptyState({
   title,
   children,
   action,
-  art,
   testId,
 }: {
   title: ReactNode;
   children?: ReactNode;
   action?: ReactNode;
-  art?: ReactNode;
   testId?: string;
 }) {
   return (
-    <div data-testid={testId} className={`${CARD} relative isolate flex flex-col items-start gap-5 overflow-hidden p-6 sm:flex-row sm:items-center sm:justify-between sm:gap-8 sm:p-7`}>
-      {art}
-      <div className="grid grid-cols-1 min-w-0 gap-1.5">
-        <p className="text-lg leading-snug font-medium tracking-[-0.02em] text-bone">{title}</p>
-        {children ? <div className="max-w-xl text-[14.5px] leading-relaxed text-muted">{children}</div> : null}
+    <div data-testid={testId} className={`${CARD} flex flex-col items-start gap-6 p-6 sm:flex-row sm:items-center sm:justify-between sm:gap-8 sm:p-8`}>
+      <div className="grid min-w-0 grid-cols-1 gap-2">
+        <p className={PANEL_TITLE}>{title}</p>
+        {children ? <div className="max-w-xl text-[15px] leading-relaxed text-muted">{children}</div> : null}
       </div>
       {action ? <div className="flex shrink-0 flex-wrap gap-2">{action}</div> : null}
     </div>
@@ -521,9 +526,9 @@ export function EmptyState({
 /** Why something could not be shown, in words for a person, and a button to try again. */
 export function ErrorState({ message, code, onRetry, retrying = false }: { message: string; code?: string; onRetry?: () => void; retrying?: boolean }) {
   return (
-    <div role="alert" data-testid="error-state" className="grid grid-cols-1 gap-4 rounded-2xl border border-bad/45 bg-bad/[0.06] p-5 text-bone sm:flex sm:items-center sm:justify-between sm:gap-6">
-      <p className="flex min-w-0 gap-3 text-[14.5px] leading-relaxed wrap-anywhere">
-        <span aria-hidden="true" className="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-bad" />
+    <div role="alert" data-testid="error-state" className="grid grid-cols-1 gap-4 rounded-2xl border border-bad/50 bg-black/40 p-6 text-bone sm:flex sm:items-center sm:justify-between sm:gap-6">
+      <p className="flex min-w-0 gap-3 text-[15px] leading-relaxed wrap-anywhere">
+        <Icon name="alert" size={16} className="mt-1 text-bad" />
         <span>
           {message} {code ? <CodePill>{code}</CodePill> : null}
         </span>
@@ -537,21 +542,12 @@ export function ErrorState({ message, code, onRetry, retrying = false }: { messa
   );
 }
 
-/** A line a person is told, in a box. */
+/** A line a person is told, in a box. Its tone is the colour of its edge and its mark, never of its ground. */
 export function Notice({ tone = "plain", icon, children, className = "" }: { tone?: "plain" | "hint" | "bad" | "ok" | "signer"; icon?: IconName; children: ReactNode; className?: string }) {
-  const ink =
-    tone === "hint"
-      ? "border-hint/40 bg-hint/[0.07]"
-      : tone === "bad"
-        ? "border-bad/45 bg-bad/[0.07]"
-        : tone === "ok"
-          ? "border-chain/40 bg-chain/[0.07]"
-          : tone === "signer"
-            ? "border-signer/40 bg-signer/[0.07]"
-            : "border-line bg-raised";
+  const edge = tone === "hint" ? "border-hint/45" : tone === "bad" ? "border-bad/50" : tone === "ok" ? "border-chain/45" : tone === "signer" ? "border-signer/45" : "border-white/10";
   const mark = tone === "hint" ? "text-hint" : tone === "bad" ? "text-bad" : tone === "ok" ? "text-chain" : tone === "signer" ? "text-signer" : "text-muted";
   return (
-    <div className={`flex min-w-0 items-start gap-3 rounded-xl border p-3.5 text-[14px] leading-relaxed text-bone ${ink} ${className}`}>
+    <div className={`flex min-w-0 items-start gap-3 rounded-xl border bg-white/[0.04] p-4 text-[14.5px] leading-relaxed text-bone ${edge} ${className}`}>
       {icon ? <Icon name={icon} size={16} className={`mt-[3px] ${mark}`} /> : null}
       <div className="min-w-0 flex-1">{children}</div>
     </div>
@@ -577,59 +573,131 @@ export function CommandText({ text }: { text: string }) {
   );
 }
 
+// ---- Steps -------------------------------------------------------------------------------------
+
+export interface Step {
+  key: string;
+  label: string;
+}
+
+/** From which width every step shows its name. Narrower, only the current one does. */
+const NAMES = {
+  sm: { rest: "max-sm:hidden", now: "max-sm:left-1/2 max-sm:-translate-x-1/2" },
+  lg: { rest: "max-lg:hidden", now: "max-lg:left-1/2 max-lg:-translate-x-1/2" },
+} as const;
+
+/**
+ * Steps on a line: a lit dot for each one reached, a dark one for each still ahead, and the
+ * current one glowing. The dots are evenly spaced and every dot is a button. Where there is no
+ * room for six names, only the current step keeps its own.
+ * `fillMs` runs light along the line from the current step to the next one, for a path that plays.
+ */
+export function Stepper({
+  steps,
+  current,
+  onGo,
+  label,
+  testId,
+  stepTestId,
+  fillMs,
+  fillKey,
+  numbered = true,
+  namesFrom = "lg",
+  className = "",
+}: {
+  steps: readonly Step[];
+  current: number;
+  onGo(index: number): void;
+  label: string;
+  testId?: string;
+  stepTestId?: (step: Step, index: number) => string;
+  fillMs?: number | null;
+  fillKey?: string | number;
+  /** whether a step's name carries its number ("1. Connect") */
+  numbered?: boolean;
+  namesFrom?: keyof typeof NAMES;
+  className?: string;
+}) {
+  const last = Math.max(1, steps.length - 1);
+  const names = NAMES[namesFrom];
+  return (
+    <nav aria-label={label} data-testid={testId} className={`min-w-0 ${className}`}>
+      <ol className="relative flex justify-between pb-8">
+        {/* the line the dots sit on: lit as far as the current step, and filling toward the next while it plays */}
+        <li aria-hidden="true" className="absolute top-4 right-4 left-4 h-0.5 -translate-y-1/2 bg-white/10">
+          <i className="absolute inset-y-0 left-0 bg-white/60 transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${(current / last) * 100}%` }} />
+          {fillMs && current < last ? (
+            <i key={fillKey} className="stage-fill absolute inset-y-0 bg-white/60" style={{ left: `${(current / last) * 100}%`, width: `${100 / last}%`, "--stage-ms": `${fillMs}ms` } as CSSProperties} />
+          ) : null}
+        </li>
+        {steps.map((step, i) => {
+          const reached = i <= current;
+          const now = i === current;
+          const side = i === 0 ? "left-0" : i === steps.length - 1 ? "right-0" : "left-1/2 -translate-x-1/2";
+          return (
+            <li key={step.key} className="relative z-10">
+              <button
+                type="button"
+                data-testid={stepTestId?.(step, i)}
+                aria-current={now ? "step" : undefined}
+                aria-label={`Step ${i + 1}: ${step.label}`}
+                onClick={() => onGo(i)}
+                className="group relative block rounded-full"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`grid size-8 place-items-center rounded-full border-2 text-xs font-bold transition-[background-color,border-color,box-shadow,color] duration-300 motion-reduce:transition-none ${
+                    now ? "border-white bg-white text-black shadow-glow" : reached ? "border-white bg-white text-black" : "border-white/20 bg-black text-muted group-hover:border-white/50 group-hover:text-bone"
+                  }`}
+                >
+                  {now ? <i className="size-2 rounded-full bg-black" /> : reached ? <Icon name="check" size={14} /> : i + 1}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`absolute top-11 text-[11px] leading-none font-bold tracking-[0.08em] whitespace-nowrap uppercase transition-colors motion-reduce:transition-none ${side} ${
+                    reached ? "text-bone" : "text-muted group-hover:text-bone"
+                  } ${now ? (i === 0 || i === steps.length - 1 ? "" : names.now) : names.rest}`}
+                >
+                  {numbered ? `${i + 1}. ` : ""}
+                  {step.label}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
 // ---- Page furniture ----------------------------------------------------------------------------
 
-/** A numbered section's head: "01  Invoices", a hairline to the right edge, and a few words at its end. */
-export function SectionRule({ n, title, aside, id }: { n: number; title: ReactNode; aside?: ReactNode; id?: string }) {
+/** A section's head: its title, and a few words or a button at its far end. */
+export function SectionRule({ title, aside, id }: { title: ReactNode; aside?: ReactNode; id?: string }) {
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-      <h2 id={id} className="flex min-w-0 items-baseline gap-3 text-[16px] font-medium tracking-[-0.01em] text-bone">
-        <span aria-hidden="true" className="font-mono text-[12px] text-muted">
-          {String(n).padStart(2, "0")}
-        </span>
-        <span className="min-w-0 wrap-anywhere">{title}</span>
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-3">
+      <h2 id={id} className="min-w-0 text-2xl leading-tight font-bold tracking-tight text-bone wrap-anywhere">
+        {title}
       </h2>
-      <span aria-hidden="true" className="h-px min-w-6 flex-1 bg-line" />
-      {aside ? <div className="flex min-w-0 items-center gap-2 text-[13px] text-muted">{aside}</div> : null}
+      {aside ? <div className="flex min-w-0 items-center gap-3 text-sm text-muted">{aside}</div> : null}
     </div>
   );
 }
 
-/**
- * The head of an app page: a tiny label, the headline in two tones (bone, then muted), a line
- * under it, and the page's own swatch of cloth at its right.
- */
-export function PageHead({
-  label,
-  title,
-  muted,
-  children,
-  art,
-  titleId,
-}: {
-  label: ReactNode;
-  title: ReactNode;
-  muted?: ReactNode;
-  children?: ReactNode;
-  art?: ReactNode;
-  titleId?: string;
-}) {
+/** The head of an app page: the headline in two tones (white, then fading to grey), and a line under it. */
+export function PageHead({ title, muted, children, titleId }: { title: ReactNode; muted?: ReactNode; children?: ReactNode; titleId?: string }) {
   return (
-    <header className={`relative isolate grid grid-cols-1 content-center gap-3.5 ${art ? "lg:min-h-[10.5rem]" : ""}`}>
-      {art ? (
-        <div className="pointer-events-none absolute -inset-y-3 right-0 -z-10 hidden w-[22rem] [mask-image:linear-gradient(to_bottom,black_65%,transparent)] lg:block">{art}</div>
-      ) : null}
-      <Micro marker>{label}</Micro>
-      <h1 id={titleId} className={`${H1} text-balance wrap-anywhere ${art ? "lg:max-w-[calc(100%-21rem)]" : ""}`}>
+    <header className="grid grid-cols-1 gap-4">
+      <h1 id={titleId} className={`${H1} text-balance wrap-anywhere`}>
         {title}
         {muted ? (
           <>
             {" "}
-            <span className="text-muted sm:block">{muted}</span>
+            <span className="text-fade">{muted}</span>
           </>
         ) : null}
       </h1>
-      {children ? <div className={`max-w-2xl text-[15px] leading-relaxed text-pretty text-muted ${art ? "lg:max-w-[min(42rem,calc(100%-21rem))]" : ""}`}>{children}</div> : null}
+      {children ? <div className="max-w-2xl text-lg leading-relaxed font-light text-pretty text-muted">{children}</div> : null}
     </header>
   );
 }

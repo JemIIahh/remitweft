@@ -5,7 +5,7 @@ import { TRUST_WORD } from "../lib/anchor";
 import { CLI_COMMAND, CLI_FIXTURE_COMMAND, CLI_HINT, cliFilesHint } from "../lib/copy";
 import { invoiceStatusInfo } from "../lib/status";
 import { VERDICT_WORD, checkStatus, countChecks, limitLines, verdictOf, type CheckStatus, type Verdict } from "../lib/verify";
-import { CodePill, CommandText, CopyButton, EvidenceChip, Icon, MICRO, Micro, PRIMARY_SM, SECONDARY_SM, Skeleton, StatusChip, type IconName } from "./ui";
+import { CARD, CodePill, CommandText, CopyButton, EvidenceChip, INNER, Icon, MICRO, Micro, PANEL_TITLE, PRIMARY_SM, SECONDARY_SM, Skeleton, StatusChip, type IconName } from "./ui";
 import { TrustMark, type TrustKind } from "./TrustChip";
 
 /** How far a run has got: the transfers it has re-read from the chain so far. */
@@ -31,16 +31,17 @@ export const CHECK_PREVIEW: ReadonlyArray<readonly [string, string]> = [
 ];
 
 const STATUS: Record<CheckStatus, { word: string; icon: IconName; ink: string; said: string }> = {
-  pass: { word: "Pass", icon: "check", ink: "text-chain", said: "Passed" },
-  fail: { word: "Fail", icon: "cross", ink: "text-bad", said: "Failed" },
-  skip: { word: "Skip", icon: "dash", ink: "text-muted", said: "Not applicable" },
-  unknown: { word: "????", icon: "question", ink: "text-hint", said: "Could not be checked" },
+  pass: { word: "Passed", icon: "check", ink: "text-bone", said: "Passed" },
+  fail: { word: "Failed", icon: "cross", ink: "text-bad", said: "Failed" },
+  skip: { word: "Skipped", icon: "dash", ink: "text-muted", said: "Not applicable" },
+  unknown: { word: "Not known", icon: "question", ink: "text-hint", said: "Could not be checked" },
 };
 
 const VERDICT: Record<Verdict, { icon: IconName; ink: string; ring: string }> = {
-  valid: { icon: "check", ink: "text-chain", ring: "border-chain/45 bg-chain/[0.06]" },
-  invalid: { icon: "cross", ink: "text-bad", ring: "border-bad/45 bg-bad/[0.06]" },
-  undetermined: { icon: "question", ink: "text-hint", ring: "border-hint/45 bg-hint/[0.06]" },
+  // a verdict's colour is its edge's and its word's, never its ground's; a valid one is white, with a little light
+  valid: { icon: "check", ink: "text-bone", ring: "border-white/40 shadow-glow-soft" },
+  invalid: { icon: "cross", ink: "text-bad", ring: "border-bad/55" },
+  undetermined: { icon: "question", ink: "text-hint", ring: "border-hint/55" },
 };
 
 function Row({ n, title, plain, status, label, code, i }: { n: number; title: string; plain: string; status?: CheckStatus; label?: VerifyCheck["label"]; code?: string | undefined; i: number }) {
@@ -49,23 +50,23 @@ function Row({ n, title, plain, status, label, code, i }: { n: number; title: st
     <li
       data-testid="verify-check"
       data-status={status ?? "pending"}
-      className={`grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-3 border-t border-line py-3.5 first:border-t-0 sm:grid-cols-[1.75rem_minmax(0,1fr)_auto] ${status ? "rise" : ""}`}
+      className={`grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-4 border-t border-rule py-4 first:border-t-0 sm:grid-cols-[1.5rem_minmax(0,1fr)_6.5rem] ${status ? "rise" : ""}`}
       style={{ "--i": i } as CSSProperties}
     >
-      <span aria-hidden="true" className="pt-[3px] font-mono text-[11px] text-dim">
-        {String(n).padStart(2, "0")}
+      <span aria-hidden="true" className="num text-sm leading-6 text-muted">
+        {n}
       </span>
-      <div className="grid grid-cols-1 min-w-0 gap-1">
-        <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[15px] leading-snug font-medium text-bone">
+      <div className="grid min-w-0 grid-cols-1 gap-1">
+        <p className={`flex flex-wrap items-center gap-x-3 gap-y-2 text-base leading-6 text-bone ${status === "fail" ? "font-bold" : "font-medium"}`}>
           {s ? <span className="sr-only">{s.said}: </span> : null}
           {title}
           {label ? <EvidenceChip kind={label} quiet /> : null}
           {code && (status === "fail" || status === "unknown") ? <CodePill tone={status === "fail" ? "bad" : "plain"}>{code}</CodePill> : null}
         </p>
-        <p className={`text-[13.5px] leading-relaxed wrap-anywhere ${status === "fail" ? "text-bone/90" : "text-muted"}`}>{plain}</p>
+        <p className={`text-sm leading-relaxed wrap-anywhere ${status === "fail" ? "text-bone" : "text-muted"}`}>{plain}</p>
       </div>
-      <span aria-hidden="true" className={`flex items-center gap-1.5 self-start pt-[2px] font-mono text-[10.5px] tracking-[0.14em] uppercase max-sm:col-start-2 max-sm:pt-1.5 ${s ? s.ink : "text-dim"}`}>
-        {s ? <Icon name={s.icon} size={13} /> : <span className="size-1.5 rounded-full bg-current opacity-60" />}
+      <span aria-hidden="true" className={`flex items-center gap-2 self-start text-sm leading-6 max-sm:col-start-2 max-sm:pt-1 ${status === "fail" ? "font-bold" : "font-medium"} ${s ? s.ink : "text-muted"}`}>
+        {s ? <Icon name={s.icon} size={14} /> : <span className="size-1.5 rounded-full border border-current" />}
         {s ? s.word : "Not run"}
       </span>
     </li>
@@ -79,28 +80,28 @@ export function VerdictHead({ report }: { report: VerifyReport }) {
   const counts = countChecks(report.checks);
   const firstFail = report.checks.find((c) => checkStatus(c) === "fail");
   return (
-    <div data-testid="verdict" data-verdict={verdict} className={`pop flex items-center gap-4 rounded-xl border p-4 sm:p-5 ${v.ring}`}>
-      <span aria-hidden="true" className={`grid grid-cols-1 size-11 shrink-0 place-items-center rounded-full border border-current/40 ${v.ink}`}>
+    <div data-testid="verdict" data-verdict={verdict} className={`pop flex flex-wrap items-center gap-x-6 gap-y-4 rounded-2xl border bg-black/40 p-6 ${v.ring}`}>
+      <span aria-hidden="true" className={`grid size-12 shrink-0 grid-cols-1 place-items-center rounded-full ${verdict === "valid" ? "bg-white text-black shadow-glow" : `border border-current ${v.ink}`}`}>
         <Icon name={v.icon} size={20} />
       </span>
-      <div className="grid grid-cols-1 min-w-0 gap-1">
-        <p className={`font-mono text-[1.35rem] leading-none font-medium tracking-[0.1em] uppercase ${v.ink}`}>{VERDICT_WORD[verdict]}</p>
-        <p className="text-[14px] leading-relaxed text-bone/85">
+      <div className="grid min-w-0 flex-1 grid-cols-1 gap-2">
+        <p className={`text-3xl leading-none font-bold tracking-tight ${v.ink}`}>{VERDICT_WORD[verdict]}</p>
+        <p className="text-[15px] leading-relaxed text-muted">
           {report.summary.replace(/^(Verified|Rejected|Valid|Invalid)[.:]\s*/i, "")}
           {verdict === "invalid" && firstFail ? ` First failure: ${firstFail.title}.` : ""}
           {verdict === "undetermined" ? " A check that could not be carried out is neither a pass nor a fail." : ""}
         </p>
       </div>
-      <p className="ml-auto hidden shrink-0 gap-3 font-mono text-[10.5px] tracking-[0.12em] text-muted uppercase sm:flex">
+      <p className="hidden shrink-0 gap-4 text-sm text-muted sm:flex">
         <span>
-          <span className="num text-bone">{counts.pass}</span> pass
+          <span className="num font-bold text-bone">{counts.pass}</span> passed
         </span>
         <span>
-          <span className={`num ${counts.fail > 0 ? "text-bad" : "text-bone"}`}>{counts.fail}</span> fail
+          <span className={`num font-bold ${counts.fail > 0 ? "text-bad" : "text-bone"}`}>{counts.fail}</span> failed
         </span>
         {counts.skip + counts.unknown > 0 ? (
           <span>
-            <span className="num text-bone">{counts.skip + counts.unknown}</span> other
+            <span className="num font-bold text-bone">{counts.skip + counts.unknown}</span> other
           </span>
         ) : null}
       </p>
@@ -109,26 +110,26 @@ export function VerdictHead({ report }: { report: VerifyReport }) {
 }
 
 /** What a verification proves and cannot prove, as the verifier prints it at the end of every run. */
-export function Limits({ limits }: { limits: { proves: string | readonly string[]; cannotProve: string | readonly string[] } }) {
+export function Limits({ limits, className = `${INNER} p-6` }: { limits: { proves: string | readonly string[]; cannotProve: string | readonly string[] }; className?: string }) {
   return (
-    <div className="grid grid-cols-1 gap-5 rounded-xl border border-line bg-raised p-4 sm:grid-cols-2 sm:p-5" data-testid="limits">
-      <div className="grid grid-cols-1 content-start gap-2.5">
-        <Micro marker>What it proves</Micro>
-        <ul className="grid grid-cols-1 gap-1.5">
+    <div className={`grid grid-cols-1 gap-6 sm:grid-cols-2 ${className}`} data-testid="limits">
+      <div className="grid grid-cols-1 content-start gap-3">
+        <Micro>What it proves</Micro>
+        <ul className="grid grid-cols-1 gap-2">
           {limitLines(limits.proves).map((line) => (
-            <li key={line} className="flex gap-2.5 text-[13.5px] leading-relaxed text-bone/90">
-              <Icon name="check" size={13} className="mt-[4px] text-chain" />
+            <li key={line} className="flex gap-3 text-sm leading-relaxed text-bone">
+              <Icon name="check" size={14} className="mt-[4px]" />
               <span className="first-letter:uppercase">{line}</span>
             </li>
           ))}
         </ul>
       </div>
-      <div className="grid grid-cols-1 content-start gap-2.5">
-        <Micro marker>What it cannot prove</Micro>
-        <ul className="grid grid-cols-1 gap-1.5">
+      <div className="grid grid-cols-1 content-start gap-3">
+        <Micro>What it cannot prove</Micro>
+        <ul className="grid grid-cols-1 gap-2">
           {limitLines(limits.cannotProve).map((line) => (
-            <li key={line} className="flex gap-2.5 text-[13.5px] leading-relaxed text-bone/90">
-              <Icon name="dash" size={13} className="mt-[4px] text-muted" />
+            <li key={line} className="flex gap-3 text-sm leading-relaxed text-muted">
+              <Icon name="dash" size={14} className="mt-[4px]" />
               <span className="first-letter:uppercase">{line}</span>
             </li>
           ))}
@@ -175,23 +176,23 @@ function TrustLine({ report }: { report: VerifyReport }) {
   const trust = trustOfRun(report.trust);
   const edge =
     trust.kind === "none"
-      ? "border-dashed border-hint/55 bg-hint/[0.06]"
+      ? "border-dashed border-hint/60"
       : trust.kind === "user-supplied"
-        ? "border-dashed border-hint/60 bg-hint/[0.05]"
+        ? "border-dashed border-hint/60"
         : trust.kind === "pinned"
-          ? "border-chain/40 bg-chain/[0.05]"
-          : "border-line bg-raised";
+          ? "border-chain/45"
+          : "border-white/10";
   const ink = trust.kind === "none" || trust.kind === "user-supplied" ? "text-hint" : "text-bone";
   return (
-    <div data-testid="trust-line" data-basis={trust.basis} data-kind={trust.kind} className={`grid grid-cols-1 gap-2 rounded-xl border p-3.5 ${edge}`}>
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+    <div data-testid="trust-line" data-basis={trust.basis} data-kind={trust.kind} className={`grid grid-cols-1 gap-2 rounded-2xl border bg-white/[0.03] p-4 ${edge}`}>
+      <p className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <span className={MICRO}>Registry trusted for this run</span>
-        <span className={`inline-flex items-center gap-1.5 font-mono text-[10px] tracking-[0.12em] uppercase ${ink}`}>
+        <span className={`inline-flex items-center gap-2 text-xs font-medium ${ink}`}>
           <TrustMark kind={trust.kind} />
           {trust.word}
         </span>
       </p>
-      <p className="text-[13.5px] leading-relaxed text-bone/90 wrap-anywhere">{trust.plain}</p>
+      <p className="text-sm leading-relaxed text-muted wrap-anywhere">{trust.plain}</p>
     </div>
   );
 }
@@ -204,7 +205,7 @@ function RpcLine({ report }: { report: VerifyReport }) {
   const rpc = loose.rpc;
   if (!n && !rpc) return null;
   return (
-    <p data-testid="rpc-line" className="flex items-start gap-2.5 rounded-xl border border-line bg-raised p-3.5 text-[13.5px] leading-relaxed text-bone/90">
+    <p data-testid="rpc-line" className={`${INNER} flex items-start gap-3 p-4 text-sm leading-relaxed text-muted`}>
       <Icon name="chain" size={14} className="mt-[3px] text-chain" />
       <span>
         {n ? `Chain reads were backed by ${n.min === n.max ? n.min : `${n.min} to ${n.max}`} independent RPC ${n.max === 1 ? "source" : "sources"}.` : "No chain read completed."}
@@ -241,20 +242,21 @@ export function VerifyChecks({
   return (
     <div className="grid grid-cols-1 gap-4" aria-live="polite" aria-busy={running} data-testid="verify-checks" data-phase={state.phase}>
       {fixture ? (
-        <p className="flex items-start gap-2.5 rounded-xl border border-hint/40 bg-hint/[0.06] p-3.5 text-[13.5px] leading-relaxed text-bone">
-          <Icon name="alert" size={15} className="mt-[3px] text-hint" />
-          <span>
-            <span className="font-mono text-[10.5px] tracking-[0.12em] text-hint uppercase">Local fixture</span> · this verifier read a fixture chain and a simulated anchor, not QIE mainnet.
+        <p className={`${INNER} flex flex-col items-start gap-x-4 gap-y-2 px-4 py-3 text-sm leading-relaxed text-muted sm:flex-row sm:items-center`}>
+          <span className={`${MICRO} inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-hint!`}>
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-hint" />
+            Local fixture
           </span>
+          <span className="min-w-0 flex-1">This verifier read a fixture chain and a simulated anchor, not QIE mainnet.</span>
         </p>
       ) : null}
       {note}
 
       {report?.tampered ? (
-        <div data-testid="tamper-note" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-bad/50 p-3.5">
-          <div className="grid grid-cols-1 min-w-0 gap-1">
-            <p className="font-mono text-[10.5px] tracking-[0.14em] text-bad uppercase">Verifying a modified copy</p>
-            <p className="text-[14px] leading-relaxed text-bone wrap-anywhere">{report.tampered.what}</p>
+        <div data-testid="tamper-note" className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-dashed border-bad/55 p-4">
+          <div className="grid min-w-0 grid-cols-1 gap-2">
+            <p className={`${MICRO} text-bad!`}>Verifying a modified copy</p>
+            <p className="text-[15px] leading-relaxed text-bone wrap-anywhere">{report.tampered.what}</p>
           </div>
           {onRun ? (
             <button type="button" className={SECONDARY_SM} onClick={onRun}>
@@ -266,8 +268,8 @@ export function VerifyChecks({
 
       {state.phase === "idle" ? (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-line p-4">
-            <p className="text-[14px] text-muted">{idleText}</p>
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-dashed border-white/20 p-4 sm:pl-6">
+            <p className="text-[15px] text-muted">{idleText}</p>
             {onRun ? (
               <button type="button" className={PRIMARY_SM} onClick={onRun}>
                 <Icon name="play" size={12} />
@@ -285,17 +287,17 @@ export function VerifyChecks({
 
       {running ? (
         <div className="grid grid-cols-1 gap-4" aria-label="Running the checks">
-          <p role="status" data-testid="verify-progress" className="font-mono text-[10.5px] tracking-[0.12em] text-muted uppercase">
+          <p role="status" data-testid="verify-progress" className="text-sm font-medium text-muted">
             {state.progress && state.progress.total > 0
               ? `Re-reading transfer ${Math.min(state.progress.done + 1, state.progress.total)} of ${state.progress.total} from the chain…`
               : "Running the checks…"}
           </p>
-          <Skeleton className="h-[4.75rem] rounded-xl" />
+          <Skeleton className="h-24 rounded-2xl" />
           <ol>
             {[72, 54, 80, 64, 58, 70].map((width, i) => (
-              <li key={i} className="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-3 border-t border-line py-3.5 first:border-t-0">
-                <span aria-hidden="true" className="pt-[3px] font-mono text-[11px] text-dim">
-                  {String(i + 1).padStart(2, "0")}
+              <li key={i} className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-4 border-t border-rule py-4 first:border-t-0">
+                <span aria-hidden="true" className="num text-sm leading-6 text-muted">
+                  {i + 1}
                 </span>
                 <div className="grid grid-cols-1 gap-2">
                   <Skeleton className="h-4 w-48 max-w-full" />
@@ -319,12 +321,12 @@ export function VerifyChecks({
             ))}
           </ol>
           {verdictOf(report) === "valid" && report.statuses.length > 0 ? (
-            <div className="grid grid-cols-1 gap-3 rounded-xl border border-line p-4 sm:p-5" data-testid="recomputed">
+            <div className={`${INNER} grid grid-cols-1 gap-2 p-6`} data-testid="recomputed">
               <p className={MICRO}>Statuses the verifier recomputed</p>
-              <ul className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <ul className="grid grid-cols-1 gap-x-12 sm:grid-cols-2">
                 {report.statuses.map((s) => (
-                  <li key={s.invoice} className="flex items-center justify-between gap-3 rounded-lg bg-raised px-3 py-2.5">
-                    <span className="text-[14.5px] font-medium text-bone">{s.invoice}</span>
+                  <li key={s.invoice} className="flex min-h-12 items-center justify-between gap-4 border-b border-rule">
+                    <span className="text-[15px] font-bold text-bone">{s.invoice}</span>
                     <span className="flex items-center gap-3">
                       <EvidenceChip kind={s.label} quiet />
                       {invoiceStatusInfo(s.status as InvoiceStatus) ? <StatusChip status={s.status as InvoiceStatus} evidence={s.label} compact /> : <span className={MICRO}>{s.status}</span>}
@@ -352,10 +354,10 @@ const TAMPERS: ReadonlyArray<{ kind: TamperKind; title: string; hint: string }> 
 /** Break it on purpose: five ways to change a copy of the report. The ledger itself is never changed. */
 export function TamperCards({ active, disabled, hasSigned, pulse, onTamper }: { active: TamperKind | undefined; disabled: boolean; hasSigned: boolean; pulse?: boolean; onTamper(kind: TamperKind): void }) {
   return (
-    <div data-testid="tamper-cards" data-pulse={pulse ?? false} className="grid grid-cols-1 gap-3 rounded-2xl border border-line bg-panel p-4 transition-colors data-[pulse=true]:border-bone/50 motion-reduce:transition-none sm:p-5">
-      <div className="grid grid-cols-1 gap-1.5">
-        <Micro marker>Break it on purpose</Micro>
-        <p className="text-[13px] leading-relaxed text-muted">Each one verifies a modified copy. Your ledger is never changed.</p>
+    <div data-testid="tamper-cards" data-pulse={pulse ?? false} className={`${CARD} grid grid-cols-1 gap-4 p-6 transition-colors duration-300 data-[pulse=true]:border-white/60 motion-reduce:transition-none`}>
+      <div className="grid grid-cols-1 gap-2">
+        <h3 className={PANEL_TITLE}>Break it on purpose</h3>
+        <p className="text-sm leading-relaxed text-muted">Each one verifies a modified copy. Your ledger is never changed.</p>
       </div>
       <ul className="grid grid-cols-1 gap-2">
         {TAMPERS.map((t) => {
@@ -368,11 +370,11 @@ export function TamperCards({ active, disabled, hasSigned, pulse, onTamper }: { 
                 aria-pressed={active === t.kind}
                 disabled={off || disabled}
                 onClick={() => onTamper(t.kind)}
-                className="group flex w-full items-center justify-between gap-3 rounded-xl border border-line bg-ink p-3.5 text-left transition-colors hover:border-bone/40 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:border-line aria-pressed:border-bad/60 aria-pressed:bg-bad/[0.06] motion-reduce:transition-none"
+                className={`${INNER} group flex w-full items-center justify-between gap-4 p-4 text-left transition-colors duration-300 hover:border-white/30 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:border-white/[0.06] aria-pressed:border-bad/70 motion-reduce:transition-none`}
               >
-                <span className="grid grid-cols-1 min-w-0 gap-0.5">
-                  <span className="text-[14.5px] leading-snug font-medium text-bone">{t.title}</span>
-                  <span className="text-[12.5px] text-muted">{off ? "Needs a signed allocation (step 3)" : t.hint}</span>
+                <span className="grid min-w-0 grid-cols-1 gap-1">
+                  <span className="text-[15px] leading-snug font-bold text-bone">{t.title}</span>
+                  <span className="text-[13px] text-muted">{off ? "Needs a signed allocation (step 3)" : t.hint}</span>
                 </span>
                 <Icon name="arrow" size={14} className="text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-bone group-disabled:translate-x-0 motion-reduce:transition-none" />
               </button>
@@ -392,21 +394,21 @@ export function TamperCards({ active, disabled, hasSigned, pulse, onTamper }: { 
 export function CliCard({ onDownload, onDownloadChain, fixture = false }: { onDownload?: (() => void) | undefined; onDownloadChain?: (() => void) | undefined; fixture?: boolean }) {
   const command = fixture ? CLI_FIXTURE_COMMAND : CLI_COMMAND;
   return (
-    <div className="grid grid-cols-1 gap-3 rounded-2xl border border-line bg-panel p-4 sm:p-5" data-testid="cli-card">
-      <div className="grid grid-cols-1 gap-1.5">
-        <Micro marker>Run it on your machine</Micro>
-        <p className="text-[13px] leading-relaxed text-muted">Read-only. No wallet, no key, no gas.</p>
+    <div className={`${CARD} grid grid-cols-1 gap-4 p-6`} data-testid="cli-card">
+      <div className="grid grid-cols-1 gap-2">
+        <h3 className={PANEL_TITLE}>Run it on your machine</h3>
+        <p className="text-sm leading-relaxed text-muted">Read-only. No wallet, no key, no gas.</p>
       </div>
-      <div className="flex items-start justify-between gap-2 rounded-xl border border-line bg-ink py-2 pr-1.5 pl-3.5">
-        <code translate="no" data-testid="cli-command" className="min-w-0 py-1 font-mono text-[12px] leading-relaxed wrap-anywhere text-bone">
-          <span aria-hidden="true" className="text-chain">
+      <div className={`${INNER} flex items-start justify-between gap-2 py-2 pr-2 pl-4`}>
+        <code translate="no" data-testid="cli-command" className="min-w-0 py-1.5 font-mono text-[12px] leading-relaxed wrap-anywhere text-bone">
+          <span aria-hidden="true" className="text-muted">
             ${" "}
           </span>
           <CommandText text={command} />
         </code>
         <CopyButton value={command} label="the command" />
       </div>
-      <p className="text-[12.5px] leading-relaxed text-muted">
+      <p className="text-[13px] leading-relaxed text-muted">
         {CLI_HINT ? `${CLI_HINT} ` : ""}
         {onDownload || onDownloadChain ? `${cliFilesHint(onDownloadChain ? 2 : 1) ?? ""} ` : ""}
         {fixture ? "A local fixture is checked against the chain file saved with it." : "It reads QIE mainnet itself."}
