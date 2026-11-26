@@ -37,6 +37,7 @@ export async function hostileResults(): Promise<{ results: Named; expectedLast: 
   view.issues.push({ code: cast(SPOOF), message: HOSTILE_ALL });
   valid.limits = { proves: [...valid.limits.proves, HOSTILE_ALL], cannotProve: [...valid.limits.cannotProve, SPOOF] };
   valid.sources = { min: 2, max: 2 };
+  valid.trust = cast({ anchor: HOSTILE_ALL, basis: "fixture-declared" }); // printed in the banner and on the Registry line
 
   const invalid = clone();
   invalid.verdict = "invalid";
@@ -49,6 +50,7 @@ export async function hostileResults(): Promise<{ results: Named; expectedLast: 
   const undetermined = clone();
   undetermined.verdict = "undetermined";
   undetermined.view = null;
+  undetermined.trust = { anchor: null, basis: "none" }; // a chain file that names no trusted registry: its own banner line
   Object.assign(undetermined.checks[2] as unknown as Record<string, unknown>, {
     id: SPOOF, title: SPOOF, status: "unknown", plain: SPOOF, codes: [SPOOF, "constructor", "__proto__"], details: { failures: hostileFailures(1) },
   });

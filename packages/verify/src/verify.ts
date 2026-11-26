@@ -56,7 +56,7 @@ export interface TrustInfo {
   anchor: Address | null;
   /**
    * "pinned": compiled into the verifier build. "supplied": named by the person running the verifier (not pinned).
-   * "fixture-declared": a local-fixture report is its own trust root, so the fixture's own address is used.
+   * "fixture-declared": the recorded chain file says which (simulated) registry it trusts; the report never does.
    * "none": no address was given.
    */
   basis: "pinned" | "supplied" | "fixture-declared" | "none";
@@ -83,8 +83,9 @@ export interface VerifyOptions {
    * The ReportAnchor address the verifier trusts (docs/SPEC.md section 1: `REPORT_ANCHOR`, or one the person running the
    * verifier names). REQUIRED for a `mode: "mainnet"` report: without it the result is UNDETERMINED and nothing is read
    * from the chain's registry. If the report's `verifier` differs, the `ledger` check fails with `wrong_verifier` and no
-   * anchor or payer-binding read is made against the report's address. For `mode: "local-fixture"` the fixture is its
-   * own trust root: when this is omitted the report's own `verifier` is used (and the result says so).
+   * anchor or payer-binding read is made against the report's address. For `mode: "local-fixture"` this overrides the
+   * registry the recorded chain file trusts (`reader.trustedAnchor`); when neither exists the result is UNDETERMINED.
+   * The report's own `verifier` is never a source of trust.
    */
   trustedAnchor?: Address | null;
   /** how `trustedAnchor` was obtained, for the printed result. Default "supplied". The CLI passes "pinned" for the built-in address. */
@@ -147,7 +148,7 @@ export const CODE_PLAIN: Record<string, string> = {
   event_mismatch: "a transfer in the report differs from what is on chain",
   tx_not_found: "the transaction was not found on chain (unknown, pending or dropped)",
   tx_failed: "the transaction reverted, so no transfer happened",
-  not_enough_confirmations: "the transaction is not yet confirmed deeply enough: retry in a minute",
+  not_enough_confirmations: "the transaction is not yet confirmed deeply enough: try again in a minute",
   log_not_found: "the transaction has no log at that index",
   not_qusdc_transfer: "that log is not a QUSDC Transfer",
   malformed_log: "the Transfer log on chain is malformed",
@@ -162,7 +163,7 @@ export const CODE_PLAIN: Record<string, string> = {
   bad_anchor_response: "the contract at the registry address does not answer like a ReportAnchor",
   wrong_verifier: "the report names a different registry contract than the one this verifier trusts",
   no_trusted_anchor: "no trusted ReportAnchor address was given, so the registry named in the report cannot be believed",
-  reader_not_live: "a mainnet report can only be checked against live QIE RPC, never against recorded data",
+  reader_not_fixture: "a local-fixture report can only be checked against its recorded chain file",
   payer_not_bound: "a paying wallet listed in the report never bound itself to this ledger on chain",
   reference_displaced: "a signed allocation takes capacity that a chain reference is entitled to",
   duplicate_uetr: "two different invoices share one UETR, so a payment's reference would be ambiguous",
@@ -181,7 +182,7 @@ const short = (h: string) => (h.length > 18 ? `${h.slice(0, 10)}…${h.slice(-6)
 const shown = (v: unknown) => (v === undefined || v === null ? "(none)" : String(v));
 
 /** codes that mean "could not find out", as opposed to "found out and it is wrong" */
-const UNKNOWN_CODES = new Set(["rpc_unavailable", "reader_error", "verifier_error", "no_trusted_anchor", "reader_not_live"]);
+const UNKNOWN_CODES = new Set(["rpc_unavailable", "reader_error", "verifier_error", "no_trusted_anchor", "reader_not_fixture"]);
 
 const eventKeyText = (e: { chainId: number; token: string; txHash: string; logIndex: number }) => `${e.chainId}:${lc(e.token)}:${lc(e.txHash)}:${e.logIndex}`;
 
@@ -244,7 +245,8 @@ function classifyThrown(e: unknown): { code: string; detail: string } {
 // the verifier
 
 /**
- * Verify an already-parsed report (any JSON value). Never throws; every problem becomes part of the result.
+ * Verify an already-parsed report (any JSON value). Every problem with the REPORT becomes part of the result; the only
+ * thing it throws is `ReaderNotLiveError`, for a `mode: "mainnet"` report given a reader whose `kind` is not "live".
  *
  * The CALLER IS RESPONSIBLE FOR STRICT PARSING: an object that came from JSON.parse has already lost duplicate keys (the
  * last one silently won), so this function cannot see them. Anyone holding the file's text must call `verifyReportText`.
@@ -256,7 +258,8 @@ export function verifyReport(input: unknown, opts: VerifyOptions): Promise<Verif
 /**
  * Verify report TEXT, parsed by this package's own strict JSON reader (src/json.ts) instead of JSON.parse: a duplicate
  * key anywhere, a `__proto__` or `constructor` key, and a non-finite or inexact number each fail the format check
- * (`malformed_report`, naming the path). Throws `ReportJsonError` only when the text is not JSON at all.
+ * (`malformed_report`, naming the path). Throws `ReportJsonError` when the text is not JSON at all, and
+ * `ReaderNotLiveError` for a mainnet report with a non-live reader.
  */
 export async function verifyReportText(text: string, opts: VerifyOptions): Promise<VerifyResult> {
   const { value, issues } = parseStrictJson(text);
@@ -267,54 +270,77 @@ interface Reads {
   sources: number[];
 }
 
+/**
+ * Thrown (never a verdict) when a `mode: "mainnet"` report is handed a reader that is not live QIE RPC: recorded or
+ * synthetic data can never confirm a mainnet report, so the combination is a caller error that must not be mistaken for a
+ * result. Reports of any other mode are unaffected.
+ */
+export class ReaderNotLiveError extends Error {
+  constructor(readonly readerKind: unknown) {
+    super(`a mode "mainnet" report can only be verified with a live chain reader (reader.kind "live"), but this reader says ${JSON.stringify(readerKind ?? null)}`);
+    this.name = "ReaderNotLiveError";
+  }
+}
+
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 type Trust =
   | { ok: true; address: Address; info: TrustInfo }
-  | { ok: false; code: "wrong_verifier" | "no_trusted_anchor" | "reader_not_live"; message: string; info: TrustInfo };
+  | { ok: false; code: "wrong_verifier" | "no_trusted_anchor" | "reader_not_fixture"; message: string; info: TrustInfo };
 
-function trustInfoOf(mode: ReportMode | null, opts: VerifyOptions, declared: string | null): TrustInfo {
+/** the registry a RECORDED chain file says it trusts; a live reader never gets to say (the field is ignored on it) */
+function fixtureTrustedAnchor(reader: ChainReader): Address | null {
+  const v = reader.kind === "fixture" ? (reader as { trustedAnchor?: unknown }).trustedAnchor : null;
+  return typeof v === "string" && ADDRESS.test(v) ? (lc(v) as Address) : null;
+}
+
+function trustInfoOf(mode: ReportMode | null, opts: VerifyOptions): TrustInfo {
   const given = typeof opts.trustedAnchor === "string" && ADDRESS.test(opts.trustedAnchor) ? (lc(opts.trustedAnchor) as Address) : null;
   if (given !== null) return { anchor: given, basis: opts.trustedAnchorBasis === "pinned" ? "pinned" : "supplied" };
-  if (mode === "local-fixture") return { anchor: declared !== null && ADDRESS.test(declared) ? (lc(declared) as Address) : null, basis: "fixture-declared" };
+  const recorded = mode === "local-fixture" ? fixtureTrustedAnchor(opts.reader) : null;
+  if (recorded !== null) return { anchor: recorded, basis: "fixture-declared" };
   return { anchor: null, basis: "none" };
 }
 
 /**
- * Which registry contract may this run believe? A mainnet report must come with a trusted address and a live reader.
- * A local-fixture report is its own trust root (the fixture says where its registry is), unless the caller pins one.
+ * Which registry contract may this run believe? NEVER the one the report names: that field is attacker-controlled input.
+ *  - mainnet: only the address the caller trusts (pinned in the build, or supplied), and a live reader (checked in `run`).
+ *  - local-fixture: the address the caller passes, else the one the recorded chain file says it trusts; and the reader
+ *    must really be a recorded file (the mode is read from the report, so it cannot decide how much to trust).
+ * No trusted address at all means "could not find out", not "fine".
  */
 function resolveTrust(rep: Report, opts: VerifyOptions): Trust {
-  const info = trustInfoOf(rep.mode, opts, rep.verifier);
-  if (opts.trustedAnchor !== undefined && opts.trustedAnchor !== null && info.anchor === null) {
-    return { ok: false, code: "no_trusted_anchor", message: "the trusted ReportAnchor address that was passed in is not a 20-byte hex address, so it cannot be used", info };
+  const info = trustInfoOf(rep.mode, opts);
+  if (rep.mode === "local-fixture" && opts.reader.kind !== "fixture") {
+    return { ok: false, code: "reader_not_fixture", message: "a local-fixture report can only be checked against its recorded chain file, and this chain reader is not one (it would read a real chain)", info };
   }
-  if (rep.mode === "mainnet") {
-    if (info.anchor === null) {
-      return { ok: false, code: "no_trusted_anchor", message: "no trusted ReportAnchor address was given: the registry named in a mainnet report is attacker-controlled input and is never read on its own say-so", info };
-    }
-    if (lc(rep.verifier) !== info.anchor) {
-      return {
-        ok: false, code: "wrong_verifier", info,
-        message: `the report names ${rep.verifier} as its ReportAnchor, but the registry this verifier trusts is ${info.anchor}. Nothing was read from ${rep.verifier}: any contract can claim to hold a report's anchor`,
-      };
-    }
-    if (opts.reader.kind !== "live") {
-      return { ok: false, code: "reader_not_live", message: "a mainnet report was handed a chain reader that is not live QIE RPC (recorded or synthetic data); it can only be checked against the live chain", info };
-    }
-    return { ok: true, address: info.anchor, info };
+  const passed = opts.trustedAnchor;
+  if (passed !== undefined && passed !== null && !(typeof passed === "string" && ADDRESS.test(passed))) {
+    // an address was passed in but is unusable: never fall back to another source silently
+    return { ok: false, code: "no_trusted_anchor", message: "the trusted ReportAnchor address that was passed in is not a 20-byte hex address, so it cannot be used", info: { anchor: null, basis: "none" } };
   }
-  if (info.basis !== "fixture-declared" && info.anchor !== null && lc(rep.verifier) !== info.anchor) {
+  if (info.anchor === null) {
     return {
-      ok: false, code: "wrong_verifier", info,
-      message: `the report names ${rep.verifier} as its ReportAnchor, but the registry this verifier was told to trust is ${info.anchor}. Nothing was read from ${rep.verifier}`,
+      ok: false, code: "no_trusted_anchor", info,
+      message: rep.mode === "local-fixture"
+        ? "this chain file names no trusted registry, and none was passed in: the registry named in the report is never read on its own say-so. Pass --anchor <address> to name the one you trust"
+        : "no trusted ReportAnchor address was given: the registry named in a mainnet report is attacker-controlled input and is never read on its own say-so",
     };
   }
-  return { ok: true, address: lc(rep.verifier) as Address, info };
+  if (lc(rep.verifier) !== info.anchor) {
+    return {
+      ok: false, code: "wrong_verifier", info,
+      message: `the report names ${rep.verifier} as its ReportAnchor, but the registry ${info.basis === "fixture-declared" ? "this chain file trusts" : "this verifier trusts"} is ${info.anchor}. Nothing was read from ${rep.verifier}: any contract can claim to hold a report's anchor`,
+    };
+  }
+  return { ok: true, address: info.anchor, info };
 }
 
 async function run(input: unknown, opts: VerifyOptions, preIssues: { path: string; message: string }[]): Promise<VerifyResult> {
   const reader = opts.reader;
+  if (typeof input === "object" && input !== null && (input as { mode?: unknown }).mode === "mainnet" && reader.kind !== "live") {
+    throw new ReaderNotLiveError(reader.kind);
+  }
   const modeOf = (v: unknown): ReportMode | null => {
     const m = typeof v === "object" && v !== null ? (v as { mode?: unknown }).mode : undefined;
     return m === "mainnet" || m === "local-fixture" ? m : null;
@@ -354,8 +380,7 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
       build("schema", "fail", `The file is not a well-formed remitweft.report/v1 (${plural(failures.length, "problem")}); first: ${failures[0]?.message ?? "unknown"}.`, failures),
       ...CHECK_IDS.slice(1).map((id) => skip(id, why)),
     ];
-    const declared = typeof input === "object" && input !== null && typeof (input as { verifier?: unknown }).verifier === "string" ? (input as { verifier: string }).verifier : null;
-    return finish(checks, null, modeOf(input), trustInfoOf(modeOf(input), opts, declared), reads, null);
+    return finish(checks, null, modeOf(input), trustInfoOf(modeOf(input), opts), reads, null);
   }
   const rep: Report = report;
   const reportHash = hash as Hex32;
@@ -392,7 +417,7 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
       if (f.code === "ledger_id_mismatch" && !failures.some((x) => x.code === "ledger_id_mismatch")) failures.push({ code: f.code, message: f.message });
       if (f.code === "wrong_verifier" && !failures.some((x) => x.code === "wrong_verifier")) failures.push({ code: f.code, message: f.message });
     }
-    const basis = trust.info.basis === "pinned" ? "the ReportAnchor pinned in this verifier" : trust.info.basis === "supplied" ? "the ReportAnchor address supplied by the person running this verifier (not pinned)" : "the registry the fixture itself names (a local fixture is its own trust root)";
+    const basis = trust.info.basis === "pinned" ? "the ReportAnchor pinned in this verifier" : trust.info.basis === "supplied" ? "the ReportAnchor address supplied by the person running this verifier (not pinned)" : "the registry the recorded chain file says it trusts (simulated, not a pinned registry)";
     return failures.length > 0
       ? fromFailures("ledger", failures, { trustedAnchor: trust.info.anchor, trustBasis: trust.info.basis })
       : build("ledger", "pass", `ledger.id is keccak256(owner, salt) (${short(rep.ledger.id)}), and the report's registry ${rep.verifier} is ${basis}.`, [], { trustedAnchor: trust.info.anchor, trustBasis: trust.info.basis });
@@ -455,8 +480,8 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
 
   // ---- C3 events (sequential reads) ------------------------------------------------------------------------
   const c3 = await guard("events", async () => {
-    // a mainnet report must never be "confirmed" from recorded data: nothing is read at all
-    if (!trust.ok && trust.code === "reader_not_live") return skip("events", "the chain reader is not live QIE RPC, and a mainnet report is only ever checked against the live chain");
+    // a local-fixture report is never checked against a reader that is not a recorded file: no chain read at all
+    if (!trust.ok && trust.code === "reader_not_fixture") return skip("events", "the chain reader is not a recorded chain file, and a local-fixture report is only ever checked against one");
     const failures: CheckFailure[] = [];
     const perEvent: { eventKey: string; sources: number; confirmations: number }[] = [];
     let matched = 0;

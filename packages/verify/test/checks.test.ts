@@ -98,6 +98,15 @@ describe("C3 events: re-read every disclosed event and compare field by field", 
     expect(check(r, "references").status).toBe("skip");
   });
 
+  it("not_enough_confirmations stays a failure, and says to try again in a minute", async () => {
+    const reader = fakeReader(chain, { readTransferEvent: async () => ({ ok: false, code: "not_enough_confirmations", detail: "1 confirmation(s), need 2" }) });
+    const r = await verifyReport(report, { reader });
+    expect(r.verdict).toBe("invalid");
+    expect(check(r, "events").status).toBe("fail");
+    expect(check(r, "events").plain).toContain("try again in a minute");
+    expect(failuresOf(r, "events")[0]!.message).toContain("try again in a minute");
+  });
+
   it("rpc_unavailable makes the check unknown and the verdict undetermined, never valid", async () => {
     const reader = fakeReader(chain, { readTransferEvent: async () => ({ ok: false, code: "rpc_unavailable", detail: "all RPCs timed out" }) });
     const r = await verifyReport(report, { reader });

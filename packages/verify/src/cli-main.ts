@@ -130,7 +130,7 @@ async function readText(path: string, what: string): Promise<string> {
 /** a reader for reports that never get as far as reading the chain (not well-formed): any use is a bug and is reported as such */
 const unusedReader: ChainReader = (() => {
   const unused = () => Promise.reject(new Error("no chain reader is configured for a report without a valid mode"));
-  return { kind: "fixture", chainId: unused, headBlock: unused, readTransferEvent: unused, readAnchor: unused, readLatestSeq: unused, readPayerLedger: unused } as ChainReader;
+  return { kind: "fixture", trustedAnchor: null, chainId: unused, headBlock: unused, readTransferEvent: unused, readAnchor: unused, readLatestSeq: unused, readPayerLedger: unused } as ChainReader;
 })();
 
 export async function runCli(argv: string[], io: CliIo): Promise<number> {

@@ -94,13 +94,18 @@ describe("golden: invalid fixtures name the exact failing checks and codes", () 
   it("wrong-verifier: a report that is consistent on ITS OWN registry fails the registry pin, and nothing is read from that registry", async () => {
     const report = loadReport("wrong-verifier");
     expect(report.verifier).toBe(OTHER_VERIFIER);
-    // trusting the fixture's own registry (the local-fixture default) it is valid: only the pin can tell
-    expect((await verifyFixture("wrong-verifier")).verdict).toBe("valid");
-    const r = await verifyFixture("wrong-verifier", report, { trustedAnchor: TEST_VERIFIER });
+    // the chain file trusts TEST_VERIFIER, so the report on OTHER_VERIFIER is rejected with nothing but the fixture
+    const r = await verifyFixture("wrong-verifier");
     expect(r.verdict).toBe("invalid");
     expect(statuses(r)).toBe("schema:pass ledger:fail payers:skip events:pass references:pass signatures:pass accounting:pass anchor:skip result:skip");
     expect(problems(r)).toEqual({ ledger: ["wrong_verifier"] });
-    expect(r.trust).toEqual({ anchor: TEST_VERIFIER, basis: "supplied" });
+    expect(r.trust).toEqual({ anchor: TEST_VERIFIER, basis: "fixture-declared" });
+    // the same, with the address supplied by the person running the verifier
+    const s = await verifyFixture("wrong-verifier", report, { trustedAnchor: TEST_VERIFIER });
+    expect(problems(s)).toEqual({ ledger: ["wrong_verifier"] });
+    expect(s.trust).toEqual({ anchor: TEST_VERIFIER, basis: "supplied" });
+    // only the trust root can tell: told to trust that registry, the report is valid
+    expect((await verifyFixture("wrong-verifier", report, { trustedAnchor: OTHER_VERIFIER })).verdict).toBe("valid");
   });
 
   it("event-not-on-chain: checks that need verified transfers are skipped with the reason, not passed", async () => {

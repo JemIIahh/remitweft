@@ -8,7 +8,7 @@
 import { keccak256, toBytes } from "viem";
 import {
   addEvents, decodeRefSuffix, importBatch, ledgerIdOf, reportHash, toReport,
-  type Hex32, type LedgerState, type Report, type TransferEvent,
+  type Address, type Hex32, type LedgerState, type Report, type TransferEvent,
 } from "@remitweft/core";
 import { OTHER_SALT, OTHER_VERIFIER, TEST_META, TEST_VERIFIER, freshLedger, makeBatch, makeEvent, mustSign, scenario, signFor, tamper, usdc } from "@remitweft/core/testkit";
 import { syntheticFixture, syntheticTx, type ChainFixture, type FixtureAnchor, type FixturePayerBinding } from "@remitweft/chain";
@@ -31,11 +31,13 @@ export const bindingsOf = (report: Report): FixturePayerBinding[] =>
 
 /**
  * A synthetic chain that serves exactly `events` (each as a direct QUSDC transfer, with its RWFT suffix if it had one), the
- * given anchors and the given payer bindings.
+ * given anchors and the given payer bindings. Every chain file names the simulated registry it trusts (`trustedAnchor`, the
+ * testkit's TEST_VERIFIER): the verifier believes THAT address, never the one a report names, so a report on any other
+ * registry (the `wrong-verifier` fixture) is invalid with nothing but `--fixture`.
  */
-export function chainOf(events: TransferEvent[], anchors: FixtureAnchor[], payerBindings: FixturePayerBinding[] = []): ChainFixture {
+export function chainOf(events: TransferEvent[], anchors: FixtureAnchor[], payerBindings: FixturePayerBinding[] = []): ChainFixture & { trustedAnchor: Address } {
   const head = Math.max(...events.map((e) => e.blockNumber), 5_000_000) + 10;
-  return syntheticFixture({
+  const fixture = syntheticFixture({
     headBlock: head,
     anchors,
     payerBindings,
@@ -47,6 +49,7 @@ export function chainOf(events: TransferEvent[], anchors: FixtureAnchor[], payer
       }),
     ),
   });
+  return { ...fixture, trustedAnchor: TEST_VERIFIER };
 }
 
 export const anchorOf = (report: Report, hashes: Record<string, Hex32>, latestSeq: number): FixtureAnchor => ({

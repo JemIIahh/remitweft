@@ -15,7 +15,7 @@ import { mainnetReader } from "./trust-scenarios.js";
 
 const PKG = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = join(PKG, "dist/cli.mjs");
-const BANNER = "LOCAL FIXTURE — chain facts below come from a recorded/synthetic file, not QIE mainnet, and the registry contract is whatever that file says.";
+const BANNER = "LOCAL FIXTURE — chain facts below come from a recorded/synthetic file, not QIE mainnet.";
 
 const report = (n: string) => join(LOCAL_DIR, `${n}.report.json`);
 const chain = (n: string) => join(LOCAL_DIR, `${n}.chain.json`);
@@ -73,9 +73,10 @@ describe("CLI: exit codes and human output", () => {
     expect(r.code).toBe(0);
     expect(r.stderr).toBe("");
     const lines = r.stdout.split("\n");
-    expect(lines.slice(0, 3).join("\n")).toContain(BANNER);
+    expect(lines.slice(0, 4).join("\n")).toContain(BANNER);
+    expect(lines[2]).toBe(`The registry trusted here is a SIMULATED contract, ${TEST_VERIFIER} (named by the chain file).`);
     expect(lines.filter((l) => l.startsWith("PASS  "))).toHaveLength(9);
-    expect(r.stdout).toContain(`Registry     ${TEST_VERIFIER}  (named by the fixture itself: a local fixture is its own trust root, not a pinned registry)`);
+    expect(r.stdout).toContain(`Registry     ${TEST_VERIFIER}  (named by the chain file as the registry it trusts: simulated, not a pinned registry)`);
     expect(r.stdout).toMatch(/INV-A\s+Acme Supplies Ltd\s+50\.00\s+50\.00\s+settled\s+IMPORTED \+ SIGNER/);
     expect(r.stdout).toMatch(/INV-B\s+Acme Supplies Ltd\s+50\.00\s+0\.00\s+outstanding\s+IMPORTED$/m);
     for (const b of [...LIMITS.proves, ...LIMITS.cannotProve]) expect(r.stdout).toContain(b);
@@ -283,7 +284,8 @@ describe("runCli in-process: which reader is used", () => {
   const downReader = (calls: string[][]): ((urls: string[]) => ChainReader) => (urls) => {
     calls.push(urls);
     const nope = async (): Promise<never> => { throw new Error("offline"); };
-    return { kind: "live", chainId: nope, headBlock: nope, readTransferEvent: nope, readAnchor: nope, readLatestSeq: nope, readPayerLedger: nope };
+    const down = { kind: "live" as const, trustedAnchor: null, chainId: nope, headBlock: nope, readTransferEvent: nope, readAnchor: nope, readLatestSeq: nope, readPayerLedger: nope };
+    return down;
   };
 
   it("a mainnet report always goes to the live reader: the pinned RPCs by default, --rpc overrides", async () => {
@@ -390,17 +392,35 @@ describe("CLI: the registry a mainnet report is checked against (R1)", () => {
     expect(missing.errs.join("")).toMatch(/--anchor needs a value/);
   });
 
-  it("a local-fixture report is its own trust root by default (and the banner says so); --anchor pins one", async () => {
+  it("a local-fixture report is checked against the registry its chain file trusts (the banner names it); --anchor overrides it", async () => {
     const own = await run([report("wrong-verifier"), "--fixture", chain("wrong-verifier")]);
-    expect(own.code).toBe(0);
-    expect(own.stdout).toContain("and the registry contract is whatever that file says");
+    expect(own.code).toBe(1); // no flag needed: the chain file trusts 0x..aa and this report names 0x..bb
+    expect(own.stdout).toContain(`The registry trusted here is a SIMULATED contract, ${TEST_VERIFIER} (named by the chain file).`);
+    expect(own.stdout).toMatch(/wrong_verifier {2}the report names 0x0+bb as its ReportAnchor, but the registry this chain file trusts is 0x0+aa/);
+    expect(lastLine(own.stdout)).toBe("INVALID — 1 check(s) failed: ledger");
     const pinned = await run([report("wrong-verifier"), "--fixture", chain("wrong-verifier"), "--anchor", TEST_VERIFIER]);
     expect(pinned.code).toBe(1);
-    expect(pinned.stdout).toMatch(/wrong_verifier {2}the report names 0x0+bb as its ReportAnchor, but the registry this verifier was told to trust is 0x0+aa/);
+    expect(pinned.stdout).toMatch(/wrong_verifier {2}the report names 0x0+bb as its ReportAnchor, but the registry this verifier trusts is 0x0+aa/);
     expect(pinned.stdout).toContain(`Registry     ${TEST_VERIFIER}  (supplied by the person running this verifier, not pinned)`);
     expect(lastLine(pinned.stdout)).toBe("INVALID — 1 check(s) failed: ledger");
+    const told = await run([report("wrong-verifier"), "--fixture", chain("wrong-verifier"), "--anchor", OTHER_VERIFIER]);
+    expect(told.code).toBe(0); // the person says: that registry is the one I trust
     const same = await run([report("s3-signed"), "--fixture", chain("s3-signed"), "--anchor", TEST_VERIFIER]);
     expect(same.code).toBe(0);
+  });
+
+  it("a chain file that names no trusted registry leaves the verdict UNDETERMINED, with the banner saying so; --anchor supplies one", async () => {
+    const stripped = JSON.parse(readFileSync(chain("s3-signed"), "utf8")) as Record<string, unknown>;
+    delete stripped.trustedAnchor;
+    const file = put("no-trust.chain.json", JSON.stringify(stripped));
+    const r = await run([report("s3-signed"), "--fixture", file]);
+    expect(r.code).toBe(2);
+    expect(r.stdout).toContain("No registry is trusted for this run: the chain file names none");
+    expect(r.stdout).toContain("(none: this chain file names no trusted registry; pass --anchor <address> to name one)");
+    expect(r.stdout).toMatch(/^\?{4} {2}Ledger identity and registry/m);
+    expect(lastLine(r.stdout)).toMatch(/^UNDETERMINED/);
+    const supplied = await run([report("s3-signed"), "--fixture", file, "--anchor", TEST_VERIFIER]);
+    expect(supplied.code).toBe(0);
   });
 });
 

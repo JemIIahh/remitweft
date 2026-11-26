@@ -57,5 +57,6 @@
       "payer": "0x8a2c50c08d5e69a37fe905f605563a409500faaa",
       "ledgerId": "0xdeb0fafb6b2436d5e7d52dd74aae912dd6910739120d6af764005b17b8a0d71c"
     }
-  ]
+  ],
+  "trustedAnchor": "0x00000000000000000000000000000000000000aa"
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fixtureReader } from "@remitweft/chain";
+import { TEST_VERIFIER } from "@remitweft/core/testkit";
 import { formatQusdc, renderHuman, verdictLine, verifyReport } from "../src/index.js";
 import { fakeReader, loadChain, loadReport, rpcDown, verifyFixture } from "./helpers.js";
 
@@ -25,7 +26,8 @@ describe("verdictLine and the banner", () => {
   it("the banner is shown for local-fixture results only, above everything else", async () => {
     const local = renderHuman(await verifyFixture("s3-signed"));
     expect(local.startsWith("=")).toBe(true);
-    expect(local).toContain("LOCAL FIXTURE — chain facts below come from a recorded/synthetic file, not QIE mainnet, and the registry contract is whatever that file says.");
+    expect(local).toContain("LOCAL FIXTURE — chain facts below come from a recorded/synthetic file, not QIE mainnet.");
+    expect(local).toContain(`The registry trusted here is a SIMULATED contract, ${TEST_VERIFIER} (named by the chain file).`);
     const bad = renderHuman(await verifyReport({}, { reader: fixtureReader(loadChain("s3-signed")) }));
     expect(bad).not.toContain("LOCAL FIXTURE");
   });

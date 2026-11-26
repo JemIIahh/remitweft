@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { reportHash, type Address, type Hex32, type Report } from "@remitweft/core";
 import { OTHER_VERIFIER, TEST_VERIFIER } from "@remitweft/core/testkit";
 import { ChainError } from "@remitweft/chain";
-import { LIMITS, renderHuman, verifyReport } from "../src/index.js";
+import { LIMITS, ReaderNotLiveError, renderHuman, verifyReport, verifyReportText } from "../src/index.js";
 import { anchorRead, check, fakeReader, loadChain, loadReport, payerRead, problems, rpcDown, statuses } from "./helpers.js";
 import { mainnetReader, trustProblems } from "./trust-scenarios.js";
 import { mainnetSmokeReport } from "./mainnet-report.js";
@@ -64,21 +64,25 @@ describe("the registry named in a report is never believed (R1)", () => {
     expect(renderHuman(r)).toContain("Registry     (none given:");
   });
 
-  it("a mainnet-mode report is never confirmed against a recorded (non-live) reader: nothing is read at all", async () => {
+  it("a mainnet-mode report with a recorded (fixture) reader is REFUSED with a typed error, never a verdict, and nothing is read", async () => {
     const report = mainnetSmokeReport();
     const reader = mainnetReader(report, { kind: "fixture" });
-    const r = await verifyReport(report, { reader, trustedAnchor: report.verifier });
-    expect(r.verdict).toBe("undetermined");
+    await expect(verifyReport(report, { reader, trustedAnchor: report.verifier })).rejects.toBeInstanceOf(ReaderNotLiveError);
+    await expect(verifyReportText(JSON.stringify(report), { reader, trustedAnchor: report.verifier })).rejects.toBeInstanceOf(ReaderNotLiveError);
+    await expect(verifyReport(report, { reader })).rejects.toThrow(/can only be verified with a live chain reader/);
     expect(reader.calls).toEqual([]);
-    expect(check(r, "ledger")).toMatchObject({ status: "unknown", codes: ["reader_not_live"] });
-    expect(check(r, "events").status).toBe("skip");
   });
 
-  it("a reader that does not say what it is counts as not live", async () => {
+  it("a reader that does not say what it is is refused for a mainnet report too", async () => {
     const report = mainnetSmokeReport();
     const reader = mainnetReader(report);
     delete (reader as { kind?: string }).kind;
-    expect(check(await verifyReport(report, { reader, trustedAnchor: report.verifier }), "ledger").codes).toEqual(["reader_not_live"]);
+    await expect(verifyReport(report, { reader, trustedAnchor: report.verifier })).rejects.toBeInstanceOf(ReaderNotLiveError);
+  });
+
+  it("the refusal is only for mainnet reports: a local-fixture report is verified with a fixture reader, and a malformed one gets a verdict", async () => {
+    expect((await verifyReport(loadReport("s3-signed"), { reader: fakeReader(loadChain("s3-signed"), { kind: "fixture" }) })).verdict).toBe("valid");
+    expect((await verifyReport({}, { reader: fakeReader(loadChain("s3-signed"), { kind: "fixture" }) })).verdict).toBe("invalid");
   });
 
   it("the pin applies to every address form: the report names a lowercase address, the pin may be mixed case", async () => {

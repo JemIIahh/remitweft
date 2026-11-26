@@ -13,11 +13,14 @@ type VerifyFn = (input: unknown, opts: VerifyOptions) => Promise<VerifyResult>;
 
 const status = (r: VerifyResult, id: string): string => r.checks.find((c) => c.id === id)?.status ?? "(absent)";
 const codes = (r: VerifyResult, id: string): string[] => r.checks.find((c) => c.id === id)?.codes ?? [];
+/** the details of one check as text ("" when the check has none: a mutant that skips it must produce a problem, not a crash) */
+const detailsText = (r: VerifyResult, id: string): string => JSON.stringify(r.checks.find((c) => c.id === id)?.details) ?? "";
 const registryReads = (calls: string[]): string[] => calls.filter((c) => c.startsWith("anchor:") || c.startsWith("payer:") || c === "latestSeq");
 
 /** a scripted LIVE reader that answers for the (made-up-verifier) mainnet smoke report: transfer real, payer bound, report anchored */
 export function mainnetReader(report: Report, over: Parameters<typeof fakeReader>[1] = {}) {
   return fakeReader(loadChain("s3-signed"), {
+    kind: "live",
     readTransferEvent: async () => ({ ok: true, event: realEvent(), callKind: "direct-transfer", confirmations: 10, sources: 2 }),
     readPayerLedger: async () => payerRead({ ledgerId: report.ledger.id, sources: 2 }),
     readAnchor: async () => anchorRead({ hash: reportHash(report) as Hex32, latestSeq: 1, sources: 2 }),
@@ -34,17 +37,45 @@ export async function trustProblems(verifyReport: VerifyFn): Promise<string[]> {
   // ---- R1: a forged registry (self-consistent on ITS OWN address) ---------------------------------------------------------
   {
     const report = loadReport("wrong-verifier");
+    // the chain file names the simulated registry it trusts (TEST_VERIFIER): that alone rejects the report, no flag needed
     const reader = fakeReader(loadChain("wrong-verifier"));
-    const r = await verifyReport(report, { reader, trustedAnchor: TEST_VERIFIER });
+    const r = await verifyReport(report, { reader });
     expect(r.verdict === "invalid", `forged registry: verdict is ${r.verdict}, expected invalid`);
     expect(status(r, "ledger") === "fail" && codes(r, "ledger").join() === "wrong_verifier", "forged registry: the ledger check must fail with wrong_verifier");
     expect(registryReads(reader.calls).length === 0, `forged registry: the registry was read (${registryReads(reader.calls).join(", ")}) although it is not the trusted one`);
     expect(!reader.registries.includes(OTHER_VERIFIER), "forged registry: something was read from the report's own, untrusted address");
     expect(status(r, "payers") === "skip" && status(r, "anchor") === "skip", "forged registry: payers and anchor must be skipped, not passed");
     expect(r.view === null, "forged registry: no invoice statuses may be shown");
-    // the same report is valid when the verifier is told to trust ITS registry: the pin is the only thing that rejects it
-    const own = await verifyReport(report, { reader: fakeReader(loadChain("wrong-verifier")) });
-    expect(own.verdict === "valid", `forged registry without a pin should be valid (fixture-declared trust), got ${own.verdict}`);
+    expect(r.trust.basis === "fixture-declared" && r.trust.anchor === TEST_VERIFIER, "forged registry: the result must say the chain file's registry was trusted");
+    // an explicit pin gives the same answer
+    const pinned = await verifyReport(report, { reader: fakeReader(loadChain("wrong-verifier")), trustedAnchor: TEST_VERIFIER });
+    expect(pinned.verdict === "invalid" && codes(pinned, "ledger").join() === "wrong_verifier", "forged registry with an explicit pin: must be invalid/wrong_verifier");
+    // the same report is valid when the chain file (or the person) trusts ITS registry: the trust root is the only thing that rejects it
+    const trusting = await verifyReport(report, { reader: fakeReader(loadChain("wrong-verifier"), { trustedAnchor: OTHER_VERIFIER }) });
+    expect(trusting.verdict === "valid", `forged registry, chain file trusting that registry: expected valid, got ${trusting.verdict}`);
+    const told = await verifyReport(report, { reader: fakeReader(loadChain("wrong-verifier")), trustedAnchor: OTHER_VERIFIER });
+    expect(told.verdict === "valid" && told.trust.basis === "supplied", `forged registry, --anchor naming that registry: expected valid/supplied, got ${told.verdict}/${told.trust.basis}`);
+  }
+
+  // ---- a recorded chain file that names no trusted registry: nothing is believed ---------------------------------------------
+  {
+    for (const [label, name] of [["its own", "s3-signed"], ["a forged", "wrong-verifier"]] as const) {
+      const reader = fakeReader(loadChain(name), { trustedAnchor: null });
+      const r = await verifyReport(loadReport(name), { reader });
+      expect(r.verdict === "undetermined", `chain file without a trusted registry (${label} report): verdict ${r.verdict}, expected undetermined`);
+      expect(status(r, "ledger") === "unknown" && codes(r, "ledger").join() === "no_trusted_anchor", `chain file without a trusted registry (${label} report): ledger must be unknown/no_trusted_anchor`);
+      expect(registryReads(reader.calls).length === 0, `chain file without a trusted registry (${label} report): the registry was read`);
+      expect(r.trust.basis === "none" && r.trust.anchor === null, `chain file without a trusted registry (${label} report): trust must say none`);
+    }
+    // a passed-in address that is unusable is never replaced by the chain file's: unknown, nothing read
+    const reader = fakeReader(loadChain("s3-signed"));
+    const bad = await verifyReport(loadReport("s3-signed"), { reader, trustedAnchor: "0x1234" as Address });
+    expect(bad.verdict === "undetermined" && codes(bad, "ledger").join() === "no_trusted_anchor", `a malformed trusted anchor next to a chain-file one: verdict ${bad.verdict}, ledger ${codes(bad, "ledger").join()}`);
+    expect(registryReads(reader.calls).length === 0 && bad.trust.anchor === null, "a malformed trusted anchor next to a chain-file one: nothing may be read or trusted");
+    // an explicit address wins over the chain file's
+    const over = fakeReader(loadChain("s3-signed"));
+    const o = await verifyReport(loadReport("s3-signed"), { reader: over, trustedAnchor: OTHER_VERIFIER });
+    expect(o.verdict === "invalid" && codes(o, "ledger").join() === "wrong_verifier" && o.trust.anchor === OTHER_VERIFIER && o.trust.basis === "supplied", "an explicit trusted anchor must override the chain file's");
   }
 
   // ---- the pin compares case-insensitively and reads only the trusted address ---------------------------------------------
@@ -75,14 +106,58 @@ export async function trustProblems(verifyReport: VerifyFn): Promise<string[]> {
     expect(b.verdict === "invalid" && codes(b, "ledger").join() === "wrong_verifier", "mainnet with another trusted anchor: must be invalid/wrong_verifier");
     expect(registryReads(other.calls).length === 0, "mainnet with another trusted anchor: the report's registry must not be read");
 
+    // a live reader never tells you whom to trust: a trustedAnchor on it (a lying or buggy reader) counts for nothing
+    const lying = mainnetReader(report, { trustedAnchor: report.verifier });
+    const l = await verifyReport(report, { reader: lying });
+    expect(l.verdict === "undetermined" && codes(l, "ledger").join() === "no_trusted_anchor" && l.trust.anchor === null, `mainnet report, live reader claiming a trusted registry: verdict ${l.verdict}, ledger ${codes(l, "ledger").join()}`);
+    expect(registryReads(lying.calls).length === 0, "mainnet report, live reader claiming a trusted registry: the registry was read");
+
     const junk = await verifyReport(report, { reader: mainnetReader(report), trustedAnchor: "0x1234" as Address });
     expect(junk.verdict === "undetermined" && codes(junk, "ledger").join() === "no_trusted_anchor", "a malformed trusted anchor must leave the ledger check unknown");
 
-    const recorded = mainnetReader(report, { kind: "fixture" });
-    const c = await verifyReport(report, { reader: recorded, trustedAnchor: report.verifier });
-    expect(c.verdict === "undetermined" && codes(c, "ledger").join() === "reader_not_live", `mainnet report with recorded data: verdict ${c.verdict}, ledger codes ${codes(c, "ledger").join()}`);
-    expect(recorded.calls.length === 0, `mainnet report with recorded data: the reader was called (${recorded.calls.join(", ")})`);
-    expect(status(c, "events") === "skip", "mainnet report with recorded data: events must be skipped, not confirmed from a recording");
+    // recorded data can never confirm a mainnet report: a typed error, never a verdict, and nothing is read
+    for (const kind of ["fixture", undefined] as const) {
+      const recorded = mainnetReader(report, { kind: kind as never });
+      if (kind === undefined) delete (recorded as { kind?: string }).kind;
+      let thrown: unknown = null;
+      let verdict: string | null = null;
+      try {
+        verdict = (await verifyReport(report, { reader: recorded, trustedAnchor: report.verifier })).verdict;
+      } catch (e) {
+        thrown = e;
+      }
+      expect((thrown as Error | null)?.name === "ReaderNotLiveError", `mainnet report with a ${String(kind)} reader: expected a ReaderNotLiveError, got ${thrown === null ? `verdict ${verdict}` : String(thrown)}`);
+      expect(recorded.calls.length === 0, `mainnet report with a ${String(kind)} reader: the reader was called (${recorded.calls.join(", ")})`);
+    }
+    // ...while a local-fixture report with a fixture reader is the normal case
+    expect((await verifyReport(loadReport("s3-signed"), { reader: fakeReader(loadChain("s3-signed"), { kind: "fixture" }) })).verdict === "valid", "a local-fixture report with a fixture reader must be verifiable");
+  }
+
+  // ---- mode and reader must agree in BOTH directions: the mode is read from the report, which is attacker-controlled ---------
+  {
+    // a local-fixture report (here self-consistent on its own registry, as a forged one would be) with a LIVE reader
+    for (const [label, kind] of [["live", "live"], ["unnamed", undefined]] as const) {
+      for (const pin of [undefined, TEST_VERIFIER] as const) {
+        const live = fakeReader(loadChain("s3-signed"), { kind: kind as never });
+        if (kind === undefined) delete (live as { kind?: string }).kind;
+        const r = await verifyReport(loadReport("s3-signed"), pin === undefined ? { reader: live } : { reader: live, trustedAnchor: pin });
+        const tag = `local-fixture report, ${label} reader${pin === undefined ? "" : ", explicit pin"}`;
+        expect(r.verdict === "undetermined", `${tag}: verdict ${r.verdict}, expected undetermined`);
+        expect(status(r, "ledger") === "unknown" && codes(r, "ledger").join() === "reader_not_fixture", `${tag}: ledger must be unknown/reader_not_fixture, got ${status(r, "ledger")}/${codes(r, "ledger").join()}`);
+        expect(live.calls.length === 0, `${tag}: the reader was called (${live.calls.join(", ")})`);
+        expect(status(r, "events") === "skip" && status(r, "payers") === "skip" && status(r, "anchor") === "skip", `${tag}: events, payers and anchor must be skipped (${r.checks.map((c) => c.id + ":" + c.status).join(" ")})`);
+        expect(r.view === null, `${tag}: no invoice statuses may be shown`);
+      }
+    }
+    // a mainnet report relabelled "local-fixture" gets no lenient rule either: still unknown, still no read
+    const mainnet = mainnetSmokeReport();
+    const relabelled = { ...mainnet, mode: "local-fixture" } as unknown as Report;
+    const forged = mainnetReader(relabelled);
+    const f = await verifyReport(relabelled, { reader: forged });
+    expect(f.verdict === "undetermined" && codes(f, "ledger").join() === "reader_not_fixture", `relabelled mainnet report with a live reader: verdict ${f.verdict}, ledger ${codes(f, "ledger").join()}`);
+    expect(forged.calls.length === 0, `relabelled mainnet report with a live reader: the reader was called (${forged.calls.join(", ")})`);
+    // ...and the normal case still works: a local-fixture report with a recorded reader
+    expect((await verifyReport(loadReport("s3-signed"), { reader: fakeReader(loadChain("s3-signed"), { kind: "fixture" }) })).verdict === "valid", "a local-fixture report with a recorded reader must be verifiable");
   }
 
   // ---- a local-fixture report with an explicit pin that differs --------------------------------------------------------
@@ -99,7 +174,7 @@ export async function trustProblems(verifyReport: VerifyFn): Promise<string[]> {
     const reader = fakeReader(loadChain("payer-not-bound"));
     const r = await verifyReport(report, { reader });
     expect(r.verdict === "invalid" && codes(r, "payers").join() === "payer_not_bound", `payer bound elsewhere: verdict ${r.verdict}, codes ${codes(r, "payers").join()}`);
-    const msg = JSON.stringify(r.checks.find((c) => c.id === "payers")?.details);
+    const msg = detailsText(r, "payers");
     expect(msg.includes(report.ledger.payers[0] as string) && msg.includes("is bound to ledger"), "payer bound elsewhere: the failure must name the wallet and what it is bound to");
   }
   {
@@ -107,7 +182,7 @@ export async function trustProblems(verifyReport: VerifyFn): Promise<string[]> {
     const report = loadReport("s3-signed");
     const r = await verifyReport(report, { reader: fakeReader(chain) });
     expect(r.verdict === "invalid" && codes(r, "payers").join() === "payer_not_bound", `unbound payer: verdict ${r.verdict}, codes ${codes(r, "payers").join()}`);
-    expect(JSON.stringify(r.checks.find((c) => c.id === "payers")?.details).includes("is unbound"), "unbound payer: the failure must say the wallet is unbound");
+    expect(detailsText(r, "payers").includes("is unbound"), "unbound payer: the failure must say the wallet is unbound");
     // a binding that exists, but on another registry, is no binding here
     const elsewhere = { ...loadChain("s3-signed"), payerBindings: loadChain("s3-signed").payerBindings?.map((b) => ({ ...b, verifier: OTHER_VERIFIER })) ?? [] };
     const e = await verifyReport(report, { reader: fakeReader(elsewhere) });
@@ -122,7 +197,7 @@ export async function trustProblems(verifyReport: VerifyFn): Promise<string[]> {
     const reader = fakeReader(loadChain("s3-signed"));
     const t = await verifyReport(two, { reader });
     expect(t.verdict === "invalid" && codes(t, "payers").join() === "payer_not_bound", "two payers, one unbound: payer_not_bound");
-    expect(JSON.stringify(t.checks.find((c) => c.id === "payers")?.details).includes("0x00000000000000000000000000000000000000cc"), "two payers: the unbound wallet must be named");
+    expect(detailsText(t, "payers").includes("0x00000000000000000000000000000000000000cc"), "two payers: the unbound wallet must be named");
     expect(reader.calls.filter((c) => c.startsWith("payer:")).length === 2, "two payers: each wallet must be read exactly once");
   }
   {

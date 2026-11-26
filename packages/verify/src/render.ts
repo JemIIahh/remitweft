@@ -11,7 +11,7 @@ import { CHECK_IDS, CODE_PLAIN, type Check, type CheckFailure, type VerifyResult
 
 export { sanitize, firstForbiddenChar, hasForbiddenChar, isForbiddenCodePoint, SafeText } from "./sanitize.js";
 
-export const FIXTURE_BANNER = "LOCAL FIXTURE — chain facts below come from a recorded/synthetic file, not QIE mainnet, and the registry contract is whatever that file says.";
+export const FIXTURE_BANNER = "LOCAL FIXTURE — chain facts below come from a recorded/synthetic file, not QIE mainnet.";
 
 /** 50000000 -> "50.00", 25500000 -> "25.50", 50000 -> "0.05", 1 -> "0.000001" (QUSDC has 6 decimals) */
 export function formatQusdc(baseUnits: string): string {
@@ -100,15 +100,28 @@ function invoiceTable(rows: InvoiceView[], pal: Palette): SafeText[] {
   return out;
 }
 
+/** why a registry address was trusted (constants only) */
+const basisText = (t: VerifyResult["trust"]): string =>
+  t.basis === "pinned" ? "pinned in this verifier build"
+  : t.basis === "supplied" ? "supplied by the person running this verifier, not pinned"
+  : t.basis === "fixture-declared" ? "named by the chain file as the registry it trusts: simulated, not a pinned registry"
+  : "basis unknown";
+
 /** the registry contract this run trusted, and why (constants for the reason; the address is sanitized) */
-function registryText(t: VerifyResult["trust"]): SafeText {
-  if (t.anchor === null) return own("(none given: a mainnet report cannot be checked without a trusted ReportAnchor address)");
-  const why =
-    t.basis === "pinned" ? "pinned in this verifier build"
-    : t.basis === "supplied" ? "supplied by the person running this verifier, not pinned"
-    : t.basis === "fixture-declared" ? "named by the fixture itself: a local fixture is its own trust root, not a pinned registry"
-    : "basis unknown";
-  return ui`${sanitize(t.anchor)}  (${own(why)})`;
+function registryText(t: VerifyResult["trust"], mode: VerifyResult["mode"]): SafeText {
+  if (t.anchor === null) {
+    return mode === "local-fixture"
+      ? own("(none: this chain file names no trusted registry; pass --anchor <address> to name one)")
+      : own("(none given: a mainnet report cannot be checked without a trusted ReportAnchor address)");
+  }
+  return ui`${sanitize(t.anchor)}  (${own(basisText(t))})`;
+}
+
+/** the second banner line: which SIMULATED registry this run trusts (the address is a validated 20-byte hex string, still sanitized) */
+function fixtureRegistryLine(t: VerifyResult["trust"]): SafeText {
+  if (t.anchor === null) return own("No registry is trusted for this run: the chain file names none, so nothing can be read from one.");
+  const how = t.basis === "supplied" ? "passed with --anchor" : t.basis === "pinned" ? "pinned in this verifier build" : "named by the chain file";
+  return ui`The registry trusted here is a SIMULATED contract, ${sanitize(t.anchor)} (${own(how)}).`;
 }
 
 /** All lines of the human output, each one SafeText. */
@@ -116,12 +129,13 @@ export function renderLines(r: VerifyResult, palette: Palette = PLAIN_PALETTE): 
   const pal = palette;
   const out: SafeText[] = [];
   if (r.mode === "local-fixture") {
-    const bar = own("=".repeat(FIXTURE_BANNER.length));
-    out.push(pal.warn(bar), pal.warn(pal.bold(own(FIXTURE_BANNER))), pal.warn(bar), own(""));
+    const second = fixtureRegistryLine(r.trust);
+    const bar = own("=".repeat(Math.max(FIXTURE_BANNER.length, second.text.length)));
+    out.push(pal.warn(bar), pal.warn(pal.bold(own(FIXTURE_BANNER))), pal.warn(pal.bold(second)), pal.warn(bar), own(""));
   }
   out.push(ui`Report hash  ${r.reportHash === null ? own("(not computed: the report is not well-formed)") : sanitize(r.reportHash)}`);
   out.push(ui`Mode         ${sanitize(r.mode ?? "(unknown)")}`);
-  out.push(ui`Registry     ${registryText(r.trust)}`);
+  out.push(ui`Registry     ${registryText(r.trust, r.mode)}`);
   out.push(own(""));
   for (const c of r.checks) {
     const word = own(STATUS_WORD[c.status] ?? "????");

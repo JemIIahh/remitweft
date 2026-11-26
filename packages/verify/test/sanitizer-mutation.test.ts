@@ -79,6 +79,8 @@ const MUTATIONS: Mutation[] = [
   { name: "failure code printed as our own", file: "render.ts", from: "sanitize(f.code, FIELD_MAX)", to: "own(f.code)" },
   { name: "report hash printed as our own", file: "render.ts", from: "sanitize(r.reportHash)", to: "own(r.reportHash as string)" },
   { name: "mode printed as our own", file: "render.ts", from: 'sanitize(r.mode ?? "(unknown)")', to: 'own(String(r.mode ?? "(unknown)"))' },
+  { name: "registry address on the Registry line printed as our own", file: "render.ts", from: "return ui`${sanitize(t.anchor)}  (${own(basisText(t))})`;", to: "return ui`${own(String(t.anchor))}  (${own(basisText(t))})`;" },
+  { name: "registry address in the banner printed as our own", file: "render.ts", from: "SIMULATED contract, ${sanitize(t.anchor)} (", to: "SIMULATED contract, ${own(String(t.anchor))} (" },
   { name: "invoice table cells not sanitized", file: "render.ts", from: ".map((v) => sanitize(v).text));", to: ".map((v) => String(v)));" },
   { name: "allocation detail printed as our own", file: "render.ts", from: "sanitize(`${formatQusdc(a.amount).padStart(10)}  from ${shortKey(a.eventKey)}, ${how}`, MESSAGE_MAX)", to: "own(`${formatQusdc(a.amount).padStart(10)}  from ${shortKey(a.eventKey)}, ${how}`)" },
   { name: "ledger note printed as our own", file: "render.ts", from: "sanitize(issue.message, MESSAGE_MAX)", to: "own(issue.message)" },
