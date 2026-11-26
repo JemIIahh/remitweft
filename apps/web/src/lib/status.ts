@@ -1,0 +1,79 @@
+import type { AllocationView, EventView, EvidenceLabel, InvoiceStatus, InvoiceView } from "@remitweft/core";
+
+export type Tone = "settled" | "partial" | "unresolved" | "outstanding";
+
+export interface StatusInfo {
+  label: string;
+  tone: Tone;
+  /** one plain sentence, safe for tooltips and aria */
+  blurb: string;
+}
+
+const INVOICE: Record<InvoiceStatus, StatusInfo> = {
+  settled: { label: "Settled", tone: "settled", blurb: "Fully covered by evidence: a chain reference or a signed allocation." },
+  partial: { label: "Partly paid", tone: "partial", blurb: "Some of it is covered by evidence; the rest is still owed." },
+  unresolved: { label: "Unresolved", tone: "unresolved", blurb: "A payment fits, but nothing proves it was for this invoice. Not counted." },
+  outstanding: { label: "Outstanding", tone: "outstanding", blurb: "No evidence of payment, and no transfer that could be one." },
+};
+
+export const invoiceStatusInfo = (s: InvoiceStatus): StatusInfo => INVOICE[s];
+
+export interface EventStatusInfo {
+  label: string;
+  tone: "full" | "part" | "none" | "ambiguous";
+}
+
+export function eventStatusInfo(e: Pick<EventView, "status" | "ambiguous" | "candidateInvoices">): EventStatusInfo {
+  if (e.status === "fully_allocated") return { label: "Fully assigned", tone: "full" };
+  if (e.status === "partially_allocated") return { label: "Partly assigned", tone: "part" };
+  if (e.ambiguous) return { label: `Fits ${e.candidateInvoices.length} invoices`, tone: "ambiguous" };
+  return { label: "Unassigned", tone: "none" };
+}
+
+export type CellKind = "empty" | "hint" | "allocated";
+
+export interface CellState {
+  kind: CellKind;
+  allocations: AllocationView[];
+  /** sum of allocation amounts, base units */
+  amount: bigint;
+  /** which kinds of evidence back this crossing (CHAIN and/or SIGNER) */
+  labels: Array<Extract<EvidenceLabel, "CHAIN" | "SIGNER">>;
+}
+
+/** What one crossing of the board shows. Hints are never evidence. */
+export function cellState(invoice: InvoiceView, event: EventView): CellState {
+  const allocations = invoice.allocations.filter((a) => a.eventKey === event.eventKey);
+  if (allocations.length > 0) {
+    const labels = [...new Set(allocations.map((a) => a.label))];
+    return { kind: "allocated", allocations, amount: allocations.reduce((s, a) => s + BigInt(a.amount), 0n), labels };
+  }
+  if (invoice.candidateEvents.includes(event.eventKey)) return { kind: "hint", allocations: [], amount: 0n, labels: [] };
+  return { kind: "empty", allocations: [], amount: 0n, labels: [] };
+}
+
+/** The label that describes how an invoice got its status (settled/partial). Unresolved and outstanding only have the IMPORTED claim. */
+export function invoiceEvidenceLabel(inv: Pick<InvoiceView, "allocations">): EvidenceLabel {
+  if (inv.allocations.length === 0) return "IMPORTED";
+  return inv.allocations.some((a) => a.label === "SIGNER") ? "SIGNER" : "CHAIN";
+}
+
+export const LABEL_MEANING: Record<EvidenceLabel, { short: string; long: string }> = {
+  CHAIN: { short: "Read from QIE", long: "A QUSDC transfer on QIE mainnet. Anyone can re-read it." },
+  SIGNER: { short: "A signer's word", long: "A treasury signer signed that this transfer paid this invoice." },
+  IMPORTED: { short: "From the file", long: "What the pain.001 file says is owed. Never checked against the chain." },
+};
+
+/** The honest "evidence is insufficient" sentence for the board, or null when nothing is unresolved. */
+export function unresolvedNote(view: { invoices: Pick<InvoiceView, "status" | "endToEndId">[]; events: Pick<EventView, "ambiguous" | "remaining" | "candidateInvoices">[]; totals: { outstanding: string; unallocatedOnChain: string } }, fmt: (u: string) => string): string | null {
+  const unresolved = view.invoices.filter((i) => i.status === "unresolved");
+  if (unresolved.length === 0) return null;
+  const received = BigInt(view.totals.unallocatedOnChain);
+  const owedAfter = BigInt(view.totals.outstanding) - received;
+  const fits = Math.max(...view.events.map((e) => e.candidateInvoices.length), 0);
+  const why =
+    fits >= 2
+      ? `The payment fits ${fits} invoices and nothing proves which one it was for.`
+      : `The payment fits ${unresolved[0]!.endToEndId}, but nothing ties it to that invoice.`;
+  return `Unresolved: ${fmt(received.toString())} received, ${fmt((owedAfter < 0n ? 0n : owedAfter).toString())} still owed. ${why}`;
+}

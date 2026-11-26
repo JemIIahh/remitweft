@@ -1,0 +1,50 @@
+:root {
+  color-scheme: light;
+
+  /* Undyed linen ground and the cloth cards that sit on it */
+  --linen: #e8e2d3;
+  --linen-2: #ddd6c3;
+  --cloth: #f4f0e5;
+  --cloth-2: #ece6d7;
+  --board-bg: #efe9db;
+
+  /* Ink */
+  --ink: #1d2327;
+  --ink-2: #454c50;
+  --ink-3: #5f6462;
+  --rule: #c9c0aa;
+  --rule-soft: #d8d0bc;
+
+  /* Three dyes, one per kind of fact */
+  --chain: #1f6b5a;
+  --chain-tint: #d3e3d9;
+  --signer: #343f94;
+  --signer-tint: #d9daec;
+  --imported: #625d49;
+  --imported-tint: #e2dcc8;
+
+  /* Rejected / failed */
+  --reject: #9e3b28;
+  --reject-tint: #eed6cc;
+
+  /* "Unresolved" is not an error: it is the honest middle */
+  --amber: #7a4f0a;
+  --amber-fill: #c28a25;
+  --amber-tint: #f0deb0;
+
+  /* Threads */
+  --warp: #a39b85;
+  --weft: #c3b89e;
+
+  --font-display: "Young Serif", "Iowan Old Style", Georgia, serif;
+  --font-body: "Instrument Sans Variable", "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --r-chip: 999px;
+  --r-btn: 9px;
+  --r-card: 14px;
+  --r-cell: 8px;
+
+  --focus: #2f5fd0;
+  --ease: cubic-bezier(0.2, 0.75, 0.2, 1);
+}
