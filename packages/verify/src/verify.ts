@@ -5,14 +5,17 @@
  *  - Every check runs, in SPEC order, and every failure is collected (no stopping at the first one).
  *  - A check whose prerequisite failed is "skip" with the reason, never "pass".
  *  - Anything that could not be checked (RPC down, reader crashed, internal error) is "unknown": the verdict is
- *    "undetermined", never "valid". "valid" means every one of the eight checks passed.
+ *    "undetermined", never "valid". "valid" means every one of the nine checks passed.
+ *  - The registry contract named INSIDE a report is attacker-controlled input and is never believed: a mainnet report
+ *    is verified only against the ReportAnchor address the caller trusts (`trustedAnchor`), and nothing is read
+ *    from the report's own `verifier` address (SPEC section 1).
  */
 import {
   checkReportRules, fromReport, ledgerIdOf, batchIdOf, reportHash as computeReportHash, summarize,
-  type EvidenceLabel, type Hex32, type LedgerView, type Report, type ReportFailure, type ReportMode, type TransferEvent,
+  type Address, type EvidenceLabel, type Hex32, type LedgerView, type Report, type ReportFailure, type ReportMode, type TransferEvent,
 } from "@remitweft/core";
-import { ChainError, type AnchorRead, type ChainReader, type ReadTransferResult } from "@remitweft/chain";
-import { parseReportJson } from "./json.js";
+import { ChainError, type AnchorRead, type ChainReader, type PayerLedgerRead, type ReadTransferResult } from "@remitweft/chain";
+import { parseStrictJson } from "./json.js";
 import { validateReportShape } from "./schema.js";
 
 // ---------------------------------------------------------------------------------------------------------
@@ -47,11 +50,25 @@ export interface CheckFailure {
   path?: string;
 }
 
+/** Which registry contract the run believed, and why. */
+export interface TrustInfo {
+  /** the ReportAnchor address trusted for this run (lowercase); null when none was given */
+  anchor: Address | null;
+  /**
+   * "pinned": compiled into the verifier build. "supplied": named by the person running the verifier (not pinned).
+   * "fixture-declared": a local-fixture report is its own trust root, so the fixture's own address is used.
+   * "none": no address was given.
+   */
+  basis: "pinned" | "supplied" | "fixture-declared" | "none";
+}
+
 export interface VerifyResult {
   verdict: Verdict;
   /** keccak256(canonicalJson(report)); null when the report is not well-formed enough to hash */
   reportHash: Hex32 | null;
   mode: ReportMode | null;
+  /** the registry contract this run trusted (never the one the report names, unless they are the same address) */
+  trust: TrustInfo;
   checks: Check[];
   /** the derived ledger view; present ONLY when the verdict is "valid" */
   view: LedgerView | null;
@@ -62,6 +79,16 @@ export interface VerifyResult {
 
 export interface VerifyOptions {
   reader: ChainReader;
+  /**
+   * The ReportAnchor address the verifier trusts (docs/SPEC.md section 1: `REPORT_ANCHOR`, or one the person running the
+   * verifier names). REQUIRED for a `mode: "mainnet"` report: without it the result is UNDETERMINED and nothing is read
+   * from the chain's registry. If the report's `verifier` differs, the `ledger` check fails with `wrong_verifier` and no
+   * anchor or payer-binding read is made against the report's address. For `mode: "local-fixture"` the fixture is its
+   * own trust root: when this is omitted the report's own `verifier` is used (and the result says so).
+   */
+  trustedAnchor?: Address | null;
+  /** how `trustedAnchor` was obtained, for the printed result. Default "supplied". The CLI passes "pinned" for the built-in address. */
+  trustedAnchorBasis?: "pinned" | "supplied";
 }
 
 /** SPEC section 8, verbatim (markdown emphasis removed), one bullet per clause. */
@@ -76,15 +103,17 @@ export const LIMITS: { proves: string[]; cannotProve: string[] } = {
     "that the treasury disclosed every invoice it owes",
     "that an IMPORTED invoice is genuine",
     "that a plain transfer was meant for a given invoice (that is exactly what the signature says)",
+    "that a later report still contains everything an earlier report disclosed (every anchor is permanent, so compare the reports of consecutive sequence numbers yourself)",
   ],
 };
 
-export const CHECK_IDS = ["schema", "ledger", "events", "references", "signatures", "accounting", "anchor", "result"] as const;
+export const CHECK_IDS = ["schema", "ledger", "payers", "events", "references", "signatures", "accounting", "anchor", "result"] as const;
 export type CheckId = (typeof CHECK_IDS)[number];
 
 const TITLES: Record<CheckId, string> = {
   schema: "Report format",
-  ledger: "Ledger identity",
+  ledger: "Ledger identity and registry",
+  payers: "Paying wallets bound on chain",
   events: "Transfers re-read from QIE",
   references: "Chain references",
   signatures: "Signed allocations",
@@ -93,7 +122,7 @@ const TITLES: Record<CheckId, string> = {
   result: "Invoice result",
 };
 
-const LABELS: Partial<Record<CheckId, EvidenceLabel>> = { events: "CHAIN", references: "CHAIN", signatures: "SIGNER", anchor: "CHAIN" };
+const LABELS: Partial<Record<CheckId, EvidenceLabel>> = { payers: "CHAIN", events: "CHAIN", references: "CHAIN", signatures: "SIGNER", anchor: "CHAIN" };
 
 /** One plain sentence per stable code. */
 export const CODE_PLAIN: Record<string, string> = {
@@ -126,11 +155,17 @@ export const CODE_PLAIN: Record<string, string> = {
   rpc_unavailable: "the QIE RPC could not be reached, or its sources disagreed",
   reader_error: "the chain reader failed unexpectedly",
   verifier_error: "the verifier failed unexpectedly on this check",
-  no_contract: "there is no contract at the verifier address, so nothing can be anchored there",
+  no_contract: "there is no contract at the registry address, so nothing can be anchored or bound there",
   not_anchored: "no report is anchored at this position",
   report_hash_mismatch: "this is not the report that was anchored",
   prev_hash_mismatch: "the link to the previous anchored report does not hold",
-  bad_anchor_response: "the contract at the verifier address does not answer like a ReportAnchor",
+  bad_anchor_response: "the contract at the registry address does not answer like a ReportAnchor",
+  wrong_verifier: "the report names a different registry contract than the one this verifier trusts",
+  no_trusted_anchor: "no trusted ReportAnchor address was given, so the registry named in the report cannot be believed",
+  reader_not_live: "a mainnet report can only be checked against live QIE RPC, never against recorded data",
+  payer_not_bound: "a paying wallet listed in the report never bound itself to this ledger on chain",
+  reference_displaced: "a signed allocation takes capacity that a chain reference is entitled to",
+  duplicate_uetr: "two different invoices share one UETR, so a payment's reference would be ambiguous",
 };
 
 export const describeCode = (code: string): string => CODE_PLAIN[code] ?? code;
@@ -146,7 +181,7 @@ const short = (h: string) => (h.length > 18 ? `${h.slice(0, 10)}…${h.slice(-6)
 const shown = (v: unknown) => (v === undefined || v === null ? "(none)" : String(v));
 
 /** codes that mean "could not find out", as opposed to "found out and it is wrong" */
-const UNKNOWN_CODES = new Set(["rpc_unavailable", "reader_error", "verifier_error"]);
+const UNKNOWN_CODES = new Set(["rpc_unavailable", "reader_error", "verifier_error", "no_trusted_anchor", "reader_not_live"]);
 
 const eventKeyText = (e: { chainId: number; token: string; txHash: string; logIndex: number }) => `${e.chainId}:${lc(e.token)}:${lc(e.txHash)}:${e.logIndex}`;
 
@@ -193,6 +228,13 @@ function isAnchorRead(a: unknown): a is AnchorRead {
   );
 }
 
+function isPayerRead(a: unknown): a is PayerLedgerRead {
+  return (
+    isRecord(a) && typeof a.hasCode === "boolean" && (a.ledgerId === null || (typeof a.ledgerId === "string" && /^0x[0-9a-fA-F]{64}$/.test(a.ledgerId))) &&
+    Number.isFinite(a.sources) && Number.isSafeInteger(a.atBlock)
+  );
+}
+
 function classifyThrown(e: unknown): { code: string; detail: string } {
   if (e instanceof ChainError) return { code: e.code, detail: e.detail };
   return { code: "reader_error", detail: errText(e) };
@@ -201,22 +243,74 @@ function classifyThrown(e: unknown): { code: string; detail: string } {
 // ---------------------------------------------------------------------------------------------------------
 // the verifier
 
-/** Verify an already-parsed report (any JSON value). Never throws; every problem becomes part of the result. */
+/**
+ * Verify an already-parsed report (any JSON value). Never throws; every problem becomes part of the result.
+ *
+ * The CALLER IS RESPONSIBLE FOR STRICT PARSING: an object that came from JSON.parse has already lost duplicate keys (the
+ * last one silently won), so this function cannot see them. Anyone holding the file's text must call `verifyReportText`.
+ */
 export function verifyReport(input: unknown, opts: VerifyOptions): Promise<VerifyResult> {
   return run(input, opts, []);
 }
 
 /**
- * Verify report TEXT: like verifyReport, but a key that appears twice in the same JSON object is a schema failure
- * (JSON.parse would silently keep the last one). Throws only when the text is not JSON at all.
+ * Verify report TEXT, parsed by this package's own strict JSON reader (src/json.ts) instead of JSON.parse: a duplicate
+ * key anywhere, a `__proto__` or `constructor` key, and a non-finite or inexact number each fail the format check
+ * (`malformed_report`, naming the path). Throws `ReportJsonError` only when the text is not JSON at all.
  */
 export async function verifyReportText(text: string, opts: VerifyOptions): Promise<VerifyResult> {
-  const { value, duplicateKeys } = parseReportJson(text);
-  return run(value, opts, duplicateKeys.map((p) => ({ path: p, message: "this key appears more than once in the same object; a reader and the verifier could see different values" })));
+  const { value, issues } = parseStrictJson(text);
+  return run(value, opts, issues);
 }
 
 interface Reads {
   sources: number[];
+}
+
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+
+type Trust =
+  | { ok: true; address: Address; info: TrustInfo }
+  | { ok: false; code: "wrong_verifier" | "no_trusted_anchor" | "reader_not_live"; message: string; info: TrustInfo };
+
+function trustInfoOf(mode: ReportMode | null, opts: VerifyOptions, declared: string | null): TrustInfo {
+  const given = typeof opts.trustedAnchor === "string" && ADDRESS.test(opts.trustedAnchor) ? (lc(opts.trustedAnchor) as Address) : null;
+  if (given !== null) return { anchor: given, basis: opts.trustedAnchorBasis === "pinned" ? "pinned" : "supplied" };
+  if (mode === "local-fixture") return { anchor: declared !== null && ADDRESS.test(declared) ? (lc(declared) as Address) : null, basis: "fixture-declared" };
+  return { anchor: null, basis: "none" };
+}
+
+/**
+ * Which registry contract may this run believe? A mainnet report must come with a trusted address and a live reader.
+ * A local-fixture report is its own trust root (the fixture says where its registry is), unless the caller pins one.
+ */
+function resolveTrust(rep: Report, opts: VerifyOptions): Trust {
+  const info = trustInfoOf(rep.mode, opts, rep.verifier);
+  if (opts.trustedAnchor !== undefined && opts.trustedAnchor !== null && info.anchor === null) {
+    return { ok: false, code: "no_trusted_anchor", message: "the trusted ReportAnchor address that was passed in is not a 20-byte hex address, so it cannot be used", info };
+  }
+  if (rep.mode === "mainnet") {
+    if (info.anchor === null) {
+      return { ok: false, code: "no_trusted_anchor", message: "no trusted ReportAnchor address was given: the registry named in a mainnet report is attacker-controlled input and is never read on its own say-so", info };
+    }
+    if (lc(rep.verifier) !== info.anchor) {
+      return {
+        ok: false, code: "wrong_verifier", info,
+        message: `the report names ${rep.verifier} as its ReportAnchor, but the registry this verifier trusts is ${info.anchor}. Nothing was read from ${rep.verifier}: any contract can claim to hold a report's anchor`,
+      };
+    }
+    if (opts.reader.kind !== "live") {
+      return { ok: false, code: "reader_not_live", message: "a mainnet report was handed a chain reader that is not live QIE RPC (recorded or synthetic data); it can only be checked against the live chain", info };
+    }
+    return { ok: true, address: info.anchor, info };
+  }
+  if (info.basis !== "fixture-declared" && info.anchor !== null && lc(rep.verifier) !== info.anchor) {
+    return {
+      ok: false, code: "wrong_verifier", info,
+      message: `the report names ${rep.verifier} as its ReportAnchor, but the registry this verifier was told to trust is ${info.anchor}. Nothing was read from ${rep.verifier}`,
+    };
+  }
+  return { ok: true, address: lc(rep.verifier) as Address, info };
 }
 
 async function run(input: unknown, opts: VerifyOptions, preIssues: { path: string; message: string }[]): Promise<VerifyResult> {
@@ -225,12 +319,13 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
     const m = typeof v === "object" && v !== null ? (v as { mode?: unknown }).mode : undefined;
     return m === "mainnet" || m === "local-fixture" ? m : null;
   };
-  const finish = (checks: Check[], hash: Hex32 | null, mode: ReportMode | null, reads: Reads, view: LedgerView | null): VerifyResult => {
+  const finish = (checks: Check[], hash: Hex32 | null, mode: ReportMode | null, trust: TrustInfo, reads: Reads, view: LedgerView | null): VerifyResult => {
     const verdict: Verdict = checks.some((c) => c.status === "fail") ? "invalid" : checks.every((c) => c.status === "pass") ? "valid" : "undetermined";
     return {
       verdict,
       reportHash: hash,
       mode,
+      trust,
       checks,
       view: verdict === "valid" ? view : null,
       sources: reads.sources.length > 0 ? { min: Math.min(...reads.sources), max: Math.max(...reads.sources) } : null,
@@ -259,7 +354,8 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
       build("schema", "fail", `The file is not a well-formed remitweft.report/v1 (${plural(failures.length, "problem")}); first: ${failures[0]?.message ?? "unknown"}.`, failures),
       ...CHECK_IDS.slice(1).map((id) => skip(id, why)),
     ];
-    return finish(checks, null, modeOf(input), reads, null);
+    const declared = typeof input === "object" && input !== null && typeof (input as { verifier?: unknown }).verifier === "string" ? (input as { verifier: string }).verifier : null;
+    return finish(checks, null, modeOf(input), trustInfoOf(modeOf(input), opts, declared), reads, null);
   }
   const rep: Report = report;
   const reportHash = hash as Hex32;
@@ -284,22 +380,83 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
   } catch (e) {
     rulesError = errText(e);
   }
+  const trust = resolveTrust(rep, opts);
   const c2 = await guard("ledger", () => {
     const failures: CheckFailure[] = [];
+    if (!trust.ok) failures.push({ code: trust.code, message: trust.message, field: "verifier", report: rep.verifier, chain: trust.info.anchor });
     const want = lc(ledgerIdOf(rep.ledger.owner, rep.ledger.salt));
     if (want !== lc(rep.ledger.id)) {
       failures.push({ code: "ledger_id_mismatch", message: `ledger.id is ${rep.ledger.id} but keccak256(owner, salt) is ${want}`, field: "ledger.id", report: rep.ledger.id, chain: want });
     }
     for (const f of rules?.failures ?? []) {
-      if (f.code === "ledger_id_mismatch" && failures.length === 0) failures.push({ code: f.code, message: f.message });
+      if (f.code === "ledger_id_mismatch" && !failures.some((x) => x.code === "ledger_id_mismatch")) failures.push({ code: f.code, message: f.message });
+      if (f.code === "wrong_verifier" && !failures.some((x) => x.code === "wrong_verifier")) failures.push({ code: f.code, message: f.message });
     }
+    const basis = trust.info.basis === "pinned" ? "the ReportAnchor pinned in this verifier" : trust.info.basis === "supplied" ? "the ReportAnchor address supplied by the person running this verifier (not pinned)" : "the registry the fixture itself names (a local fixture is its own trust root)";
     return failures.length > 0
-      ? fromFailures("ledger", failures)
-      : build("ledger", "pass", `ledger.id is keccak256(owner, salt) (${short(rep.ledger.id)}).`);
+      ? fromFailures("ledger", failures, { trustedAnchor: trust.info.anchor, trustBasis: trust.info.basis })
+      : build("ledger", "pass", `ledger.id is keccak256(owner, salt) (${short(rep.ledger.id)}), and the report's registry ${rep.verifier} is ${basis}.`, [], { trustedAnchor: trust.info.anchor, trustBasis: trust.info.basis });
+  });
+
+  // ---- payers: every wallet the ledger lists must have bound ITSELF to this ledger on the trusted registry --------
+  const cPayers = await guard("payers", async () => {
+    if (!trust.ok) return skip("payers", "the registry contract is not trusted, so nothing is read from it");
+    const registry = trust.address;
+    const failures: CheckFailure[] = [];
+    let unread = 0;
+    let boundCount = 0;
+    let atBlock: number | null = null;
+    const payers = rep.ledger.payers;
+    for (let i = 0; i < payers.length; i++) {
+      const payer = payers[i] as Address;
+      let r: unknown;
+      try {
+        r = await reader.readPayerLedger(registry, payer);
+        if (!isPayerRead(r)) throw new Error("the chain reader returned something that is not a payer-binding read result");
+      } catch (e) {
+        const { code, detail } = classifyThrown(e);
+        failures.push({ code, message: `${payer}: reading its binding: ${describeCode(code)} (${detail})` });
+        if (UNKNOWN_CODES.has(code)) {
+          unread = payers.length - i - 1;
+          if (unread > 0) failures.push({ code, message: `${plural(unread, "further wallet")} not read because the RPC is not answering` });
+          break;
+        }
+        continue;
+      }
+      const read = r as PayerLedgerRead;
+      reads.sources.push(read.sources);
+      atBlock = read.atBlock;
+      if (!read.hasCode) {
+        failures.push({ code: "no_contract", message: `there is no contract code at the trusted registry ${registry} (read at block ${read.atBlock}), so no wallet can be bound there` });
+        break;
+      }
+      if (read.ledgerId !== null && lc(read.ledgerId) === lc(rep.ledger.id)) {
+        boundCount++;
+        continue;
+      }
+      failures.push({
+        code: "payer_not_bound",
+        message:
+          read.ledgerId === null
+            ? `${payer} is unbound: it never called bindPayer on ${registry} (read at block ${read.atBlock}), so its transfers cannot count for ledger ${short(rep.ledger.id)}`
+            : `${payer} is bound to ledger ${read.ledgerId}, not to this ledger ${rep.ledger.id} (read at block ${read.atBlock}): a wallet belongs to exactly one ledger`,
+        field: "ledger.payers", report: rep.ledger.id, chain: read.ledgerId,
+      });
+    }
+    const extra = { registry, total: payers.length, bound: boundCount, unread, atBlock };
+    if (failures.length > 0) return fromFailures("payers", failures, extra);
+    if (payers.length === 0) return build("payers", "pass", "The ledger lists no paying wallets, so there was no binding to check.", [], extra);
+    return build(
+      "payers", "pass",
+      `${payers.length === 1 ? "The 1 paying wallet is" : `All ${payers.length} paying wallets are`} bound to this ledger on the trusted registry ${registry} (each wallet called bindPayer itself; read at block ${atBlock}).`,
+      [], extra,
+    );
   });
 
   // ---- C3 events (sequential reads) ------------------------------------------------------------------------
   const c3 = await guard("events", async () => {
+    // a mainnet report must never be "confirmed" from recorded data: nothing is read at all
+    if (!trust.ok && trust.code === "reader_not_live") return skip("events", "the chain reader is not live QIE RPC, and a mainnet report is only ever checked against the live chain");
     const failures: CheckFailure[] = [];
     const perEvent: { eventKey: string; sources: number; confirmations: number }[] = [];
     let matched = 0;
@@ -363,7 +520,7 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
   // ---- C4 references, C5 signatures, C6 accounting ---------------------------------------------------------
   const SIGNATURE_CODES = new Set(["bad_signature", "unauthorized_signer", "digest_mismatch", "wrong_ledger"]);
   const route = (f: ReportFailure): "ledger" | "references" | "signatures" | "accounting" => {
-    if (f.code === "ledger_id_mismatch") return "ledger";
+    if (f.code === "ledger_id_mismatch" || f.code === "wrong_verifier") return "ledger";
     if (f.code === "references_mismatch") return "references";
     if (SIGNATURE_CODES.has(f.code)) return "signatures";
     // an allocation bound to another version of its instruction (allocation failures always carry an eventKey)
@@ -418,10 +575,13 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
 
   // ---- C7 anchor -------------------------------------------------------------------------------------------
   const c7 = await guard("anchor", async () => {
+    // never a read against the address the report names, unless that address IS the trusted registry
+    if (!trust.ok) return skip("anchor", "the registry contract is not trusted, so the anchor cannot be read from it");
+    const registry = trust.address;
     const failures: CheckFailure[] = [];
     const readAnchor = async (seq: number): Promise<AnchorRead | null> => {
       try {
-        const a: unknown = await reader.readAnchor(rep.verifier, rep.ledger.id, seq);
+        const a: unknown = await reader.readAnchor(registry, rep.ledger.id, seq);
         if (!isAnchorRead(a)) throw new Error("the chain reader returned something that is not an anchor read result");
         reads.sources.push(a.sources);
         return a;
@@ -439,10 +599,10 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
     let note: string | null = null;
     if (a) {
       if (!a.hasCode) {
-        failures.push({ code: "no_contract", message: `there is no contract code at the verifier address ${rep.verifier} (read at block ${a.atBlock}), so nothing can be anchored there` });
+        failures.push({ code: "no_contract", message: `there is no contract code at the trusted registry ${registry} (read at block ${a.atBlock}), so nothing can be anchored there` });
       } else {
         if (a.hash === null) {
-          failures.push({ code: "not_anchored", message: `nothing is anchored for ledger ${short(rep.ledger.id)} at seq ${rep.seq} on ${rep.verifier} (latest anchored seq: ${a.latestSeq}, read at block ${a.atBlock})` });
+          failures.push({ code: "not_anchored", message: `nothing is anchored for ledger ${short(rep.ledger.id)} at seq ${rep.seq} on ${registry} (latest anchored seq: ${a.latestSeq}, read at block ${a.atBlock})` });
         } else if (lc(a.hash) !== lc(reportHash)) {
           failures.push({
             code: "report_hash_mismatch",
@@ -468,12 +628,12 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
     const extra = a ? { atBlock: a.atBlock, sources: a.sources, latestSeq: a.latestSeq, superseded: a.latestSeq > rep.seq, anchoredHash: a.hash } : {};
     if (failures.length > 0) return fromFailures("anchor", failures, extra);
     const at = a as AnchorRead;
-    const base = `Report hash ${short(reportHash)} is anchored at seq ${rep.seq} in ReportAnchor ${rep.verifier}, read at block ${at.atBlock} from ${plural(at.sources, "independent RPC source")}`;
+    const base = `Report hash ${short(reportHash)} is anchored at seq ${rep.seq} in ReportAnchor ${registry}, read at block ${at.atBlock} from ${plural(at.sources, "independent RPC source")}`;
     return build("anchor", "pass", note ? `${base}. Note: ${note}.` : `${base}.`, [], extra);
   });
 
   // ---- C8 result -------------------------------------------------------------------------------------------
-  const before = [c1, c2, c3, c4, c5, c6, c7];
+  const before = [c1, c2, cPayers, c3, c4, c5, c6, c7];
   let c8: Check;
   let view: LedgerView | null = null;
   const notPassed = before.filter((c) => c.status !== "pass").map((c) => c.id);
@@ -507,5 +667,5 @@ async function run(input: unknown, opts: VerifyOptions, preIssues: { path: strin
     if (c8.status !== "pass") view = null;
   }
 
-  return finish([c1, c2, c3, c4, c5, c6, c7, c8], reportHash, rep.mode, reads, view);
+  return finish([c1, c2, cPayers, c3, c4, c5, c6, c7, c8], reportHash, rep.mode, trust.info, reads, view);
 }

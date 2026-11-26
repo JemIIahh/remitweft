@@ -6,8 +6,8 @@ import { buildFixtureFiles } from "../scripts/fixtures-lib.js";
 import { LOCAL_DIR, loadChain, loadReport } from "./helpers.js";
 
 const EXPECTED = [
-  "event-not-on-chain", "not-anchored", "s1-ambiguous", "s2-double-allocation", "s3-signed", "s4-partial-referenced",
-  "s6-extra-allocation", "s6-invoice-amount", "s6-tampered-amount", "s6-tampered-signer", "s6-tampered-txhash", "superseded",
+  "event-not-on-chain", "not-anchored", "payer-not-bound", "s1-ambiguous", "s2-double-allocation", "s3-signed", "s4-partial-referenced",
+  "s6-extra-allocation", "s6-invoice-amount", "s6-tampered-amount", "s6-tampered-signer", "s6-tampered-txhash", "superseded", "wrong-verifier",
 ];
 
 describe("local fixtures", () => {

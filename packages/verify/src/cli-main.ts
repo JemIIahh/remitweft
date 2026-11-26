@@ -6,8 +6,10 @@
  */
 import { readFile, stat } from "node:fs/promises";
 import { createChainReader, fixtureReader, parseChainFixture, type ChainReader } from "@remitweft/chain";
-import { ReportJsonError, parseReportJson } from "./json.js";
+import { REPORT_ANCHOR, type Address } from "@remitweft/core";
+import { ReportJsonError, peekReportMode } from "./json.js";
 import { ANSI_PALETTE, PLAIN_PALETTE, renderHuman } from "./render.js";
+import { MESSAGE_MAX, safeJson, sanitize } from "./sanitize.js";
 import { verifyReportText } from "./verify.js";
 
 /** injected at build time (scripts/build.mjs, vitest.config.ts) from package.json; the bundle carries no other package metadata */
@@ -23,6 +25,9 @@ Read-only: no wallet, no key, no gas.
 
 Options:
   --rpc <url>        QIE JSON-RPC endpoint to use instead of the two pinned ones (repeatable; mainnet reports only)
+  --anchor <address> the ReportAnchor registry you trust, instead of the one pinned in this build. A mainnet report is
+                     only ever checked against that contract, never against the address the report itself names
+                     (for a local-fixture report it additionally demands that the fixture's registry is this one)
   --fixture <file>   chain fixture to read from (local-fixture reports only; required for them)
   --json             print the full result as JSON
   --no-color         plain output
@@ -44,6 +49,7 @@ export interface CliIo {
 interface Args {
   file?: string;
   rpc: string[];
+  anchor?: string;
   fixture?: string;
   json: boolean;
   noColor: boolean;
@@ -52,6 +58,11 @@ interface Args {
 }
 
 class UsageError extends Error {}
+/** a usage error whose message is printed exactly as written, without the program-name prefix */
+class BareUsageError extends UsageError {}
+
+/** the sentence a build without a pinned registry prints; kept verbatim (docs/SPEC.md section 1) */
+export const NO_PINNED_ANCHOR = "This build pins no ReportAnchor address yet. Pass --anchor <address> to name the registry you trust.";
 
 function parseArgs(argv: string[]): Args {
   const a: Args = { rpc: [], json: false, noColor: false, help: false, version: false };
@@ -72,6 +83,13 @@ function parseArgs(argv: string[]): Args {
         i = j;
         if (!/^https?:\/\/\S+$/i.test(v)) throw new UsageError(`--rpc needs an http(s) URL, got "${v}"`);
         a.rpc.push(v);
+        break;
+      }
+      case "--anchor": {
+        const [v, j] = value(flag, i, inline);
+        i = j;
+        if (!/^0x[0-9a-fA-F]{40}$/.test(v)) throw new UsageError(`--anchor needs a 20-byte 0x address (40 hex digits), got "${v}"`);
+        a.anchor = v.toLowerCase();
         break;
       }
       case "--fixture": {
@@ -110,15 +128,14 @@ async function readText(path: string, what: string): Promise<string> {
 }
 
 /** a reader for reports that never get as far as reading the chain (not well-formed): any use is a bug and is reported as such */
-const unusedReader: ChainReader = {
-  chainId: () => Promise.reject(new Error("no chain reader is configured for a report without a valid mode")),
-  headBlock: () => Promise.reject(new Error("no chain reader is configured for a report without a valid mode")),
-  readTransferEvent: () => Promise.reject(new Error("no chain reader is configured for a report without a valid mode")),
-  readAnchor: () => Promise.reject(new Error("no chain reader is configured for a report without a valid mode")),
-};
+const unusedReader: ChainReader = (() => {
+  const unused = () => Promise.reject(new Error("no chain reader is configured for a report without a valid mode"));
+  return { kind: "fixture", chainId: unused, headBlock: unused, readTransferEvent: unused, readAnchor: unused, readLatestSeq: unused, readPayerLedger: unused } as ChainReader;
+})();
 
 export async function runCli(argv: string[], io: CliIo): Promise<number> {
-  const err = async (msg: string) => void (await io.stderr(`remitweft-verify: ${msg}\n`));
+  // a file name, a JSON error or an RPC message can carry anything: nothing reaches the terminal unsanitized
+  const err = async (msg: string, bare = false) => void (await io.stderr(`${bare ? "" : "remitweft-verify: "}${sanitize(msg, MESSAGE_MAX).text}\n`));
   try {
     const args = parseArgs(argv);
     if (args.help) {
@@ -134,20 +151,30 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     const text = await readText(args.file, "report file");
     let mode: unknown;
     try {
-      const v = parseReportJson(text).value;
-      mode = typeof v === "object" && v !== null ? (v as { mode?: unknown }).mode : undefined;
+      mode = peekReportMode(text); // only to choose a reader: verification below parses the same text again, strictly
     } catch (e) {
       if (e instanceof ReportJsonError) throw new UsageError(`"${args.file}" ${e.message}`);
       throw e;
     }
 
     let reader: ChainReader;
+    let trustedAnchor: Address | undefined;
+    let trustedAnchorBasis: "pinned" | "supplied" | undefined;
     if (mode === "mainnet") {
       if (args.fixture !== undefined) {
         throw new UsageError("refusing --fixture: a mainnet report is only ever checked against live QIE RPC, never against a recorded file");
       }
+      // the registry named inside the report is attacker-controlled: only this address is ever believed
+      const anchor = args.anchor ?? REPORT_ANCHOR;
+      if (anchor === null) throw new BareUsageError(NO_PINNED_ANCHOR);
+      trustedAnchor = anchor.toLowerCase() as Address;
+      trustedAnchorBasis = args.anchor !== undefined ? "supplied" : "pinned";
       reader = (io.makeLiveReader ?? ((urls) => createChainReader(urls.length > 0 ? { rpcUrls: urls } : {})))(args.rpc);
     } else if (mode === "local-fixture") {
+      if (args.anchor !== undefined) {
+        trustedAnchor = args.anchor as Address;
+        trustedAnchorBasis = "supplied";
+      }
       if (args.rpc.length > 0) throw new UsageError("--rpc applies to mainnet reports only; a local-fixture report is read against --fixture");
       if (args.fixture === undefined) throw new UsageError('this report is mode "local-fixture", so it needs --fixture <chain.json> (its chain facts come from that file)');
       const fx = await readText(args.fixture, "fixture file");
@@ -166,13 +193,13 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       reader = unusedReader; // not well-formed: the schema check fails and nothing else reads the chain
     }
 
-    const result = await verifyReportText(text, { reader });
+    const result = await verifyReportText(text, { reader, ...(trustedAnchor !== undefined ? { trustedAnchor, ...(trustedAnchorBasis ? { trustedAnchorBasis } : {}) } : {}) });
     const color = !args.noColor && io.stdoutIsTTY && !io.env.NO_COLOR && io.env.TERM !== "dumb";
-    await io.stdout(args.json ? JSON.stringify(result, null, 2) + "\n" : renderHuman(result, color ? ANSI_PALETTE : PLAIN_PALETTE));
+    await io.stdout(args.json ? safeJson(result, 2) + "\n" : renderHuman(result, color ? ANSI_PALETTE : PLAIN_PALETTE));
     return result.verdict === "valid" ? EXIT.valid : result.verdict === "invalid" ? EXIT.invalid : EXIT.undetermined;
   } catch (e) {
     if (e instanceof UsageError) {
-      await err(e.message);
+      await err(e.message, e instanceof BareUsageError);
       return EXIT.usage;
     }
     await err(`unexpected error: ${e instanceof Error ? e.message : String(e)}`);

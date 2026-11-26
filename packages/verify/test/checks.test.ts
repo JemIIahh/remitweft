@@ -103,7 +103,7 @@ describe("C3 events: re-read every disclosed event and compare field by field", 
     const r = await verifyReport(report, { reader });
     expect(r.verdict).toBe("undetermined");
     expect(check(r, "events")).toMatchObject({ status: "unknown", codes: ["rpc_unavailable"] });
-    expect(statuses(r)).toBe("schema:pass ledger:pass events:unknown references:skip signatures:pass accounting:skip anchor:pass result:skip");
+    expect(statuses(r)).toBe("schema:pass ledger:pass payers:pass events:unknown references:skip signatures:pass accounting:skip anchor:pass result:skip");
     expect(r.view).toBeNull();
   });
 
@@ -322,7 +322,7 @@ describe("C7 anchor", () => {
     expect(check(r, "anchor")).toMatchObject({ status: "unknown", codes: ["rpc_unavailable"] });
     expect(r.verdict).toBe("undetermined");
     // every other check was still run, and passed or was skipped for a stated reason
-    expect(statuses(r)).toBe("schema:pass ledger:pass events:pass references:pass signatures:pass accounting:pass anchor:unknown result:skip");
+    expect(statuses(r)).toBe("schema:pass ledger:pass payers:pass events:pass references:pass signatures:pass accounting:pass anchor:unknown result:skip");
     expect(check(r, "result").plain).toMatch(/anchor/);
   });
 
@@ -352,9 +352,9 @@ describe("C7 anchor", () => {
 
 // ---------------------------------------------------------------------------------------------------------
 describe("verdict rules", () => {
-  it("valid means all eight checks pass: nothing skipped, nothing unknown", async () => {
+  it("valid means all nine checks pass: nothing skipped, nothing unknown", async () => {
     const r = await verifyReport(loadReport("s3-signed"), { reader: fixtureReader(loadChain("s3-signed")) });
-    expect(r.checks.map((c) => c.id)).toEqual(["schema", "ledger", "events", "references", "signatures", "accounting", "anchor", "result"]);
+    expect(r.checks.map((c) => c.id)).toEqual(["schema", "ledger", "payers", "events", "references", "signatures", "accounting", "anchor", "result"]);
     expect(r.checks.every((c) => c.status === "pass")).toBe(true);
     expect(r.verdict).toBe("valid");
   });

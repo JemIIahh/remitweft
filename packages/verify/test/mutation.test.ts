@@ -131,27 +131,26 @@ describe("mutation sweep", () => {
  *
  * (1) Omissions. Dropping a whole batch, transfer or signed allocation leaves a smaller consistent report: the invoice just
  *     shows less evidence (unresolved/outstanding). SPEC section 8: the verifier "cannot prove that the treasury disclosed
- *     every invoice it owes". Only the anchor ties a report to what the owner committed to.
- * (2) Ledger configuration nothing in the report depends on. In a report with no signed allocation, `verifier` is bound to
- *     nothing but the anchor lookup, and the signer list is never consulted; in s1 (no references either) neither is the
- *     payer list. Reports that DO sign something or reference something fail on every such edit (see s3, s4 vs s1).
+ *     every invoice it owes", nor that a later report still holds what an earlier one disclosed. Only the anchor ties a
+ *     report to what the owner committed to.
+ * (2) Ledger configuration nothing in the report depends on. In a report that signs nothing the signer list is never
+ *     consulted, and in a report that also references nothing (s1) the only payer can be dropped: with no payer listed
+ *     there is simply no wallet whose binding has to be checked, and no transfer can count for any invoice.
  *
- * Known gap, reported to the lead: `verifier` is self-declared. A report may name any contract that answers
- * anchorOf(ledgerId, seq); the verifier prints which contract it trusted but cannot know it is the official ReportAnchor.
+ * No longer survivors since the registry pin and the payer binding (REVIEW R1, R2): any edit of `verifier` (the payer
+ * bindings and anchors are looked up at the address the report names, and a mainnet report must name the trusted one) and any
+ * edit of a payer address (the edited wallet is not bound to the ledger). They used to be "unbound configuration".
  */
 const EXPLAINED_SURVIVORS: string[] = [
   // (2) nothing signed, nothing referenced
-  "s1-ambiguous: char verifier",
   "s1-ambiguous: delete-element ledger.payers[0]",
-  "s1-ambiguous: char ledger.payers[0]",
   "s1-ambiguous: delete-element ledger.signers[0]",
   "s1-ambiguous: char ledger.signers[0]",
   // (1) omissions
   "s1-ambiguous: delete-element batches[0]",
   "s1-ambiguous: delete-element events[0]",
   "s3-signed: delete-element allocations[0]",
-  // (2) a referenced-only report never consults the signer list or the verifier address
-  "s4-partial-referenced: char verifier",
+  // (2) a referenced-only report never consults the signer list
   "s4-partial-referenced: delete-element ledger.signers[0]",
   "s4-partial-referenced: char ledger.signers[0]",
   // (1)

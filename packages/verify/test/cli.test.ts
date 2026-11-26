@@ -5,14 +5,17 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { fixtureReader, type ChainReader } from "@remitweft/chain";
-import { EXIT, runCli } from "../src/cli-main.js";
+import { REPORT_ANCHOR } from "@remitweft/core";
+import { OTHER_VERIFIER, TEST_VERIFIER } from "@remitweft/core/testkit";
+import { EXIT, NO_PINNED_ANCHOR, runCli } from "../src/cli-main.js";
 import { LIMITS } from "../src/index.js";
 import { LOCAL_DIR } from "./helpers.js";
 import { mainnetSmokeReport } from "./mainnet-report.js";
+import { mainnetReader } from "./trust-scenarios.js";
 
 const PKG = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = join(PKG, "dist/cli.mjs");
-const BANNER = "LOCAL FIXTURE — chain facts below come from a recorded/synthetic file, not QIE mainnet.";
+const BANNER = "LOCAL FIXTURE — chain facts below come from a recorded/synthetic file, not QIE mainnet, and the registry contract is whatever that file says.";
 
 const report = (n: string) => join(LOCAL_DIR, `${n}.report.json`);
 const chain = (n: string) => join(LOCAL_DIR, `${n}.chain.json`);
@@ -65,13 +68,14 @@ describe("built bundle", () => {
 });
 
 describe("CLI: exit codes and human output", () => {
-  it("VALID: exit 0, the fixture banner first, eight PASS lines, the invoice table, the limits verbatim, VALID last", async () => {
+  it("VALID: exit 0, the fixture banner first, nine PASS lines, the registry line, the invoice table, the limits verbatim, VALID last", async () => {
     const r = await run([report("s3-signed"), "--fixture", chain("s3-signed")]);
     expect(r.code).toBe(0);
     expect(r.stderr).toBe("");
     const lines = r.stdout.split("\n");
     expect(lines.slice(0, 3).join("\n")).toContain(BANNER);
-    expect(lines.filter((l) => l.startsWith("PASS  "))).toHaveLength(8);
+    expect(lines.filter((l) => l.startsWith("PASS  "))).toHaveLength(9);
+    expect(r.stdout).toContain(`Registry     ${TEST_VERIFIER}  (named by the fixture itself: a local fixture is its own trust root, not a pinned registry)`);
     expect(r.stdout).toMatch(/INV-A\s+Acme Supplies Ltd\s+50\.00\s+50\.00\s+settled\s+IMPORTED \+ SIGNER/);
     expect(r.stdout).toMatch(/INV-B\s+Acme Supplies Ltd\s+50\.00\s+0\.00\s+outstanding\s+IMPORTED$/m);
     for (const b of [...LIMITS.proves, ...LIMITS.cannotProve]) expect(r.stdout).toContain(b);
@@ -91,7 +95,7 @@ describe("CLI: exit codes and human output", () => {
   });
 
   it("every named invalid fixture exits 1 with an INVALID last line", async () => {
-    const names = ["s2-double-allocation", "s6-tampered-txhash", "s6-tampered-signer", "s6-extra-allocation", "s6-invoice-amount", "not-anchored", "event-not-on-chain"];
+    const names = ["s2-double-allocation", "s6-tampered-txhash", "s6-tampered-signer", "s6-extra-allocation", "s6-invoice-amount", "not-anchored", "event-not-on-chain", "payer-not-bound"];
     for (const n of names) {
       const r = await run([report(n), "--fixture", chain(n)]);
       expect(r.code, n).toBe(1);
@@ -110,12 +114,14 @@ describe("CLI: exit codes and human output", () => {
 
   it("UNDETERMINED: a mainnet report with an unreachable RPC exits 2, never 0", async () => {
     const p = put("mainnet.report.json", JSON.stringify(mainnetSmokeReport()));
-    const r = await run([p, "--rpc", "http://127.0.0.1:9"], { timeout: 90_000 });
+    const r = await run([p, "--rpc", "http://127.0.0.1:9", "--anchor", TEST_VERIFIER], { timeout: 90_000 });
     expect(r.code).toBe(2);
     expect(r.stdout).not.toContain("LOCAL FIXTURE");
+    expect(r.stdout).toContain(`Registry     ${TEST_VERIFIER}  (supplied by the person running this verifier, not pinned)`);
+    expect(r.stdout).toMatch(/^\?\?\?\? {2}Paying wallets bound on chain/m);
     expect(r.stdout).toMatch(/^\?\?\?\? {2}Transfers re-read from QIE/m);
     expect(r.stdout).toMatch(/^\?\?\?\? {2}On-chain anchor/m);
-    expect(lastLine(r.stdout)).toBe("UNDETERMINED — events, anchor could not be completed (the QIE RPC could not be reached, or its sources disagreed)");
+    expect(lastLine(r.stdout)).toBe("UNDETERMINED — payers, events, anchor could not be completed (the QIE RPC could not be reached, or its sources disagreed)");
     expect(r.stdout).not.toMatch(/^VALID$/m);
   }, 120_000);
 
@@ -137,13 +143,14 @@ describe("CLI: --json", () => {
     const r = await run([report("s3-signed"), "--fixture", chain("s3-signed"), "--json"]);
     expect(r.code).toBe(0);
     const j = JSON.parse(r.stdout);
-    expect(Object.keys(j).sort()).toEqual(["checks", "limits", "mode", "reportHash", "sources", "verdict", "view"]);
+    expect(Object.keys(j).sort()).toEqual(["checks", "limits", "mode", "reportHash", "sources", "trust", "verdict", "view"]);
+    expect(j.trust).toEqual({ anchor: TEST_VERIFIER, basis: "fixture-declared" });
     expect(j.verdict).toBe("valid");
     expect(j.mode).toBe("local-fixture");
     expect(j.reportHash).toMatch(/^0x[0-9a-f]{64}$/);
     expect(j.sources).toEqual({ min: 1, max: 1 });
     expect(j.checks.map((c: { id: string; status: string }) => `${c.id}:${c.status}`)).toEqual([
-      "schema:pass", "ledger:pass", "events:pass", "references:pass", "signatures:pass", "accounting:pass", "anchor:pass", "result:pass",
+      "schema:pass", "ledger:pass", "payers:pass", "events:pass", "references:pass", "signatures:pass", "accounting:pass", "anchor:pass", "result:pass",
     ]);
     for (const c of j.checks) expect(Object.keys(c)).toEqual(expect.arrayContaining(["id", "title", "status", "plain", "codes"]));
     expect(j.view.invoices).toHaveLength(2);
@@ -262,7 +269,7 @@ describe("CLI: bad input is a readable message, never a stack trace", () => {
     const text = readFileSync(report("s3-signed"), "utf8").replace('"seq": 1,', '"seq": 1,\n  "seq": 1,');
     const r = await run([put("dup.json", text), "--fixture", chain("s3-signed")]);
     expect(r.code).toBe(1);
-    expect(r.stdout).toMatch(/\$\.seq: this key appears more than once/);
+    expect(r.stdout).toMatch(/report\.seq: this key appears more than once/);
   });
 });
 
@@ -276,15 +283,15 @@ describe("runCli in-process: which reader is used", () => {
   const downReader = (calls: string[][]): ((urls: string[]) => ChainReader) => (urls) => {
     calls.push(urls);
     const nope = async (): Promise<never> => { throw new Error("offline"); };
-    return { chainId: nope, headBlock: nope, readTransferEvent: nope, readAnchor: nope };
+    return { kind: "live", chainId: nope, headBlock: nope, readTransferEvent: nope, readAnchor: nope, readLatestSeq: nope, readPayerLedger: nope };
   };
 
   it("a mainnet report always goes to the live reader: the pinned RPCs by default, --rpc overrides", async () => {
     const calls: string[][] = [];
     const a = io({ makeLiveReader: downReader(calls) });
-    expect(await runCli([mainnetPath()], a.io)).toBe(EXIT.undetermined);
+    expect(await runCli([mainnetPath(), "--anchor", TEST_VERIFIER], a.io)).toBe(EXIT.undetermined);
     const b = io({ makeLiveReader: downReader(calls) });
-    await runCli([mainnetPath(), "--rpc", "https://a.example", "--rpc=https://b.example"], b.io);
+    await runCli([mainnetPath(), "--anchor", TEST_VERIFIER, "--rpc", "https://a.example", "--rpc=https://b.example"], b.io);
     expect(calls).toEqual([[], ["https://a.example", "https://b.example"]]);
   });
 
@@ -314,5 +321,115 @@ describe("runCli in-process: which reader is used", () => {
     await runCli([report("s3-signed"), "--fixture", chain("s3-signed"), "--no-color"], flag.io);
     expect(flag.out.join("")).not.toContain("\u001b");
     void fixtureReader;
+  });
+});
+
+describe("CLI: the registry a mainnet report is checked against (R1)", () => {
+  const io = (over: Partial<Parameters<typeof runCli>[1]> = {}) => {
+    const out: string[] = [];
+    const errs: string[] = [];
+    return { out, errs, io: { stdout: (s: string) => void out.push(s), stderr: (s: string) => void errs.push(s), env: {}, stdoutIsTTY: false, ...over } };
+  };
+  const mainnetPath = () => put("m.report.json", JSON.stringify(mainnetSmokeReport()));
+
+  it.skipIf(REPORT_ANCHOR !== null)("with no pinned address and no --anchor a mainnet report exits 2 with exactly the pinned-address sentence, and nothing else happens", async () => {
+    const built: string[][] = [];
+    const a = io({ makeLiveReader: (urls) => { built.push(urls); return mainnetReader(mainnetSmokeReport()); } });
+    expect(await runCli([mainnetPath()], a.io)).toBe(EXIT.usage);
+    expect(a.errs.join("")).toBe(NO_PINNED_ANCHOR + "\n");
+    expect(NO_PINNED_ANCHOR).toBe("This build pins no ReportAnchor address yet. Pass --anchor <address> to name the registry you trust.");
+    expect(a.out.join("")).toBe("");
+    expect(built).toEqual([]);
+  });
+
+  it("the built bundle says the same, as one plain line", async () => {
+    if (REPORT_ANCHOR !== null) return;
+    const r = await run([mainnetPath()]);
+    expect(r.code).toBe(2);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toBe(NO_PINNED_ANCHOR + "\n");
+  });
+
+  it("--anchor names the trusted registry: the output says it was supplied, not pinned, and the live reader reads only that address", async () => {
+    const report = mainnetSmokeReport();
+    const reader = mainnetReader(report);
+    const a = io({ makeLiveReader: () => reader });
+    expect(await runCli([mainnetPath(), "--anchor", TEST_VERIFIER.toUpperCase().replace("0X", "0x")], a.io)).toBe(EXIT.valid);
+    const out = a.out.join("");
+    expect(out).toContain(`Registry     ${TEST_VERIFIER}  (supplied by the person running this verifier, not pinned)`);
+    expect(lastLine(out)).toBe("VALID");
+    expect(reader.registries.length).toBeGreaterThan(0);
+    expect(reader.registries.every((r) => r === TEST_VERIFIER)).toBe(true);
+  });
+
+  it("a mainnet report naming another registry than the one --anchor trusts is INVALID, and that registry is never read", async () => {
+    const report = mainnetSmokeReport();
+    const reader = mainnetReader(report);
+    const a = io({ makeLiveReader: () => reader });
+    expect(await runCli([mainnetPath(), "--anchor", OTHER_VERIFIER], a.io)).toBe(EXIT.invalid);
+    const out = a.out.join("");
+    expect(out).toMatch(/^FAIL {2}Ledger identity and registry \[?.*wrong_verifier/ms);
+    expect(lastLine(out)).toBe("INVALID — 1 check(s) failed: ledger");
+    expect(reader.calls.filter((c) => c.startsWith("anchor:") || c.startsWith("payer:"))).toEqual([]);
+  });
+
+  it("--json says which registry was trusted and on what basis", async () => {
+    const a = io({ makeLiveReader: () => mainnetReader(mainnetSmokeReport()) });
+    await runCli([mainnetPath(), "--anchor", TEST_VERIFIER, "--json"], a.io);
+    expect(JSON.parse(a.out.join("")).trust).toEqual({ anchor: TEST_VERIFIER, basis: "supplied" });
+  });
+
+  it("--anchor must be a 20-byte address", async () => {
+    for (const bad of ["0x1234", "nope", "0x" + "g".repeat(40)]) {
+      const a = io();
+      expect(await runCli([mainnetPath(), "--anchor", bad], a.io)).toBe(EXIT.usage);
+      expect(a.errs.join("")).toMatch(/--anchor needs a 20-byte 0x address/);
+    }
+    const missing = io();
+    expect(await runCli([mainnetPath(), "--anchor"], missing.io)).toBe(EXIT.usage);
+    expect(missing.errs.join("")).toMatch(/--anchor needs a value/);
+  });
+
+  it("a local-fixture report is its own trust root by default (and the banner says so); --anchor pins one", async () => {
+    const own = await run([report("wrong-verifier"), "--fixture", chain("wrong-verifier")]);
+    expect(own.code).toBe(0);
+    expect(own.stdout).toContain("and the registry contract is whatever that file says");
+    const pinned = await run([report("wrong-verifier"), "--fixture", chain("wrong-verifier"), "--anchor", TEST_VERIFIER]);
+    expect(pinned.code).toBe(1);
+    expect(pinned.stdout).toMatch(/wrong_verifier {2}the report names 0x0+bb as its ReportAnchor, but the registry this verifier was told to trust is 0x0+aa/);
+    expect(pinned.stdout).toContain(`Registry     ${TEST_VERIFIER}  (supplied by the person running this verifier, not pinned)`);
+    expect(lastLine(pinned.stdout)).toBe("INVALID — 1 check(s) failed: ledger");
+    const same = await run([report("s3-signed"), "--fixture", chain("s3-signed"), "--anchor", TEST_VERIFIER]);
+    expect(same.code).toBe(0);
+  });
+});
+
+describe("CLI: the report text is parsed strictly (R9)", () => {
+  it("a __proto__ key, a non-finite number and an inexact integer in the file are INVALID (exit 1), naming the path", async () => {
+    const text = readFileSync(report("s3-signed"), "utf8");
+    const cases: [string, string, RegExp][] = [
+      ['"seq": 1,', '"seq": 1,\n  "__proto__": {"x": 1},', /report\.__proto__: the key "__proto__" is not allowed/],
+      ['"seq": 1,', '"seq": 1e999,\n  "x": 0,', /report\.seq: this number is not finite/],
+      [/"blockNumber": \d+/.source, '"blockNumber": 9007199254740993', /too large to be read exactly/],
+    ];
+    for (const [from, to, want] of cases) {
+      const bad = text.replace(new RegExp(from), to);
+      expect(bad).not.toBe(text);
+      const r = await run([put("strict.json", bad), "--fixture", chain("s3-signed")]);
+      expect(r.code, to).toBe(1);
+      expect(r.stdout, to).toMatch(want);
+      expect(lastLine(r.stdout)).toBe("INVALID — 1 check(s) failed: schema");
+    }
+  });
+
+  it("the CLI never goes through JSON.parse then verifyReport: first-wins and last-wins duplicates are both INVALID", async () => {
+    const text = readFileSync(report("s3-signed"), "utf8");
+    for (const [a, b] of [["50000000", "999000000"], ["999000000", "50000000"]]) {
+      const dup = text.replace('"amount": "50000000"', `"amount": "${a}",\n  "amount": "${b}"`);
+      expect(dup).not.toBe(text);
+      const r = await run([put("dup-amount.json", dup), "--fixture", chain("s3-signed")]);
+      expect(r.code).toBe(1);
+      expect(r.stdout).toMatch(/\.amount: this key appears more than once/);
+    }
   });
 });

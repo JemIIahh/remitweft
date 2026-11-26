@@ -1,10 +1,17 @@
 /**
- * Human-readable output of a VerifyResult. Pure string functions (isomorphic); the CLI only adds colour and I/O.
+ * Human-readable output of a VerifyResult. Pure functions (isomorphic); the CLI only adds colour and I/O.
+ *
+ * Every line is a `SafeText` built with `ui```: report and RPC text can enter a line only through `sanitize()` (see
+ * sanitize.ts), so it cannot carry escape sequences, line breaks or bidi controls. The last line is the verdict, built
+ * from constants alone.
  */
 import type { InvoiceView } from "@remitweft/core";
-import { describeCode, type Check, type CheckFailure, type VerifyResult } from "./verify.js";
+import { FIELD_MAX, MESSAGE_MAX, SafeText, joinSafe, own, sanitize, style, ui } from "./sanitize.js";
+import { CHECK_IDS, CODE_PLAIN, type Check, type CheckFailure, type VerifyResult } from "./verify.js";
 
-export const FIXTURE_BANNER = "LOCAL FIXTURE — chain facts below come from a recorded/synthetic file, not QIE mainnet.";
+export { sanitize, firstForbiddenChar, hasForbiddenChar, isForbiddenCodePoint, SafeText } from "./sanitize.js";
+
+export const FIXTURE_BANNER = "LOCAL FIXTURE — chain facts below come from a recorded/synthetic file, not QIE mainnet, and the registry contract is whatever that file says.";
 
 /** 50000000 -> "50.00", 25500000 -> "25.50", 50000 -> "0.05", 1 -> "0.000001" (QUSDC has 6 decimals) */
 export function formatQusdc(baseUnits: string): string {
@@ -15,29 +22,24 @@ export function formatQusdc(baseUnits: string): string {
   return `${whole}.${frac}`;
 }
 
+/** Style functions: they wrap already-safe text in our own codes and can add nothing else. */
 export interface Palette {
-  pass: (s: string) => string;
-  fail: (s: string) => string;
-  warn: (s: string) => string;
-  dim: (s: string) => string;
-  bold: (s: string) => string;
+  pass: (s: SafeText) => SafeText;
+  fail: (s: SafeText) => SafeText;
+  warn: (s: SafeText) => SafeText;
+  dim: (s: SafeText) => SafeText;
+  bold: (s: SafeText) => SafeText;
 }
 
-const id = (s: string) => s;
+const id = (s: SafeText) => s;
 export const PLAIN_PALETTE: Palette = { pass: id, fail: id, warn: id, dim: id, bold: id };
-const ansi = (code: string) => (s: string) => `\u001b[${code}m${s}\u001b[0m`;
+const ansi = (code: string) => (s: SafeText) => style(s, `\u001b[${code}m`, "\u001b[0m");
 export const ANSI_PALETTE: Palette = { pass: ansi("32"), fail: ansi("31;1"), warn: ansi("33"), dim: ansi("2"), bold: ansi("1") };
 
-/**
- * A report is untrusted input and its text (invoice ids, supplier names, even unknown field names) ends up in a terminal.
- * Control characters, line breaks and bidi/zero-width marks are shown as visible \\uXXXX escapes, so a name can neither
- * recolour or clear the screen nor fake a "PASS" / "VALID" line.
- */
-// eslint-disable-next-line no-control-regex
-const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
-export const clean = (s: string): string => s.replace(UNSAFE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
-
 const STATUS_WORD: Record<Check["status"], string> = { pass: "PASS", fail: "FAIL", skip: "SKIP", unknown: "????" };
+
+/** at most this many failure lines per check are printed; the rest are counted (--json has them all) */
+const MAX_FAILURE_LINES = 25;
 
 const shortKey = (eventKey: string): string => {
   const [, , tx, idx] = eventKey.split(":");
@@ -47,79 +49,112 @@ const shortAddr = (a: string) => `${a.slice(0, 8)}…${a.slice(-4)}`;
 
 function failuresOf(c: Check): CheckFailure[] {
   const d = c.details as { failures?: CheckFailure[] } | undefined;
-  return d?.failures ?? [];
+  return Array.isArray(d?.failures) ? d.failures : [];
 }
 
-/** The last line: VALID, INVALID — n check(s) failed: ids, or UNDETERMINED — why. */
+const KNOWN_IDS: ReadonlySet<string> = new Set(CHECK_IDS);
+
+/**
+ * The last line: VALID, INVALID — n check(s) failed: ids, or UNDETERMINED — which checks, and why.
+ * Built from constants only: check ids come from the fixed list and reasons from the fixed code table, never from
+ * the report or an RPC. The process exit code (0 / 1 / 2) is the machine-readable verdict.
+ */
 export function verdictLine(r: VerifyResult): string {
   if (r.verdict === "valid") return "VALID";
+  const ids = (status: Check["status"]) => r.checks.filter((c) => c.status === status).map((c) => (KNOWN_IDS.has(c.id) ? c.id : "unknown-check"));
   if (r.verdict === "invalid") {
-    const failed = r.checks.filter((c) => c.status === "fail").map((c) => c.id);
+    const failed = ids("fail");
     return `INVALID — ${failed.length} check(s) failed: ${failed.join(", ")}`;
   }
   const open = r.checks.filter((c) => c.status === "unknown");
   if (open.length === 0) return "UNDETERMINED — some checks could not be completed";
-  const reasons = [...new Set(open.flatMap((c) => c.codes.map(describeCode)))];
-  return `UNDETERMINED — ${open.map((c) => c.id).join(", ")} could not be completed${reasons.length > 0 ? ` (${clean(reasons.join("; "))})` : ""}`;
+  const reasons = [...new Set(open.flatMap((c) => c.codes.map((code) => (Object.hasOwn(CODE_PLAIN, code) ? (CODE_PLAIN[code] as string) : "an unexpected condition"))))];
+  return `UNDETERMINED — ${ids("unknown").join(", ")} could not be completed${reasons.length > 0 ? ` (${reasons.join("; ")})` : ""}`;
 }
 
-function invoiceTable(rows: InvoiceView[], pal: Palette): string[] {
+function invoiceTable(rows: InvoiceView[], pal: Palette): SafeText[] {
   const head = ["Invoice", "Supplier", "Due", "Allocated", "Status", "Evidence"];
   const evidence = (i: InvoiceView) => ["IMPORTED", ...[...new Set(i.allocations.map((a) => a.label))]].join(" + ");
-  const body = rows.map((i) => [clean(i.endToEndId), clean(i.creditorName), formatQusdc(i.amount), formatQusdc(i.allocated), i.status, evidence(i)]);
+  // every cell of the view is report-derived, so every cell goes through sanitize(); only the header is ours
+  const body = rows.map((i) => [i.endToEndId, i.creditorName, formatQusdc(i.amount), formatQusdc(i.allocated), i.status, evidence(i)].map((v) => sanitize(v).text));
   const widths = head.map((h, c) => Math.max(h.length, ...body.map((r) => (r[c] as string).length)));
-  const line = (cells: string[]) =>
-    cells.map((cell, c) => (c >= 2 && c <= 3 ? cell.padStart(widths[c] as number) : cell.padEnd(widths[c] as number))).join("  ").trimEnd();
-  const out = [pal.bold(line(head))];
+  // two spaces of indent: no line of the table can start in column 0, where only our own text may start
+  const cells = (row: string[]) =>
+    own("  " + row.map((cell, c) => (c >= 2 && c <= 3 ? cell.padStart(widths[c] as number) : cell.padEnd(widths[c] as number))).join("  ").trimEnd());
+  const out: SafeText[] = [pal.bold(cells(head))];
   rows.forEach((i, n) => {
-    out.push(line(body[n] as string[]));
+    out.push(cells(body[n] as string[]));
     for (const a of i.allocations) {
       const how = a.label === "SIGNER" && a.signer ? `signed by ${shortAddr(a.signer)}` : "reference carried in the payment's calldata";
-      out.push(pal.dim(clean(`    ${a.label.padEnd(6)} ${formatQusdc(a.amount).padStart(10)}  from ${shortKey(a.eventKey)}, ${how}`)));
+      const detail = sanitize(`${formatQusdc(a.amount).padStart(10)}  from ${shortKey(a.eventKey)}, ${how}`, MESSAGE_MAX);
+      out.push(pal.dim(ui`    ${sanitize(a.label)} ${detail}`));
     }
     if (i.allocations.length === 0) {
-      out.push(pal.dim(i.candidateEvents.length > 0 ? `    ${i.candidateEvents.length} transfer(s) could match but nothing ties them to this invoice` : "    no allocation and no transfer that could match"));
+      out.push(pal.dim(own(i.candidateEvents.length > 0 ? `    ${i.candidateEvents.length} transfer(s) could match but nothing ties them to this invoice` : "    no allocation and no transfer that could match")));
     }
   });
-  const sources = clean([...new Set(rows.map((i) => i.source))].join(", "));
-  out.push("", pal.dim(`IMPORTED = invoice ids, suppliers and amounts come from the ${sources} pain.001 file; the chain was never asked about them.`));
-  out.push(pal.dim("CHAIN = re-read from QIE (a transfer, or a reference in its calldata). SIGNER = an allocation signed by an authorized treasury signer."));
+  const sources = sanitize([...new Set(rows.map((i) => i.source))].join(", "));
+  out.push(own(""));
+  out.push(pal.dim(ui`IMPORTED = invoice ids, suppliers and amounts come from the ${sources} pain.001 file; the chain was never asked about them.`));
+  out.push(pal.dim(own("CHAIN = re-read from QIE (a transfer, or a reference in its calldata). SIGNER = an allocation signed by an authorized treasury signer.")));
   return out;
 }
 
-export function renderHuman(r: VerifyResult, palette: Palette = PLAIN_PALETTE): string {
+/** the registry contract this run trusted, and why (constants for the reason; the address is sanitized) */
+function registryText(t: VerifyResult["trust"]): SafeText {
+  if (t.anchor === null) return own("(none given: a mainnet report cannot be checked without a trusted ReportAnchor address)");
+  const why =
+    t.basis === "pinned" ? "pinned in this verifier build"
+    : t.basis === "supplied" ? "supplied by the person running this verifier, not pinned"
+    : t.basis === "fixture-declared" ? "named by the fixture itself: a local fixture is its own trust root, not a pinned registry"
+    : "basis unknown";
+  return ui`${sanitize(t.anchor)}  (${own(why)})`;
+}
+
+/** All lines of the human output, each one SafeText. */
+export function renderLines(r: VerifyResult, palette: Palette = PLAIN_PALETTE): SafeText[] {
   const pal = palette;
-  const out: string[] = [];
+  const out: SafeText[] = [];
   if (r.mode === "local-fixture") {
-    const bar = "=".repeat(FIXTURE_BANNER.length);
-    out.push(pal.warn(bar), pal.warn(pal.bold(FIXTURE_BANNER)), pal.warn(bar), "");
+    const bar = own("=".repeat(FIXTURE_BANNER.length));
+    out.push(pal.warn(bar), pal.warn(pal.bold(own(FIXTURE_BANNER))), pal.warn(bar), own(""));
   }
-  out.push(`Report hash  ${r.reportHash ?? "(not computed: the report is not well-formed)"}`);
-  out.push(`Mode         ${r.mode ?? "(unknown)"}`);
-  out.push("");
+  out.push(ui`Report hash  ${r.reportHash === null ? own("(not computed: the report is not well-formed)") : sanitize(r.reportHash)}`);
+  out.push(ui`Mode         ${sanitize(r.mode ?? "(unknown)")}`);
+  out.push(ui`Registry     ${registryText(r.trust)}`);
+  out.push(own(""));
   for (const c of r.checks) {
-    const word = STATUS_WORD[c.status];
+    const word = own(STATUS_WORD[c.status] ?? "????");
     const painted = c.status === "pass" ? pal.pass(word) : c.status === "fail" ? pal.fail(word) : pal.warn(word);
-    const label = c.label ? ` [${c.label}]` : "";
-    out.push(`${painted}  ${c.title}${label} — ${clean(c.plain)}`);
+    const label = c.label ? ui` [${sanitize(c.label)}]` : own("");
+    out.push(ui`${painted}  ${sanitize(c.title)}${label} — ${sanitize(c.plain, MESSAGE_MAX)}`);
     if (c.status === "fail" || c.status === "unknown") {
-      for (const f of failuresOf(c)) out.push(`        ${pal.dim(clean(f.code))}  ${clean(f.message)}`);
+      const failures = failuresOf(c);
+      for (const f of failures.slice(0, MAX_FAILURE_LINES)) out.push(ui`        ${pal.dim(sanitize(f.code, FIELD_MAX))}  ${sanitize(f.message, MESSAGE_MAX)}`);
+      if (failures.length > MAX_FAILURE_LINES) out.push(pal.dim(ui`        … and ${failures.length - MAX_FAILURE_LINES} more (the --json output lists them all)`));
     }
   }
   if (r.sources) {
     const s = r.sources;
-    out.push("", pal.dim(`Independent RPC sources behind chain reads: ${s.min === s.max ? s.min : `${s.min} to ${s.max}`}.`));
+    out.push(own(""), pal.dim(ui`Independent RPC sources behind chain reads: ${s.min === s.max ? ui`${s.min}` : ui`${s.min} to ${s.max}`}.`));
   }
   if (r.view) {
-    out.push("", pal.bold("Invoices"), ...invoiceTable(r.view.invoices, pal));
+    out.push(own(""), pal.bold(own("Invoices")), ...invoiceTable(r.view.invoices, pal));
     const t = r.view.totals;
-    out.push("", `Due ${formatQusdc(t.due)}  allocated ${formatQusdc(t.allocated)}  outstanding ${formatQusdc(t.outstanding)}  transferred ${formatQusdc(t.transferred)}  unallocated on chain ${formatQusdc(t.unallocatedOnChain)}  (QUSDC)`);
-    for (const issue of r.view.issues) out.push(pal.warn(clean(`Note: ${issue.code}: ${issue.message}`)));
+    out.push(own(""), ui`Due ${sanitize(formatQusdc(t.due))}  allocated ${sanitize(formatQusdc(t.allocated))}  outstanding ${sanitize(formatQusdc(t.outstanding))}  transferred ${sanitize(formatQusdc(t.transferred))}  unallocated on chain ${sanitize(formatQusdc(t.unallocatedOnChain))}  (QUSDC)`);
+    for (const issue of r.view.issues) out.push(pal.warn(ui`Note: ${sanitize(issue.code)}: ${sanitize(issue.message, MESSAGE_MAX)}`));
   }
-  out.push("", pal.bold("What this verification proves:"), ...r.limits.proves.map((p) => `  - ${p}`));
-  out.push(pal.bold("What it cannot prove:"), ...r.limits.cannotProve.map((p) => `  - ${p}`));
-  const line = verdictLine(r);
-  if (r.mode === "local-fixture") out.push("", pal.warn("Local fixture: this verdict is not a statement about QIE mainnet."));
-  out.push("", r.verdict === "valid" ? pal.pass(pal.bold(line)) : r.verdict === "invalid" ? pal.fail(pal.bold(line)) : pal.warn(pal.bold(line)));
-  return out.join("\n") + "\n";
+  out.push(own(""), pal.bold(own("What this verification proves:")));
+  for (const p of r.limits.proves) out.push(ui`  - ${sanitize(p, MESSAGE_MAX)}`);
+  out.push(pal.bold(own("What it cannot prove:")));
+  for (const p of r.limits.cannotProve) out.push(ui`  - ${sanitize(p, MESSAGE_MAX)}`);
+  if (r.mode === "local-fixture") out.push(own(""), pal.warn(own("Local fixture: this verdict is not a statement about QIE mainnet.")));
+  // the verdict is last, and is made of constants only
+  const line = own(verdictLine(r));
+  out.push(own(""), r.verdict === "valid" ? pal.pass(pal.bold(line)) : r.verdict === "invalid" ? pal.fail(pal.bold(line)) : pal.warn(pal.bold(line)));
+  return out;
+}
+
+export function renderHuman(r: VerifyResult, palette: Palette = PLAIN_PALETTE): string {
+  return joinSafe(renderLines(r, palette), "\n").text + "\n";
 }

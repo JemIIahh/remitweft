@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { problems, statuses, verifyFixture, check, loadReport } from "./helpers.js";
 import { reportHash } from "@remitweft/core";
+import { OTHER_VERIFIER, TEST_VERIFIER } from "@remitweft/core/testkit";
 
-const ALL_PASS = "schema:pass ledger:pass events:pass references:pass signatures:pass accounting:pass anchor:pass result:pass";
+const ALL_PASS = "schema:pass ledger:pass payers:pass events:pass references:pass signatures:pass accounting:pass anchor:pass result:pass";
 
 describe("golden: valid fixtures", () => {
-  it.each(["s1-ambiguous", "s3-signed", "s4-partial-referenced", "superseded"])("%s is VALID with all eight checks passing", async (name) => {
+  it.each(["s1-ambiguous", "s3-signed", "s4-partial-referenced", "superseded"])("%s is VALID with all nine checks passing", async (name) => {
     const r = await verifyFixture(name);
     expect(statuses(r)).toBe(ALL_PASS);
     expect(r.verdict).toBe("valid");
@@ -68,6 +69,8 @@ describe("golden: invalid fixtures name the exact failing checks and codes", () 
     ["s6-extra-allocation", { anchor: ["report_hash_mismatch"] }],
     ["not-anchored", { anchor: ["not_anchored"] }],
     ["event-not-on-chain", { events: ["tx_not_found"] }],
+    // a wallet the ledger lists as a payer is bound to another ledger on the registry
+    ["payer-not-bound", { payers: ["payer_not_bound"] }],
   ];
   it.each(cases)("%s", async (name, expected) => {
     const r = await verifyFixture(name);
@@ -77,15 +80,38 @@ describe("golden: invalid fixtures name the exact failing checks and codes", () 
     expect(check(r, "result").status).toBe("skip");
   });
 
+  it("payer-not-bound: names the wallet and the ledger it is bound to, and only the payers check fails", async () => {
+    const r = await verifyFixture("payer-not-bound");
+    expect(statuses(r)).toBe("schema:pass ledger:pass payers:fail events:pass references:pass signatures:pass accounting:pass anchor:pass result:skip");
+    const f = (check(r, "payers").details as { failures: { code: string; message: string; chain: string }[] }).failures;
+    expect(f).toHaveLength(1);
+    expect(f[0]!.message).toContain(loadReport("payer-not-bound").ledger.payers[0]!);
+    expect(f[0]!.message).toMatch(/is bound to ledger 0x[0-9a-f]{64}, not to this ledger/);
+    expect(f[0]!.chain).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(check(r, "payers").plain).toMatch(/never bound itself to this ledger/);
+  });
+
+  it("wrong-verifier: a report that is consistent on ITS OWN registry fails the registry pin, and nothing is read from that registry", async () => {
+    const report = loadReport("wrong-verifier");
+    expect(report.verifier).toBe(OTHER_VERIFIER);
+    // trusting the fixture's own registry (the local-fixture default) it is valid: only the pin can tell
+    expect((await verifyFixture("wrong-verifier")).verdict).toBe("valid");
+    const r = await verifyFixture("wrong-verifier", report, { trustedAnchor: TEST_VERIFIER });
+    expect(r.verdict).toBe("invalid");
+    expect(statuses(r)).toBe("schema:pass ledger:fail payers:skip events:pass references:pass signatures:pass accounting:pass anchor:skip result:skip");
+    expect(problems(r)).toEqual({ ledger: ["wrong_verifier"] });
+    expect(r.trust).toEqual({ anchor: TEST_VERIFIER, basis: "supplied" });
+  });
+
   it("event-not-on-chain: checks that need verified transfers are skipped with the reason, not passed", async () => {
     const r = await verifyFixture("event-not-on-chain");
-    expect(statuses(r)).toBe("schema:pass ledger:pass events:fail references:skip signatures:pass accounting:skip anchor:pass result:skip");
+    expect(statuses(r)).toBe("schema:pass ledger:pass payers:pass events:fail references:skip signatures:pass accounting:skip anchor:pass result:skip");
     expect(check(r, "references").plain).toMatch(/not confirmed against the chain/);
   });
 
   it("s6-extra-allocation fails ONLY the anchor: the signature, the rules and the transfers are all fine", async () => {
     const r = await verifyFixture("s6-extra-allocation");
-    expect(statuses(r)).toBe("schema:pass ledger:pass events:pass references:pass signatures:pass accounting:pass anchor:fail result:skip");
+    expect(statuses(r)).toBe("schema:pass ledger:pass payers:pass events:pass references:pass signatures:pass accounting:pass anchor:fail result:skip");
     const f = (check(r, "anchor").details as { failures: { report: string; chain: string }[] }).failures[0]!;
     expect(f.report).toBe(r.reportHash);
     expect(f.chain).not.toBe(r.reportHash);

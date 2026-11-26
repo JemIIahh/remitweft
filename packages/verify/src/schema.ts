@@ -1,11 +1,13 @@
 import { CHAIN_ID, PAIN001_VERSION, QUSDC, REPORT_SCHEMA, type Report } from "@remitweft/core";
+import { firstForbiddenChar } from "./sanitize.js";
 
 /**
  * C1: is this untrusted JSON a well-formed `remitweft.report/v1`? (docs/SPEC.md section 4.)
  *
  * Deliberately stricter than the engine: unknown fields are rejected at EVERY level (a stray `"status":"settled"`
  * next to an invoice would be read by a human but ignored by the rules), hex must be lowercase and of exact length,
- * amounts must be canonical decimal strings, numbers must be safe integers. Isomorphic: no Node APIs.
+ * amounts must be canonical decimal strings, numbers must be safe integers, and free-text fields may not contain control,
+ * line-break, bidirectional or invisible characters (they could forge what a terminal shows). Isomorphic: no Node APIs.
  */
 
 export interface SchemaIssue {
@@ -73,8 +75,13 @@ class Check {
   }
 
   text(v: unknown, path: string, opts: { nonEmpty?: boolean } = {}): void {
-    if (typeof v !== "string") this.add(path, "must be a string");
-    else if (opts.nonEmpty && v.length === 0) this.add(path, "must not be empty");
+    if (typeof v !== "string") {
+      this.add(path, "must be a string");
+      return;
+    }
+    if (opts.nonEmpty && v.length === 0) this.add(path, "must not be empty");
+    const bad = firstForbiddenChar(v);
+    if (bad !== null) this.add(path, `contains a forbidden character (${bad}): control, line-break, bidirectional and invisible characters are not allowed in report text`);
   }
 
   hex(v: unknown, path: string, re: RegExp, what: string): void {
@@ -125,7 +132,10 @@ export function validateReportShape(input: unknown): SchemaIssue[] {
   c.int(r.seq, "report.seq", 1);
   if (r.prevReportHash !== null) c.hex(r.prevReportHash, "report.prevReportHash", HEX32, "a 32-byte hash or null");
   c.hex(r.nonce, "report.nonce", HEX32, "a 32-byte value");
-  if (typeof r.createdAt !== "string" || !ISO_8601.test(r.createdAt) || Number.isNaN(Date.parse(r.createdAt))) {
+  const badCreated = typeof r.createdAt === "string" ? firstForbiddenChar(r.createdAt) : null;
+  if (badCreated !== null) {
+    c.add("report.createdAt", `contains a forbidden character (${badCreated}): control, line-break, bidirectional and invisible characters are not allowed in report text`);
+  } else if (typeof r.createdAt !== "string" || !ISO_8601.test(r.createdAt) || Number.isNaN(Date.parse(r.createdAt))) {
     c.add("report.createdAt", "must be an ISO 8601 timestamp such as 2026-11-26T00:00:00.000Z");
   }
 
@@ -148,6 +158,7 @@ export function validateReportShape(input: unknown): SchemaIssue[] {
     c.oneOf(batch.source, `${bp}.source`, ["sample", "uploaded", "gateway"]);
     if (batch.source === "gateway") {
       if (typeof batch.gatewayRecordId !== "string" || batch.gatewayRecordId.length === 0) c.add(`${bp}.gatewayRecordId`, 'required (a real gateway record id) when source is "gateway"');
+      else c.text(batch.gatewayRecordId, `${bp}.gatewayRecordId`);
     } else if (Object.hasOwn(batch, "gatewayRecordId")) {
       c.add(`${bp}.gatewayRecordId`, 'only allowed when source is "gateway"');
     }

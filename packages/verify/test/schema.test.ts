@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fixtureReader } from "@remitweft/chain";
-import { ReportJsonError, findDuplicateKeys, parseReportJson, verifyReport, verifyReportText } from "../src/index.js";
+import { ReportJsonError, verifyReport, verifyReportText } from "../src/index.js";
 import { check, fakeReader, loadChain, loadReport, statuses } from "./helpers.js";
 
 const chain = loadChain("s3-signed");
@@ -72,7 +72,7 @@ describe("C1 schema: untrusted JSON", () => {
     expect(r.verdict).toBe("invalid");
     expect(check(r, "schema")).toMatchObject({ status: "fail", codes: ["malformed_report"] });
     expect(r.reportHash).toBeNull();
-    expect(statuses(r)).toBe("schema:fail ledger:skip events:skip references:skip signatures:skip accounting:skip anchor:skip result:skip");
+    expect(statuses(r)).toBe("schema:fail ledger:skip payers:skip events:skip references:skip signatures:skip accounting:skip anchor:skip result:skip");
     expect(reader.calls).toEqual([]);
     expect(r.view).toBeNull();
   });
@@ -120,22 +120,13 @@ describe("C1 schema: untrusted JSON", () => {
 describe("strict JSON text", () => {
   const text = JSON.stringify(loadReport("s3-signed"));
 
-  it("finds duplicate keys by path", () => {
-    expect(findDuplicateKeys('{"a":1,"a":2}')).toEqual(["$.a"]);
-    expect(findDuplicateKeys('{"a":{"b":1,"b":2},"c":[{"d":1,"d":1}]}')).toEqual(["$.a.b", "$.c[0].d"]);
-    expect(findDuplicateKeys('{"a":"x\\"y","a":"\\u0061"}')).toEqual(["$.a"]);
-    expect(findDuplicateKeys('{"a\\u0062":1,"ab":2}')).toEqual(["$.ab"]);
-    expect(findDuplicateKeys('{"a":{"x":1},"b":{"x":2}}')).toEqual([]);
-    expect(findDuplicateKeys("[1,2,[3,{}],{}]")).toEqual([]);
-  });
-
   it("a report with a repeated key is a schema failure: JSON.parse would silently keep the last one", async () => {
     const dup = text.replace('"seq":1', '"seq":1,"seq":1');
     expect(dup).not.toBe(text);
     const r = await verifyReportText(dup, { reader: fixtureReader(chain) });
     expect(r.verdict).toBe("invalid");
     expect(check(r, "schema").status).toBe("fail");
-    expect((check(r, "schema").details as { failures: { message: string }[] }).failures[0]!.message).toMatch(/\$\.seq: this key appears more than once/);
+    expect((check(r, "schema").details as { failures: { message: string }[] }).failures[0]!.message).toMatch(/report\.seq: this key appears more than once/);
   });
 
   it("the same report as text (any whitespace, any key order) verifies and hashes like the object", async () => {
@@ -148,6 +139,6 @@ describe("strict JSON text", () => {
 
   it("text that is not JSON throws ReportJsonError (the CLI turns that into a readable message)", async () => {
     await expect(verifyReportText("{nope", { reader: fixtureReader(chain) })).rejects.toBeInstanceOf(ReportJsonError);
-    expect(() => parseReportJson("")).toThrow(/not valid JSON/);
+    await expect(verifyReportText("", { reader: fixtureReader(chain) })).rejects.toThrow(/not valid JSON/);
   });
 });
