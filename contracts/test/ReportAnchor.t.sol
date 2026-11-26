@@ -21,6 +21,8 @@ contract ReportAnchorTest is Test {
         bytes32 indexed ledgerId, uint64 indexed seq, bytes32 reportHash, address indexed owner
     );
 
+    event PayerBound(address indexed payer, bytes32 indexed ledgerId);
+
     function setUp() public {
         anchorC = new ReportAnchor();
     }
@@ -385,5 +387,244 @@ contract ReportAnchorTest is Test {
             assertEq(anchorC.anchorOf(ledgerId, i), keccak256(abi.encode(seed, i)));
         }
         assertEq(anchorC.anchorOf(ledgerId, uint64(n) + 1), bytes32(0));
+    }
+
+    // ---------------------------------------------------------------- payer binding
+
+    function test_bindPayer_happyPathAndEvent() public {
+        bytes32 ledgerId = anchorC.ledgerIdFor(bob, SALT);
+        assertEq(anchorC.ledgerOfPayer(alice), bytes32(0));
+
+        vm.expectEmit(true, true, false, true, address(anchorC));
+        emit PayerBound(alice, ledgerId);
+        vm.prank(alice);
+        anchorC.bindPayer(ledgerId);
+
+        assertEq(anchorC.ledgerOfPayer(alice), ledgerId);
+    }
+
+    function test_bindPayer_rawLogLayout() public {
+        bytes32 ledgerId = anchorC.ledgerIdFor(bob, SALT);
+
+        vm.recordLogs();
+        vm.prank(alice);
+        anchorC.bindPayer(ledgerId);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        assertEq(logs.length, 1);
+        assertEq(logs[0].emitter, address(anchorC));
+        assertEq(logs[0].topics.length, 3);
+        assertEq(logs[0].topics[0], keccak256("PayerBound(address,bytes32)"));
+        assertEq(logs[0].topics[1], bytes32(uint256(uint160(alice))));
+        assertEq(logs[0].topics[2], ledgerId);
+        assertEq(logs[0].data.length, 0); // both fields are indexed
+    }
+
+    function test_ledgerOfPayer_unboundReadsZero() public view {
+        assertEq(anchorC.ledgerOfPayer(alice), bytes32(0));
+        assertEq(anchorC.ledgerOfPayer(address(0)), bytes32(0));
+        assertEq(anchorC.ledgerOfPayer(address(anchorC)), bytes32(0));
+    }
+
+    function test_bindPayer_revert_zeroLedger() public {
+        vm.prank(alice);
+        vm.expectRevert(ReportAnchor.EmptyLedger.selector);
+        anchorC.bindPayer(bytes32(0));
+
+        // A rejected zero ledger must not consume the one-time binding.
+        assertEq(anchorC.ledgerOfPayer(alice), bytes32(0));
+        bytes32 ledgerId = anchorC.ledgerIdFor(alice, SALT);
+        vm.prank(alice);
+        anchorC.bindPayer(ledgerId);
+        assertEq(anchorC.ledgerOfPayer(alice), ledgerId);
+    }
+
+    function test_bindPayer_revert_secondBindToSameLedger() public {
+        bytes32 ledgerId = anchorC.ledgerIdFor(bob, SALT);
+
+        vm.startPrank(alice);
+        anchorC.bindPayer(ledgerId);
+        vm.expectRevert(abi.encodeWithSelector(ReportAnchor.PayerAlreadyBound.selector, ledgerId));
+        anchorC.bindPayer(ledgerId);
+        vm.stopPrank();
+
+        assertEq(anchorC.ledgerOfPayer(alice), ledgerId);
+    }
+
+    function test_bindPayer_revert_secondBindToDifferentLedger() public {
+        bytes32 first = anchorC.ledgerIdFor(bob, SALT);
+        bytes32 second = anchorC.ledgerIdFor(alice, SALT);
+        assertTrue(first != second);
+
+        vm.startPrank(alice);
+        anchorC.bindPayer(first);
+        // The error reports the CURRENT binding, not the rejected one.
+        vm.expectRevert(abi.encodeWithSelector(ReportAnchor.PayerAlreadyBound.selector, first));
+        anchorC.bindPayer(second);
+        vm.stopPrank();
+
+        assertEq(anchorC.ledgerOfPayer(alice), first);
+    }
+
+    function test_bindPayer_zeroLedgerCheckRunsBeforeAlreadyBound() public {
+        bytes32 ledgerId = anchorC.ledgerIdFor(bob, SALT);
+        vm.startPrank(alice);
+        anchorC.bindPayer(ledgerId);
+        vm.expectRevert(ReportAnchor.EmptyLedger.selector);
+        anchorC.bindPayer(bytes32(0));
+        vm.stopPrank();
+    }
+
+    /// Only msg.sender is ever bound: there is no payer argument, so a call from A can only ever
+    /// change A's entry. Nobody else's binding moves, including the ledger owner's.
+    function test_bindPayer_onlyMsgSenderIsBound() public {
+        bytes32 bobsLedger = anchorC.ledgerIdFor(bob, SALT);
+
+        vm.prank(alice);
+        anchorC.bindPayer(bobsLedger);
+
+        assertEq(anchorC.ledgerOfPayer(alice), bobsLedger);
+        assertEq(anchorC.ledgerOfPayer(bob), bytes32(0)); // the ledger owner is not bound
+        assertEq(anchorC.ledgerOfPayer(address(this)), bytes32(0));
+
+        // Bob can still bind himself, once, to whatever he wants.
+        bytes32 other = keccak256("bob-pays-for-this");
+        vm.prank(bob);
+        anchorC.bindPayer(other);
+        assertEq(anchorC.ledgerOfPayer(bob), other);
+        assertEq(anchorC.ledgerOfPayer(alice), bobsLedger);
+    }
+
+    function test_bindPayer_ledgerNeedNotExistAndOwnerConsentNotNeeded() public {
+        bytes32 ledgerId = anchorC.ledgerIdFor(bob, SALT);
+        assertEq(anchorC.latestSeq(ledgerId), 0); // bob never anchored anything
+
+        vm.prank(alice);
+        anchorC.bindPayer(ledgerId);
+        assertEq(anchorC.ledgerOfPayer(alice), ledgerId);
+
+        // An arbitrary id that no owner could ever derive is accepted too.
+        vm.prank(bob);
+        anchorC.bindPayer(keccak256("not-derived-from-anyone"));
+    }
+
+    function test_bindPayer_manyWalletsMayBindToOneLedger() public {
+        bytes32 ledgerId = anchorC.ledgerIdFor(bob, SALT);
+        vm.prank(alice);
+        anchorC.bindPayer(ledgerId);
+        vm.prank(bob);
+        anchorC.bindPayer(ledgerId);
+        assertEq(anchorC.ledgerOfPayer(alice), ledgerId);
+        assertEq(anchorC.ledgerOfPayer(bob), ledgerId);
+    }
+
+    function test_bindPayer_contractWalletCanBind() public {
+        PayerWallet wallet = new PayerWallet();
+        bytes32 ledgerId = anchorC.ledgerIdFor(bob, SALT);
+
+        // The wallet contract is msg.sender, so the wallet (not its deployer) is bound.
+        vm.prank(alice);
+        wallet.bind(anchorC, ledgerId);
+
+        assertEq(anchorC.ledgerOfPayer(address(wallet)), ledgerId);
+        assertEq(anchorC.ledgerOfPayer(alice), bytes32(0));
+        assertEq(anchorC.ledgerOfPayer(address(this)), bytes32(0));
+
+        // And it is just as permanent for a contract wallet.
+        vm.expectRevert(abi.encodeWithSelector(ReportAnchor.PayerAlreadyBound.selector, ledgerId));
+        wallet.bind(anchorC, keccak256("another"));
+    }
+
+    function test_bindPayer_doesNotTouchAnchors() public {
+        bytes32 ledgerId = anchorC.ledgerIdFor(alice, SALT);
+        vm.prank(alice);
+        anchorC.anchor(SALT, H1, 1);
+
+        vm.prank(bob);
+        anchorC.bindPayer(ledgerId);
+        vm.prank(alice);
+        anchorC.bindPayer(ledgerId);
+
+        assertEq(anchorC.latestSeq(ledgerId), 1);
+        assertEq(anchorC.anchorOf(ledgerId, 1), H1);
+        assertEq(anchorC.anchorOf(ledgerId, 2), bytes32(0));
+
+        // Anchoring still continues at seq 2 as if nothing was bound.
+        vm.prank(alice);
+        anchorC.anchor(SALT, H2, 2);
+        assertEq(anchorC.anchorOf(ledgerId, 2), H2);
+    }
+
+    function test_anchor_doesNotTouchBindings() public {
+        bytes32 bobsLedger = anchorC.ledgerIdFor(bob, SALT);
+        vm.prank(alice);
+        anchorC.bindPayer(bobsLedger);
+
+        vm.startPrank(alice);
+        anchorC.anchor(SALT, H1, 1);
+        anchorC.anchor(SALT, H2, 2);
+        vm.stopPrank();
+        vm.prank(bob);
+        anchorC.anchor(SALT, H3, 1);
+
+        assertEq(anchorC.ledgerOfPayer(alice), bobsLedger); // unchanged
+        assertEq(anchorC.ledgerOfPayer(bob), bytes32(0)); // owning a ledger is not binding
+    }
+
+    function test_rejectsEtherOnBindPayer() public {
+        vm.deal(alice, 1 ether);
+        vm.prank(alice);
+        (bool ok,) = address(anchorC).call{value: 1 wei}(
+            abi.encodeCall(ReportAnchor.bindPayer, (keccak256("l")))
+        );
+        assertFalse(ok);
+        assertEq(anchorC.ledgerOfPayer(alice), bytes32(0));
+        assertEq(address(anchorC).balance, 0);
+    }
+
+    function testFuzz_bindPayer(address payer, bytes32 ledgerId, bytes32 otherId) public {
+        vm.assume(ledgerId != bytes32(0));
+        vm.assume(otherId != bytes32(0));
+
+        vm.expectEmit(true, true, false, true, address(anchorC));
+        emit PayerBound(payer, ledgerId);
+        vm.prank(payer);
+        anchorC.bindPayer(ledgerId);
+        assertEq(anchorC.ledgerOfPayer(payer), ledgerId);
+
+        // Any second bind, same id or not, reverts reporting the current binding.
+        vm.prank(payer);
+        vm.expectRevert(abi.encodeWithSelector(ReportAnchor.PayerAlreadyBound.selector, ledgerId));
+        anchorC.bindPayer(otherId);
+        assertEq(anchorC.ledgerOfPayer(payer), ledgerId);
+    }
+
+    /// One payer's bind never changes another payer's entry.
+    function testFuzz_bindPayer_isolation(address p1, address p2, bytes32 id1, bytes32 id2) public {
+        vm.assume(p1 != p2);
+        vm.assume(id1 != bytes32(0) && id2 != bytes32(0));
+
+        vm.prank(p1);
+        anchorC.bindPayer(id1);
+        assertEq(anchorC.ledgerOfPayer(p2), bytes32(0));
+
+        vm.prank(p2);
+        anchorC.bindPayer(id2);
+        assertEq(anchorC.ledgerOfPayer(p1), id1);
+        assertEq(anchorC.ledgerOfPayer(p2), id2);
+    }
+
+    function testFuzz_bindPayer_zeroAlwaysReverts(address payer) public {
+        vm.prank(payer);
+        vm.expectRevert(ReportAnchor.EmptyLedger.selector);
+        anchorC.bindPayer(bytes32(0));
+        assertEq(anchorC.ledgerOfPayer(payer), bytes32(0));
+    }
+}
+
+/// @dev Minimal contract wallet: it is the `msg.sender` that ReportAnchor sees.
+contract PayerWallet {
+    function bind(ReportAnchor target, bytes32 ledgerId) external {
+        target.bindPayer(ledgerId);
     }
 }
