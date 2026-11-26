@@ -1,9 +1,158 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { InvoiceView } from "@remitweft/core";
-import { checksum, formatQusdc, parseQusdc } from "../../lib/format";
+import { checksum, formatQusdc, parseQusdc, shortHex } from "../../lib/format";
 import { invoiceEvidenceLabel } from "../../lib/status";
-import type { BindQuote, Gate, PayQuote, WorkspaceActions } from "../../workspace/api";
+import type { AnchorTrust, BindQuote, Gate, Outcome, PayQuote, ReportDraft, WalletStatus, WorkspaceActions } from "../../workspace/api";
+import { TrustChip } from "../TrustChip";
 import { Amount, CodePill, DialogHead, EvidenceChip, Hash, Icon, MICRO, Notice, PRIMARY, SECONDARY, StatusChip, useDialog } from "../ui";
+
+// ---- What every confirm sheet shares ------------------------------------------------------------
+//
+// A sheet quotes what is about to be signed. Between the quote and the click a person can switch
+// the account or the network in their wallet, so a sheet (1) always shows the account the wallet
+// reports at this moment, (2) quotes again when that changes and asks to be read again, and
+// (3) hands the quote it showed back to the action, which refuses a stale one (`quote_stale`).
+
+/** The wallet as it reports itself right now: the account that would sign, and its network. */
+export interface SheetWallet {
+  account: string | null;
+  chainId: number | null;
+  chainOk: boolean;
+}
+
+export const sheetWallet = (w: WalletStatus): SheetWallet => (w.status === "connected" ? { account: w.account, chainId: w.chainId, chainOk: w.chainOk } : { account: null, chainId: null, chainOk: false });
+
+/** Changes whenever the signing account or its network does. */
+export const walletKey = (w: SheetWallet): string => `${w.account?.toLowerCase() ?? "none"}|${w.chainId ?? "?"}|${w.chainOk ? "ok" : "other"}`;
+
+const same = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
+interface Refusal {
+  plain: string;
+  code: string;
+}
+
+/**
+ * Sends what a sheet confirmed, and decides where the answer is shown. A refusal that comes back
+ * before anything ran (the quote went stale, a gate closed) has no operation to report it, so it
+ * stays on the sheet. Once the operation is under way the sheet closes: the page's panel has it.
+ */
+export function useSheetSend(open: boolean, running: boolean, onClose: () => void) {
+  const [sending, setSending] = useState(false);
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const waiting = useRef(false);
+  const close = useRef(onClose);
+  close.current = onClose;
+
+  useEffect(() => {
+    if (open) return;
+    waiting.current = false;
+    setSending(false);
+    setRefusal(null);
+  }, [open]);
+
+  useEffect(() => {
+    if (!waiting.current || !running) return;
+    waiting.current = false;
+    setSending(false);
+    close.current();
+  }, [running]);
+
+  const send = useCallback((run: () => Promise<Outcome<object>>, onRefused?: (code: string) => void) => {
+    waiting.current = true;
+    setSending(true);
+    setRefusal(null);
+    void run().then((r) => {
+      if (!waiting.current) return;
+      waiting.current = false;
+      setSending(false);
+      if (r.ok) return close.current();
+      setRefusal({ plain: r.plain, code: r.code });
+      onRefused?.(r.code);
+    });
+  }, []);
+
+  return { sending, refusal, send, clearRefusal: useCallback(() => setRefusal(null), []) };
+}
+
+/** A notice that arrives on a sheet the person may have scrolled down: it is brought into view when it appears, and when what it says changes. */
+function useReveal(said: string) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // to the middle of the sheet: what is said next (the reason, the new quote) is then in view under it
+    ref.current?.scrollIntoView({ block: "center" });
+  }, [said]);
+  return ref;
+}
+
+/** The account that will sign, as the wallet reports it at this moment. Never the one a quote remembered. */
+function SignsAs({ wallet, quoted }: { wallet: SheetWallet; quoted: string | null }) {
+  const differs = wallet.account !== null && quoted !== null && !same(wallet.account, quoted);
+  return (
+    <div data-testid="signs-as" data-account={wallet.account ?? ""} className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border px-4 py-3 ${differs || !wallet.account || !wallet.chainOk ? "border-hint/55 bg-hint/[0.06]" : "border-line bg-ink"}`}>
+      <span className={MICRO}>Your wallet signs as</span>
+      {wallet.account ? <Hash value={checksum(wallet.account)} label="the account that will sign" head={8} tail={6} /> : <span className="text-[14px] text-hint">No account connected</span>}
+      <span className="font-mono text-[10px] tracking-[0.12em] text-muted uppercase">{wallet.account && !wallet.chainOk ? "on another network" : "right now"}</span>
+    </div>
+  );
+}
+
+/**
+ * Said when the wallet changed under an open sheet. Where the sheet could be quoted again: what it
+ * does now, what it would have done, and that it must be read again. Where it could not: only what
+ * the wallet reports now, because the reason is given under it.
+ */
+function WalletChanged({ wallet, was, verb }: { wallet: SheetWallet; was: string | null; verb: string | null }) {
+  const now = wallet.account;
+  const mono = (a: string) => <span className="font-mono text-[12.5px]">{shortHex(checksum(a), 8, 6)}</span>;
+  const ref = useReveal(`${walletKey(wallet)}|${verb}`);
+  return (
+    <div ref={ref} role="alert" data-testid="wallet-changed" className="scroll-my-4">
+      <Notice tone="hint" icon="alert">
+        <span className="font-medium">Your wallet changed.</span>{" "}
+        {!now ? (
+          "No account is connected now."
+        ) : verb ? (
+          <>
+            This now {verb} {mono(now)}
+            {was && !same(now, was) ? <>, not {mono(was)}</> : null}. Read it again before you go on.
+          </>
+        ) : (
+          <>
+            It now reports {mono(now)}
+            {wallet.chainOk ? "" : ", on another network"}.
+          </>
+        )}
+      </Notice>
+    </div>
+  );
+}
+
+/** The tick that a changed sheet asks for again. */
+function ReadAgain({ checked, onChange, children, testid }: { checked: boolean; onChange(next: boolean): void; children: ReactNode; testid: string }) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-ink p-4 has-[:checked]:border-bone/60 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-bone">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} data-testid={testid} className="mt-[3px] size-4 shrink-0 accent-[var(--color-bone)]" />
+      <span className="text-[14px] leading-relaxed text-bone">{children}</span>
+    </label>
+  );
+}
+
+function Refused({ refusal }: { refusal: Refusal | null }) {
+  const ref = useReveal(refusal ? `${refusal.code}|${refusal.plain}` : "");
+  if (!refusal) return null;
+  return (
+    <div ref={ref} role="alert" data-testid="sheet-refused" data-code={refusal.code} className="scroll-my-4">
+      <Notice tone="bad" icon="alert">
+        {refusal.code === "quote_stale" ? <span className="font-medium">Nothing was sent. </span> : null}
+        {refusal.plain} <CodePill>{refusal.code}</CodePill>
+      </Notice>
+    </div>
+  );
+}
+
+// The actions take the quote a sheet showed back with the confirmation. An older workspace ignores it.
+type Confirmed<Q> = { confirmed: true; quote: Q };
 
 /** One of two ways to pay, as a card: the whole card is the radio. */
 function Way({ checked, onChange, title, children, chip }: { checked: boolean; onChange(): void; title: string; children: ReactNode; chip: ReactNode }) {
@@ -49,19 +198,25 @@ function Row({ k, children }: { k: string; children: ReactNode }) {
  * Pay an invoice from the connected wallet. First the choice: with the invoice's reference in the
  * payment (the chain alone then settles it) or plain (it will need a signature). Then the confirm
  * sheet, in the workspace's own sentences, which says that it moves REAL QUSDC on QIE mainnet.
- * Nothing is sent until "Send" is pressed there, and the wallet asks again.
+ * Nothing is sent until "Send" is pressed there, and the wallet asks again. If the wallet's account
+ * or network changes while the sheet is open, it is quoted again and has to be read again.
  */
 export function PayDialog({
   open,
   invoice,
   gate,
   actions,
+  wallet,
+  running,
   onClose,
 }: {
   open: boolean;
   invoice: InvoiceView | null;
   gate: Gate;
   actions: Pick<WorkspaceActions, "quotePay" | "payWithReference" | "payPlain">;
+  wallet: SheetWallet;
+  /** an operation is under way on the page */
+  running: boolean;
   onClose(): void;
 }) {
   const ref = useDialog(open, onClose);
@@ -69,13 +224,22 @@ export function PayDialog({
   const [amountText, setAmountText] = useState("");
   const [quote, setQuote] = useState<PayQuote | null>(null);
   const [error, setError] = useState<{ plain: string; code?: string } | null>(null);
+  // the wallet the sheet was quoted for, what it was before it changed, and whether the new sheet was read
+  const [quotedFor, setQuotedFor] = useState<string | null>(null);
+  const [changed, setChanged] = useState<{ was: string | null } | null>(null);
+  const [reread, setReread] = useState(false);
+  const { sending, refusal, send: sendSheet, clearRefusal } = useSheetSend(open, running, onClose);
+  const key = walletKey(wallet);
 
-  useEffect(() => {
+  // Before anything is painted, so that a sheet never opens on what the last one showed.
+  useLayoutEffect(() => {
+    setQuote(null);
+    setError(null);
+    setChanged(null);
+    setReread(false);
     if (!open || !invoice) return;
     setWithReference(true);
     setAmountText(formatQusdc(invoice.remaining, { group: false }));
-    setQuote(null);
-    setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, invoice?.invoiceKey]);
 
@@ -88,12 +252,45 @@ export function PayDialog({
     if (!r.ok) return setError({ plain: r.plain, code: r.code });
     setError(null);
     setQuote(r.quote);
+    setQuotedFor(key);
+    setChanged(null);
+    setReread(false);
+    clearRefusal();
   };
+
+  /** The same payment, quoted again for the wallet as it is now. */
+  const requote = (shown: PayQuote) => {
+    if (!invoice) return;
+    const r = actions.quotePay(invoice.invoiceKey, { withReference: shown.withReference, amount: shown.amount });
+    setQuotedFor(key);
+    setChanged({ was: shown.from });
+    setReread(false);
+    if (r.ok) return setQuote(r.quote);
+    // it can no longer be paid from this wallet: back to the choice, with the reason
+    setQuote(null);
+    setError({ plain: r.plain, code: r.code });
+  };
+
+  // The wallet's account or network changed while the confirm sheet was open.
+  useLayoutEffect(() => {
+    if (!open || !quote || quotedFor === null || quotedFor === key) return;
+    requote(quote);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, key]);
+
+  const signerOk = quote !== null && wallet.chainOk && same(wallet.account, quote.from);
+  const canSend = signerOk && !sending && (!changed || reread);
   const send = () => {
-    if (!invoice || !quote) return;
+    if (!invoice || !quote || !canSend) return;
+    const shown = quote;
+    const confirmed: Confirmed<PayQuote> = { confirmed: true, quote: shown };
     // The wallet asks next, and the page's operation panel takes it from there.
-    void (quote.withReference ? actions.payWithReference(invoice.invoiceKey, { confirmed: true, amount: quote.amount }) : actions.payPlain(invoice.invoiceKey, quote.amount, { confirmed: true }));
-    onClose();
+    sendSheet(
+      () => (shown.withReference ? actions.payWithReference(invoice.invoiceKey, { ...confirmed, amount: shown.amount }) : actions.payPlain(invoice.invoiceKey, shown.amount, confirmed)),
+      (code) => {
+        if (code === "quote_stale") requote(shown);
+      },
+    );
   };
 
   return (
@@ -106,6 +303,8 @@ export function PayDialog({
 
           {quote ? (
             <div className="grid grid-cols-1 gap-5 overflow-y-auto px-5 py-6 sm:px-7">
+              <Refused refusal={refusal} />
+              {changed ? <WalletChanged wallet={wallet} was={changed.was} verb="sends from" /> : null}
               <div data-testid="real-funds" className="grid grid-cols-1 gap-3 rounded-xl border border-hint/55 bg-hint/[0.07] p-4">
                 <p className="flex items-center gap-2 font-mono text-[10.5px] tracking-[0.14em] text-hint uppercase">
                   <Icon name="alert" size={14} />
@@ -113,6 +312,7 @@ export function PayDialog({
                 </p>
                 <Lines lines={quote.lines} />
               </div>
+              <SignsAs wallet={wallet} quoted={quote.from} />
               <dl>
                 <Row k="Amount">
                   <span className="text-[17px] font-medium tracking-[-0.02em]">
@@ -136,6 +336,11 @@ export function PayDialog({
                   </Row>
                 ) : null}
               </dl>
+              {changed ? (
+                <ReadAgain checked={reread} onChange={setReread} testid="pay-reread">
+                  I have read it again: this sends {quote.amountText} QUSDC from {shortHex(checksum(quote.from), 8, 6)}.
+                </ReadAgain>
+              ) : null}
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-6 overflow-y-auto px-5 py-6 sm:px-7">
@@ -178,12 +383,14 @@ export function PayDialog({
                 </div>
                 <p className="text-[13px] text-muted">Less than the whole is a part payment: the invoice stays partly owed.</p>
               </div>
+              {changed ? <WalletChanged wallet={wallet} was={changed.was} verb={null} /> : null}
               {!gate.ok ? (
                 <Notice tone="hint" icon="alert">
                   {gate.plain} <CodePill tone="plain">{gate.code}</CodePill>
                 </Notice>
               ) : null}
-              {error ? (
+              {/* said once: where the gate is closed for the same reason, its notice above is the reason */}
+              {error && (gate.ok || gate.code !== error.code) ? (
                 <div role="alert">
                   <Notice tone="bad" icon="alert">
                     {error.plain} {error.code ? <CodePill>{error.code}</CodePill> : null}
@@ -200,9 +407,9 @@ export function PayDialog({
                 {quote ? "Back" : "Cancel"}
               </button>
               {quote ? (
-                <button type="button" className={PRIMARY} onClick={send} data-testid="pay-send">
+                <button type="button" className={PRIMARY} disabled={!canSend} onClick={send} data-testid="pay-send">
                   <Icon name="wallet" size={14} />
-                  Send {quote.amountText} QUSDC
+                  {sending ? "Asking your wallet…" : `Send ${quote.amountText} QUSDC`}
                 </button>
               ) : (
                 <button type="button" className={PRIMARY} disabled={!gate.ok} onClick={review} data-testid="pay-review">
@@ -220,16 +427,33 @@ export function PayDialog({
 /**
  * Bind the connected wallet to this ledger as its paying wallet. The sheet is the workspace's own
  * sentences, and says what cannot be said softly: it is PERMANENT, and this wallet will serve only
- * this ledger. The button is closed until the person has ticked that they understand.
+ * this ledger. The button is closed until the person has ticked that they understand. If the
+ * wallet's account or network changes while the sheet is open, it is quoted again for the wallet as
+ * it is now, and the tick is asked for again.
  */
-export function BindDialog({ open, actions, onClose }: { open: boolean; actions: Pick<WorkspaceActions, "quoteBindPayer" | "bindPayer">; onClose(): void }) {
+export function BindDialog({
+  open,
+  actions,
+  wallet,
+  running,
+  onClose,
+}: {
+  open: boolean;
+  actions: Pick<WorkspaceActions, "quoteBindPayer" | "bindPayer">;
+  wallet: SheetWallet;
+  running: boolean;
+  onClose(): void;
+}) {
   const ref = useDialog(open, onClose);
   const [quote, setQuote] = useState<BindQuote | null>(null);
   const [error, setError] = useState<{ plain: string; code: string } | null>(null);
   const [understood, setUnderstood] = useState(false);
+  const [changed, setChanged] = useState<{ was: string | null } | null>(null);
+  const shownFor = useRef<{ key: string; account: string | null } | null>(null);
+  const { sending, refusal, send: sendSheet } = useSheetSend(open, running, onClose);
+  const key = walletKey(wallet);
 
-  useEffect(() => {
-    if (!open) return;
+  const quoteNow = () => {
     setUnderstood(false);
     const r = actions.quoteBindPayer();
     if (r.ok) {
@@ -239,12 +463,41 @@ export function BindDialog({ open, actions, onClose }: { open: boolean; actions:
       setQuote(null);
       setError({ plain: r.plain, code: r.code });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+    shownFor.current = { key, account: r.ok ? r.quote.account : wallet.account };
+  };
 
+  // Quoted when it opens, and again whenever the wallet's account or network changes under it.
+  // Before anything is painted, so that a sheet never opens on what the last one showed.
+  useLayoutEffect(() => {
+    if (!open) {
+      shownFor.current = null;
+      setChanged(null);
+      setQuote(null);
+      setError(null);
+      setUnderstood(false);
+      return;
+    }
+    const before = shownFor.current;
+    if (before && before.key === key) return;
+    if (before) setChanged({ was: before.account });
+    quoteNow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, key]);
+
+  const signerOk = quote !== null && wallet.chainOk && same(wallet.account, quote.account);
+  const canBind = signerOk && understood && !sending;
   const bind = () => {
-    void actions.bindPayer({ confirmed: true });
-    onClose();
+    if (!quote || !canBind) return;
+    const shown = quote;
+    const confirmed: Confirmed<BindQuote> = { confirmed: true, quote: shown };
+    sendSheet(
+      () => actions.bindPayer(confirmed),
+      (code) => {
+        if (code !== "quote_stale") return;
+        setChanged({ was: shown.account });
+        quoteNow();
+      },
+    );
   };
 
   return (
@@ -255,6 +508,8 @@ export function BindDialog({ open, actions, onClose }: { open: boolean; actions:
             A wallet's payments count for a ledger only once the wallet itself has said, on chain, that it serves that ledger.
           </DialogHead>
           <div className="grid grid-cols-1 gap-5 overflow-y-auto px-5 py-6 sm:px-7">
+            <Refused refusal={refusal} />
+            {changed ? <WalletChanged wallet={wallet} was={changed.was} verb={quote ? "binds" : null} /> : null}
             {error ? (
               <div role="alert">
                 <Notice tone="bad" icon="alert">
@@ -271,6 +526,7 @@ export function BindDialog({ open, actions, onClose }: { open: boolean; actions:
                   </p>
                   <Lines lines={quote.lines} />
                 </div>
+                <SignsAs wallet={wallet} quoted={quote.account} />
                 <dl>
                   <Row k="Wallet">
                     <Hash value={checksum(quote.account)} label="the wallet" />
@@ -295,8 +551,199 @@ export function BindDialog({ open, actions, onClose }: { open: boolean; actions:
               <button type="button" className={SECONDARY} onClick={onClose}>
                 Cancel
               </button>
-              <button type="button" className={PRIMARY} disabled={!quote || !understood} onClick={bind} data-testid="bind-confirm">
-                Bind, permanently
+              <button type="button" className={PRIMARY} disabled={!canBind} onClick={bind} data-testid="bind-confirm">
+                {sending ? "Asking your wallet…" : "Bind, permanently"}
+              </button>
+            </div>
+          </footer>
+        </div>
+      ) : null}
+    </dialog>
+  );
+}
+
+/** Why "Anchor on QIE" is closed while no report is built. */
+export const NO_REPORT_YET = "Build the report first. Anchoring writes that report's hash, so there has to be one.";
+
+/** What an anchor sheet states: the workspace's own quote where it gives one, else what the page already holds. */
+interface AnchorSheet {
+  hash: string;
+  seq: number;
+  registry: string;
+  account: string | null;
+  lines: string[];
+  /** the workspace's quote, to hand back with the confirmation; null when the workspace gives none */
+  quote: object | null;
+}
+
+// `quoteAnchor` is read loosely: the sheet takes what a quote has and fills the rest from the page.
+type AnchorActions = Pick<WorkspaceActions, "anchor"> & { quoteAnchor?: () => Outcome<{ quote: object }> };
+
+const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+
+/**
+ * Anchor the built report: one transaction that writes its hash, at its position, on the registry.
+ * It is a real transaction on QIE mainnet and costs gas, so it gets a sheet like every other one:
+ * the hash, the position, the registry and how it is trusted, and the account that will sign.
+ */
+export function AnchorDialog({
+  open,
+  draft,
+  registry,
+  trust,
+  gate,
+  actions,
+  wallet,
+  running,
+  onClose,
+}: {
+  open: boolean;
+  /** the built report: there is nothing to anchor without one */
+  draft: ReportDraft | null;
+  registry: string | null;
+  trust: AnchorTrust;
+  /** may this wallet anchor now? Closed for anyone but the ledger's owner, and while a payer is unbound */
+  gate: Gate;
+  actions: AnchorActions;
+  wallet: SheetWallet;
+  running: boolean;
+  onClose(): void;
+}) {
+  const ref = useDialog(open, onClose);
+  const [sheet, setSheet] = useState<AnchorSheet | null>(null);
+  const [error, setError] = useState<{ plain: string; code: string } | null>(null);
+  const [changed, setChanged] = useState<{ was: string | null } | null>(null);
+  const [reread, setReread] = useState(false);
+  const shownFor = useRef<{ key: string; account: string | null } | null>(null);
+  const { sending, refusal, send: sendSheet } = useSheetSend(open, running, onClose);
+  const key = walletKey(wallet);
+
+  const quoteNow = () => {
+    setReread(false);
+    shownFor.current = { key, account: wallet.account };
+    if (!gate.ok) {
+      setSheet(null);
+      return setError({ plain: gate.plain, code: gate.code });
+    }
+    if (!draft || !registry) {
+      setSheet(null);
+      return setError({ plain: NO_REPORT_YET, code: "no_report" });
+    }
+    const own = [
+      `This writes the report's hash at position ${draft.seq} of this ledger on the registry, on QIE mainnet.`,
+      "It costs a little QIE for gas, and moves no QUSDC.",
+      "An anchor is permanent. A later report takes the next position, and this one stays.",
+    ];
+    const r = actions.quoteAnchor?.();
+    if (r && !r.ok) {
+      setSheet(null);
+      return setError({ plain: r.plain, code: r.code });
+    }
+    const q = (r?.quote ?? null) as Record<string, unknown> | null;
+    const lines = Array.isArray(q?.lines) && q.lines.every((l) => typeof l === "string") ? (q.lines as string[]) : own;
+    const account = text(q?.account) ?? text(q?.from) ?? wallet.account;
+    setSheet({
+      hash: text(q?.reportHash) ?? text(q?.hash) ?? draft.hash,
+      seq: typeof q?.seq === "number" ? q.seq : typeof q?.position === "number" ? q.position : draft.seq,
+      registry: text(q?.contract) ?? text(q?.registry) ?? text(q?.verifier) ?? registry,
+      account,
+      lines,
+      quote: q,
+    });
+    shownFor.current = { key, account };
+    setError(null);
+  };
+
+  // Quoted when it opens, again when the report under it changes, and again when the wallet does.
+  // Before anything is painted, so that a sheet never opens on what the last one showed.
+  useLayoutEffect(() => {
+    if (!open) {
+      shownFor.current = null;
+      setChanged(null);
+      setSheet(null);
+      setError(null);
+      setReread(false);
+      return;
+    }
+    const before = shownFor.current;
+    if (before && before.key !== key) setChanged({ was: before.account });
+    quoteNow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, key, draft?.hash, gate.ok ? "" : gate.code]);
+
+  const signerOk = sheet !== null && wallet.chainOk && wallet.account !== null && (sheet.account === null || same(wallet.account, sheet.account));
+  const canSend = signerOk && !sending && (!changed || reread);
+  const send = () => {
+    if (!sheet || !canSend) return;
+    const shown = sheet;
+    // An older workspace's anchor() takes nothing; a newer one takes the confirmation and the quote it gave.
+    const anchor = actions.anchor as (opts?: { confirmed: true; quote?: object }) => Promise<Outcome<object>>;
+    sendSheet(
+      () => anchor(shown.quote ? { confirmed: true, quote: shown.quote } : { confirmed: true }),
+      (code) => {
+        if (code !== "quote_stale") return;
+        setChanged({ was: shown.account });
+        quoteNow();
+      },
+    );
+  };
+
+  return (
+    <dialog ref={ref} className="window" aria-labelledby="anchor-title" style={{ "--window-w": "38rem" } as CSSProperties}>
+      {open ? (
+        <div data-testid="anchor-dialog" className="flex max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-2xl border border-line bg-panel">
+          <DialogHead kicker="Confirm the anchor" title="Anchor this report's hash" titleId="anchor-title" onClose={onClose}>
+            Only the hash goes on chain. Invoice ids, suppliers and amounts stay in the file.
+          </DialogHead>
+          <div className="grid grid-cols-1 gap-5 overflow-y-auto px-5 py-6 sm:px-7">
+            <Refused refusal={refusal} />
+            {changed ? <WalletChanged wallet={wallet} was={changed.was} verb={sheet ? "is signed by" : null} /> : null}
+            {error ? (
+              <div role="alert">
+                <Notice tone="bad" icon="alert">
+                  {error.plain} <CodePill>{error.code}</CodePill>
+                </Notice>
+              </div>
+            ) : null}
+            {sheet ? (
+              <>
+                <div data-testid="anchor-real" className="grid grid-cols-1 gap-3 rounded-xl border border-hint/55 bg-hint/[0.07] p-4">
+                  <p className="flex items-center gap-2 font-mono text-[10.5px] tracking-[0.14em] text-hint uppercase">
+                    <Icon name="alert" size={14} />
+                    A real transaction · QIE mainnet · costs gas
+                  </p>
+                  <Lines lines={sheet.lines} />
+                </div>
+                <SignsAs wallet={wallet} quoted={sheet.account} />
+                <dl>
+                  <Row k="Report hash">
+                    <Hash value={sheet.hash} label="the report hash" head={12} tail={8} />
+                  </Row>
+                  <Row k="Position">
+                    <span className="num text-[15px]">{sheet.seq}</span>
+                  </Row>
+                  <Row k="Registry">
+                    <Hash value={checksum(sheet.registry)} label="the ReportAnchor contract" />
+                    <TrustChip trust={trust} />
+                  </Row>
+                </dl>
+                {changed ? (
+                  <ReadAgain checked={reread} onChange={setReread} testid="anchor-reread">
+                    I have read it again: {wallet.account ? shortHex(checksum(wallet.account), 8, 6) : "this account"} signs the anchor.
+                  </ReadAgain>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+          <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-4 sm:px-7">
+            <p className="text-[12.5px] text-muted max-sm:hidden">Nothing has been sent yet.</p>
+            <div className="ml-auto flex gap-2">
+              <button type="button" className={SECONDARY} onClick={onClose}>
+                Cancel
+              </button>
+              <button type="button" className={PRIMARY} disabled={!canSend} onClick={send} data-testid="anchor-confirm">
+                <Icon name="chain" size={14} />
+                {sending ? "Asking your wallet…" : "Anchor the hash"}
               </button>
             </div>
           </footer>

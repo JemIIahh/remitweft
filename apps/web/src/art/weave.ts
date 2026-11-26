@@ -34,9 +34,13 @@ export interface Thread {
  *  hint    a marching dashed outline, and the weft broken inside it: it could fit, and that is not evidence
  *  lit     a darned patch in the evidence's dye (jade CHAIN, periwinkle SIGNER), filled as far as `fill`
  *  reject  a red cross: the rules refused this pairing
- *  displaced  a signer's patch struck out: hatched periwinkle inside a red edge. A chain reference won its place
+ *  displaced  a signer's patch struck out: hatched periwinkle inside a red edge, cut corner to corner. A chain
+ *             reference won its place
+ *  overcap    a signer's patch that runs over its cap: hatched periwinkle under a red line that runs past both
+ *             sides, and red above it. No reference is involved: it simply does not fit
+ * Hatched periwinkle is a signature that counts for nothing; the red says why.
  */
-export type CrossState = "plain" | "hint" | "lit" | "reject" | "displaced";
+export type CrossState = "plain" | "hint" | "lit" | "reject" | "displaced" | "overcap";
 
 export interface Crossing {
   warp: number;
@@ -267,7 +271,12 @@ export function drawWeave(model: WeaveModel, w: number, h: number, time: number,
         if (inPatch && state === "hint" && ((x >> 1) & 1) === 0) l = 0;
       }
 
-      if (inPatch && cross) {
+      // A signature over its cap: the cap is a line a third of the way down the patch, a little wider than it.
+      const capY = -Math.round(P * 0.3);
+      if (cross && state === "overcap" && Math.abs(dy - capY) < 1.4 && adx <= P + Math.round(P * 0.32)) {
+        l = 0.97;
+        ink = "red";
+      } else if (inPatch && cross) {
         const m = adx > ady ? adx : ady;
         const onRing = m > P - 1;
         if (state === "lit") {
@@ -308,6 +317,24 @@ export function drawWeave(model: WeaveModel, w: number, h: number, time: number,
             l = 0.5;
             ink = "peri";
           } else l *= 0.35;
+        } else if (state === "overcap") {
+          const hatch = (((Math.round(dx - dy) % 5) + 5) % 5) < 2;
+          if (dy < capY) {
+            // above the cap: what does not fit
+            if (onRing) {
+              l = ((x + y) & 1) === 0 ? 0.92 : 0;
+              ink = "red";
+            } else if (hatch) {
+              l = 0.8;
+              ink = "red";
+            } else l *= 0.3;
+          } else if (onRing) {
+            l = 0.6;
+            ink = "peri";
+          } else if (hatch) {
+            l = 0.5;
+            ink = "peri";
+          } else l *= 0.35;
         } else if (state === "reject") {
           const glow = cross.glow ?? 1;
           if (onRing) {
@@ -340,9 +367,10 @@ export function drawWeave(model: WeaveModel, w: number, h: number, time: number,
         const reach = P * 0.9;
         if (d < reach && d > 0) {
           const glow = cross.glow ?? 0;
-          const strength = state === "lit" ? 0.2 + 0.26 * glow : state === "reject" ? 0.14 + 0.3 * glow : state === "displaced" ? 0.16 : 0.1;
+          const strength = state === "lit" ? 0.2 + 0.26 * glow : state === "reject" ? 0.14 + 0.3 * glow : state === "displaced" || state === "overcap" ? 0.16 : 0.1;
           l = strength * (1 - d / reach);
-          ink = state === "lit" ? (cross.ink ?? "jade") : state === "hint" ? "amber" : "red";
+          // an over-cap patch glows red only above its cap: under it, it is still a signer's patch
+          ink = state === "lit" ? (cross.ink ?? "jade") : state === "hint" ? "amber" : state === "overcap" && dy > capY ? "peri" : "red";
         }
       }
 

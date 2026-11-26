@@ -3,7 +3,7 @@ import type { EventView, EvidenceLabel, InvoiceView, LedgerView } from "@remitwe
 import { formatQusdc, plural, shortHex } from "../../lib/format";
 import { CONFLICT_WORD, conflictOf, eventStatusInfo, invoiceEvidenceLabel, isDisplaced, type ConflictKind } from "../../lib/status";
 import { Meter } from "../board/LedgerBoard";
-import { Amount, CARD, DotChip, EvidenceChip, ICON_ROUND, Icon, LINK_CARD, MICRO, StatusChip } from "../ui";
+import { Amount, CARD, CONFLICT_ICON, DotChip, EvidenceChip, ICON_ROUND, Icon, LINK_CARD, MICRO, StatusChip } from "../ui";
 
 const SOURCE_TEXT: Record<InvoiceView["source"], string> = {
   sample: "Sample pain.001 file",
@@ -70,8 +70,12 @@ export function InvoiceCard({ inv, onOpen, action }: { inv: InvoiceView; onOpen(
 export function DisplacedChip({ count = 1, kind = "reference_displaced" }: { count?: number; kind?: ConflictKind }) {
   const word = CONFLICT_WORD[kind];
   return (
-    <span data-testid="displaced-chip" data-kind={kind} className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-bad/55 px-2 py-[5px] font-mono text-[10px] leading-none tracking-[0.12em] text-bad uppercase">
-      <Icon name="cross" size={11} />
+    <span
+      data-testid="displaced-chip"
+      data-kind={kind}
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-[5px] font-mono text-[10px] leading-none tracking-[0.12em] text-bad uppercase ${kind === "over_cap" ? "border-dashed border-bad/70" : "border-bad/55"}`}
+    >
+      <Icon name={CONFLICT_ICON[kind]} size={11} />
       {count > 1 ? `${count} ${word.toLowerCase()}` : word}
     </span>
   );

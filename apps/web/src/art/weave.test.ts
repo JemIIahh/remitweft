@@ -79,6 +79,42 @@ describe("drawWeave", () => {
     expect(inks(reject, "red")).toBeGreaterThan(30);
   });
 
+  it("draws the two signatures that count for nothing apart from each other, and from one that counts", () => {
+    const at = (state: "lit" | "displaced" | "overcap") => draw({ warps: [warp], wefts: [weft], crossings: [{ warp: 0, weft: 0, state, ink: "peri", fill: 1 }], patch: 8 });
+    const set = (ink: keyof typeof INKS) => new Set(INKS[ink]);
+    // how much of an ink lies above and below the crossing's middle, inside the patch's columns
+    const split = (pixels: Uint32Array, ink: keyof typeof INKS) => {
+      const dye = set(ink);
+      let above = 0;
+      let below = 0;
+      for (let y = 20; y < 44; y++) for (let x = 36; x < 60; x++) if (dye.has(pixels[y * W + x]!)) y < 32 ? (above += 1) : (below += 1);
+      return { above, below };
+    };
+    const counted = at("lit");
+    const displaced = at("displaced");
+    const over = at("overcap");
+    // a signature that counts has no red at all
+    expect(inks(counted, "red")).toBe(0);
+    // both of the others keep the signer's periwinkle, thinner than a patch that counts, and say why in red
+    for (const pixels of [displaced, over]) {
+      expect(inks(pixels, "red")).toBeGreaterThan(20);
+      expect(inks(pixels, "peri")).toBeGreaterThan(10);
+      expect(inks(pixels, "peri")).toBeLessThan(inks(counted, "peri"));
+      expect(inks(pixels, "jade")).toBe(0);
+    }
+    // displaced: struck corner to corner, so its red is spread evenly above and below
+    const d = split(displaced, "red");
+    expect(Math.abs(d.above - d.below)).toBeLessThan((d.above + d.below) * 0.25);
+    // over the cap: the red is the cap and what rises past it, so it sits in the upper part, and the cap runs wider than the patch
+    const o = split(over, "red");
+    expect(o.above).toBeGreaterThan(o.below * 4);
+    const capRow = 32 - Math.round(8 * 0.3);
+    const red = set("red");
+    expect(red.has(over[capRow * W + 48 + 10]!)).toBe(true);
+    expect(red.has(displaced[capRow * W + 48 + 10]!)).toBe(false);
+    expect(over).not.toEqual(displaced);
+  });
+
   it("dyes a weft only as far as it is told", () => {
     const pixels = draw({ warps: [], wefts: [{ ...weft, dye: { ink: "jade", to: 40 } }], crossings: [], patch: 6 });
     expect(inks(pixels, "jade")).toBeGreaterThan(40);

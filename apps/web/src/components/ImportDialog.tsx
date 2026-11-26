@@ -1,6 +1,6 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ImportResult } from "../engine";
-import { DialogHead, EvidenceChip, Icon, Notice, PRIMARY, SECONDARY, useDialog } from "./ui";
+import { CodePill, DialogHead, EvidenceChip, Icon, Notice, PRIMARY, SECONDARY, useDialog } from "./ui";
 
 /** Where an imported file came from: one the app made ("sample"), or anything the person supplied. */
 export type ImportSource = "sample" | "uploaded";
@@ -15,7 +15,17 @@ interface Props {
   extra?(run: (xml: string, label: string, source: ImportSource) => Promise<void>): ReactNode;
 }
 
-type Phase = { phase: "idle" } | { phase: "reading"; name: string } | { phase: "done"; name: string; text: string } | { phase: "error"; name: string | null; text: string };
+/** An invoice in the file that was not added, and why, under the engine's code for it. */
+interface Conflict {
+  code: string;
+  plain: string;
+}
+
+type Phase =
+  | { phase: "idle" }
+  | { phase: "reading"; name: string }
+  | { phase: "done"; name: string; text: string; conflicts: Conflict[] }
+  | { phase: "error"; name: string | null; text: string; code?: string };
 
 /**
  * Import a pain.001.001.09 file into the ledger on the page. What it adds is IMPORTED: what the
@@ -26,25 +36,25 @@ export function ImportDialog({ open, onClose, onImport, sampleXml, extra }: Prop
   const input = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
   const [state, setState] = useState<Phase>({ phase: "idle" });
+  // What an import did is said right under the drop area, and brought into view: the window scrolls.
+  const result = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (state.phase === "done" || state.phase === "error") result.current?.scrollIntoView({ block: "nearest" });
+  }, [state]);
 
   const run = async (xml: string, name: string, source: ImportSource = "uploaded") => {
     setState({ phase: "reading", name });
     const r = await onImport(xml, { source });
-    if (!r.ok) return setState({ phase: "error", name, text: r.error });
+    if (!r.ok) return setState({ phase: "error", name, text: r.error, ...(r.code ? { code: r.code } : {}) });
     const s = r.summary;
-    const conflicts = s?.conflicts ?? [];
+    // Each invoice that was left out, with its code. An engine that only names them gets the usual reason.
+    const conflicts: Conflict[] =
+      s?.conflictDetails ?? (s?.conflicts ?? []).map((c) => ({ code: "instruction_conflict", plain: c.includes(" ") ? c : `${c} is already here with different content, so it wasn't imported.` }));
     setState({
       phase: "done",
       name,
-      text: s
-        ? `${s.added} added, ${s.unchanged} already on the ledger (unchanged).${
-            conflicts.length === 0
-              ? " Importing the same file again changes nothing."
-              : conflicts.some((c) => c.includes(" "))
-                ? ` Not imported: ${conflicts.join(" ")}`
-                : ` Not imported: ${conflicts.join(", ")} ${conflicts.length === 1 ? "is" : "are"} already here with different content (instruction_conflict).`
-          }`
-        : "Imported.",
+      conflicts,
+      text: s ? `${s.added} added, ${s.unchanged} already on the ledger (unchanged).${conflicts.length === 0 ? " Importing the same file again changes nothing." : ""}` : "Imported.",
     });
   };
 
@@ -103,25 +113,41 @@ export function ImportDialog({ open, onClose, onImport, sampleXml, extra }: Prop
               />
             </div>
 
-            {extra?.(run)}
-
-            <div aria-live="polite" className="grid grid-cols-1 gap-3 empty:hidden">
+            <div ref={result} aria-live="polite" className="grid scroll-my-4 grid-cols-1 gap-3 empty:hidden">
               {state.phase === "reading" ? <span aria-label={`Reading ${state.name}`} className="skeleton block h-14" /> : null}
               {state.phase === "error" ? (
                 <div role="alert">
                   <Notice tone="bad" icon="alert">
                     <p className="font-medium">{state.name ? `Couldn't import ${state.name}` : "Couldn't import"}</p>
-                    <p className="mt-1 text-muted wrap-anywhere">{state.text}</p>
+                    <p className="mt-1 text-muted wrap-anywhere">
+                      {state.text} {state.code ? <CodePill>{state.code}</CodePill> : null}
+                    </p>
                   </Notice>
                 </div>
               ) : null}
               {state.phase === "done" ? (
-                <Notice tone="plain" icon="check">
-                  <p className="font-medium wrap-anywhere">{state.name}</p>
-                  <p className="mt-1 text-muted">{state.text}</p>
+                <Notice tone={state.conflicts.length > 0 ? "hint" : "plain"} icon={state.conflicts.length > 0 ? "alert" : "check"}>
+                  <div data-testid="import-result" data-conflicts={state.conflicts.length}>
+                    <p className="font-medium wrap-anywhere">{state.name}</p>
+                    <p className="mt-1 text-muted">{state.text}</p>
+                    {state.conflicts.length > 0 ? (
+                      <div className="mt-3 grid grid-cols-1 gap-2 border-t border-hint/25 pt-3">
+                        <p className="font-mono text-[10.5px] tracking-[0.14em] text-hint uppercase">Not imported</p>
+                        <ul className="grid grid-cols-1 gap-2">
+                          {state.conflicts.map((c, i) => (
+                            <li key={i} data-testid="import-conflict" data-code={c.code} className="text-[13.5px] leading-relaxed text-bone wrap-anywhere">
+                              {c.plain} <CodePill>{c.code}</CodePill>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                  </div>
                 </Notice>
               ) : null}
             </div>
+
+            {extra?.(run)}
           </div>
           <footer className="flex justify-end border-t border-line px-5 py-4 sm:px-7">
             <button type="button" className={SECONDARY} onClick={onClose}>

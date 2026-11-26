@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { EvidenceLabel, InvoiceStatus } from "@remitweft/core";
 import { explorerTx, formatQusdc, shortHex } from "../lib/format";
-import { LABEL_MEANING, invoiceStatusInfo, type Tone } from "../lib/status";
+import { LABEL_MEANING, invoiceStatusInfo, type ConflictKind, type Tone } from "../lib/status";
 
 // ---- Classes -----------------------------------------------------------------------------------
 
@@ -68,12 +68,14 @@ export const ICON_ROUND =
 export type IconName =
   | "check" | "cross" | "dash" | "copy" | "out" | "chain" | "pen" | "doc" | "plus" | "upload" | "download"
   | "wallet" | "alert" | "arrow" | "back" | "question" | "play" | "pause" | "menu" | "panel" | "route" | "board"
-  | "ledger" | "shield" | "book" | "layers" | "terminal" | "replay" | "sliders";
+  | "ledger" | "shield" | "book" | "layers" | "terminal" | "replay" | "sliders" | "over";
 
 const PATHS: Record<IconName, ReactNode> = {
   check: <path d="M3.2 8.6l3 3 6.6-7.2" />,
   cross: <path d="M4 4l8 8M12 4l-8 8" />,
   dash: <path d="M4.5 8h7" />,
+  // past a cap: an arrow that rises through a line
+  over: <path d="M2.6 8h10.8M8 13.4V2.8M5.2 5.4L8 2.6l2.8 2.8" />,
   copy: (
     <>
       <rect x="5.6" y="5.6" width="7.9" height="7.9" rx="1.6" />
@@ -172,6 +174,9 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
 };
+
+/** The mark for each reason a signature counts for nothing: struck out by a reference, or risen past a cap. */
+export const CONFLICT_ICON: Record<ConflictKind, IconName> = { reference_displaced: "cross", over_cap: "over", other: "cross" };
 
 export function Icon({ name, size = 16, className }: { name: IconName; size?: number; className?: string }) {
   return (

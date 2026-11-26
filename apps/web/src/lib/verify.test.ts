@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { BASIS, trustOfRun } from "../components/VerifyChecks";
 import { engine } from "../engine";
 import { CLI_COMMAND, CLI_FIXTURE_COMMAND, CLI_HINT, CLI_PUBLISHED, CLI_RUNNER, LIMITS, cliFilesHint } from "./copy";
 import { countChecks, limitLines, terminalLines, verdictOf } from "./verify";
@@ -89,5 +90,37 @@ describe("the command line the pages print", () => {
   it("says where the from-source command looks for the saved files", () => {
     expect(cliFilesHint(1)).toBe("Save the file into that folder, or give its path.");
     expect(cliFilesHint(2)).toBe("Save both files into that folder, or give their paths.");
+  });
+});
+
+describe("the registry a run trusted", () => {
+  const run = (basis: string) => ({ anchor: "0x00000000000000000000000000000000000000ee", basis, plain: `the verifier's sentence for ${basis}` });
+
+  it("has a name for each basis, and four kinds of trust that are never the same kind", () => {
+    expect(BASIS.pinned).toEqual({ kind: "pinned", word: "Pinned in this build" });
+    expect(BASIS.supplied).toEqual({ kind: "configured", word: "Configured for this deployment" });
+    expect(BASIS.configured).toEqual(BASIS.supplied);
+    expect(BASIS["user-supplied"]).toEqual({ kind: "user-supplied", word: "Supplied by you" });
+    expect(BASIS.none?.kind).toBe("none");
+    expect(BASIS["fixture-declared"]?.kind).toBe("fixture");
+    expect(new Set(["pinned", "supplied", "user-supplied", "none", "fixture-declared"].map((b) => BASIS[b]!.kind)).size).toBe(5);
+    expect(new Set(["pinned", "supplied", "user-supplied", "none", "fixture-declared"].map((b) => BASIS[b]!.word)).size).toBe(5);
+  });
+
+  it("uses the verifier's own sentence", () => {
+    expect(trustOfRun(run("pinned"))).toMatchObject({ kind: "pinned", plain: "the verifier's sentence for pinned" });
+    expect(trustOfRun(run("user-supplied"))).toMatchObject({ kind: "user-supplied", word: "Supplied by you", plain: "the verifier's sentence for user-supplied" });
+    expect(trustOfRun(run("something-new"))).toMatchObject({ kind: "none", word: "something-new" });
+  });
+
+  it("never shows a registry the person typed as configured for this deployment", () => {
+    // an older verifier calls every handed-over address "supplied": the ledger on the page knows it was typed
+    const shown = trustOfRun(run("supplied"), "user-supplied");
+    expect(shown).toMatchObject({ basis: "user-supplied", kind: "user-supplied", word: "Supplied by you" });
+    expect(shown.plain).toContain("supplied by you, not pinned or configured");
+    expect(shown.plain).toContain("0x00000000000000000000000000000000000000ee");
+    // and a configured ledger stays configured
+    expect(trustOfRun(run("supplied"), "configured")).toMatchObject({ kind: "configured", word: "Configured for this deployment" });
+    expect(trustOfRun(run("pinned"), "user-supplied").kind).toBe("pinned");
   });
 });

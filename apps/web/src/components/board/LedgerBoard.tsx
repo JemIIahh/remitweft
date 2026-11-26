@@ -3,7 +3,7 @@ import type { EventView, InvoiceView, LedgerView } from "@remitweft/core";
 import { formatQusdc, ratio, shortHex } from "../../lib/format";
 import { CONFLICT_WORD, cellState, conflictOf, eventStatusInfo, invoiceEvidenceLabel, isDisplaced } from "../../lib/status";
 import { useScrollCue } from "../../lib/useScrollCue";
-import { Amount, CodePill, EvidenceChip, ICON_BUTTON, Icon, Micro, StatusChip } from "../ui";
+import { Amount, CONFLICT_ICON, CodePill, EvidenceChip, ICON_BUTTON, Icon, Micro, StatusChip } from "../ui";
 import { WeaveCanvas, type WeaveBuilder } from "../WeaveCanvas";
 import { BOARD_PATCH, boardCells, boardModel, type BoardFlash, type BoardGeometry } from "./boardModel";
 
@@ -35,6 +35,9 @@ export function Meter({ chain, signer, whole, className = "" }: { chain: bigint 
     </span>
   );
 }
+
+/** The crossing's caption at phone width. */
+const CONFLICT_SHORT = { reference_displaced: "Displaced", over_cap: "Over cap", other: "Not counted" } as const;
 
 const sumBy = (inv: InvoiceView, label: "CHAIN" | "SIGNER") => inv.allocations.filter((a) => a.label === label && !isDisplaced(a)).reduce((s, a) => s + BigInt(a.amount), 0n);
 
@@ -244,8 +247,10 @@ export function LedgerBoard({ view, flash, rejection, onInvoice, onEvent, onPair
                         </span>
                       ) : cs.kind === "displaced" ? (
                         <span className="flex items-center gap-1.5 font-mono text-[10px] tracking-[0.1em] whitespace-nowrap text-bad uppercase">
-                          <Icon name="cross" size={12} />
-                          {CONFLICT_WORD[conflictOf(cs.displaced[0] ?? {}) ?? "other"]}
+                          <Icon name={CONFLICT_ICON[conflictOf(cs.displaced[0] ?? {}) ?? "other"]} size={12} />
+                          {/* a phone's columns are narrow: the caption must not run under its neighbour's */}
+                          <span className="max-sm:hidden">{CONFLICT_WORD[conflictOf(cs.displaced[0] ?? {}) ?? "other"]}</span>
+                          <span className="sm:hidden">{CONFLICT_SHORT[conflictOf(cs.displaced[0] ?? {}) ?? "other"]}</span>
                         </span>
                       ) : cs.kind === "allocated" ? (
                         <span className="flex items-center gap-2 whitespace-nowrap">
@@ -255,7 +260,7 @@ export function LedgerBoard({ view, flash, rejection, onInvoice, onEvent, onPair
                           <span className="num font-mono text-[11px] text-bone">{formatQusdc(cs.amount)}</span>
                           {cs.displaced.length > 0 ? (
                             <span className="flex items-center gap-1 font-mono text-[10px] tracking-[0.1em] text-bad uppercase">
-                              <Icon name="cross" size={11} />
+                              <Icon name={CONFLICT_ICON[conflictOf(cs.displaced[0] ?? {}) ?? "other"]} size={11} />
                               <span className="max-sm:hidden">{CONFLICT_WORD[conflictOf(cs.displaced[0] ?? {}) ?? "other"]}</span>
                             </span>
                           ) : null}

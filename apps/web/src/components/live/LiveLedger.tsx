@@ -15,7 +15,7 @@ import { StillWeave } from "../StillWeave";
 import { TrustChip } from "../TrustChip";
 import { CARD, CodePill, DotChip, EmptyState, FIELD, Hash, Icon, MICRO, Micro, Notice, PRIMARY, PRIMARY_SM, PageHead, SECONDARY_SM, SectionRule, Skeleton, type IconName } from "../ui";
 import { CliCard, VerifyChecks, type VerifyState } from "../VerifyChecks";
-import { BindDialog, PayDialog } from "./dialogs";
+import { AnchorDialog, BindDialog, NO_REPORT_YET, PayDialog, sheetWallet } from "./dialogs";
 import { BINDING_WORD, nextStep, type NextAction } from "./nextStep";
 import { OperationDock } from "./OperationDock";
 
@@ -452,6 +452,8 @@ function ReportPanel({ state, busy, onBuild, onAnchor, onDownload }: { state: Wo
     ) : undefined;
   // Anchoring waits on the same thing as building whenever nothing of its own is in the way: say it once.
   const sameReason = !gates.anchor.ok && !gates.buildReport.ok && gates.anchor.code === gates.buildReport.code && gates.anchor.plain === gates.buildReport.plain;
+  // An anchor writes a built report's hash: with no report built there is nothing to write, whatever else is open.
+  const anchorGate: Gate = !gates.anchor.ok ? gates.anchor : draft ? gates.anchor : { ok: false, code: "no_report", plain: NO_REPORT_YET };
   return (
     <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]" data-testid="report-panel">
       <div className={`${CARD} grid grid-cols-1 gap-5 p-5 sm:p-7`}>
@@ -505,8 +507,8 @@ function ReportPanel({ state, busy, onBuild, onAnchor, onDownload }: { state: Wo
           </p>
         ) : (
           <div className="border-t border-line pt-4">
-            <Gated gate={gates.anchor} reason={sameReason ? "For the same reason." : undefined}>
-              <button type="button" className={PRIMARY_SM} disabled={busy || !gates.anchor.ok} onClick={onAnchor} data-testid="anchor">
+            <Gated gate={anchorGate} reason={sameReason ? "For the same reason." : undefined}>
+              <button type="button" className={draft ? PRIMARY_SM : SECONDARY_SM} disabled={busy || !anchorGate.ok} onClick={onAnchor} data-testid="anchor">
                 <Icon name="chain" size={13} />
                 Anchor on QIE
               </button>
@@ -626,7 +628,7 @@ function DraftProblem({ draft, onReset }: { draft: WorkspaceState["draft"]; onRe
         <p className="max-w-3xl">{draft.problem}</p>
         {!draft.canReset ? null : sure ? (
           <div className="flex flex-wrap items-center gap-2.5">
-            <p className="text-[13.5px] text-bone">Remove it from this browser? Nothing on chain is affected.</p>
+            <p className="text-[13.5px] text-bone">Remove the saved draft from this browser? Nothing on chain is affected.</p>
             <button
               type="button"
               className={SECONDARY_SM}
@@ -644,7 +646,7 @@ function DraftProblem({ draft, onReset }: { draft: WorkspaceState["draft"]; onRe
           </div>
         ) : (
           <button type="button" className={SECONDARY_SM} data-testid="draft-reset" onClick={() => setSure(true)}>
-            Reset the saved draft
+            Reset this ledger
           </button>
         )}
       </div>
@@ -738,6 +740,7 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
   const [allocate, setAllocate] = useState<{ open: boolean; preset: AllocatePreset }>({ open: false, preset: {} });
   const [payFor, setPayFor] = useState<string | null>(null);
   const [bindOpen, setBindOpen] = useState(false);
+  const [anchorOpen, setAnchorOpen] = useState(false);
   const [said, setSaid] = useState<Said[]>([]);
   const saidN = useRef(0);
   const addInput = useRef<HTMLInputElement>(null);
@@ -760,6 +763,8 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
   const busy = state.operation !== null && state.operation.phase.phase !== "done" && state.operation.phase.phase !== "failed";
   const account = state.wallet.status === "connected" ? state.wallet.account : null;
   const walletReady = state.wallet.status === "connected" && state.wallet.chainOk;
+  // the account and network the wallet reports at this moment: every confirm sheet shows it, and quotes again when it changes
+  const signingWallet = useMemo(() => sheetWallet(state.wallet), [state.wallet]);
 
   // The top bar's "Import pain.001" imports into this ledger, and offers the sample form.
   const viewRef = useRef(view);
@@ -767,9 +772,9 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
   const importXml = useCallback(
     async (xml: string, opts?: { source?: "sample" | "uploaded" }): Promise<ImportResult> => {
       const r = await actions.importXml(xml, opts);
-      if (!r.ok) return { ok: false, error: r.plain };
+      if (!r.ok) return { ok: false, error: r.plain, code: r.code };
       const latest = viewRef.current;
-      return { ok: true, view: latest ?? { invoices: [], events: [], totals: { due: "0", allocated: "0", outstanding: "0", transferred: "0", unallocatedOnChain: "0" }, issues: [] }, summary: { added: r.summary.added, unchanged: r.summary.unchanged, conflicts: r.summary.conflicts.map((c) => c.plain) } };
+      return { ok: true, view: latest ?? { invoices: [], events: [], totals: { due: "0", allocated: "0", outstanding: "0", transferred: "0", unallocatedOnChain: "0" }, issues: [] }, summary: { added: r.summary.added, unchanged: r.summary.unchanged, conflicts: r.summary.conflicts.map((c) => c.plain), conflictDetails: r.summary.conflicts } };
     },
     [actions],
   );
@@ -823,7 +828,7 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
       case "build":
         return void actions.buildReport();
       case "anchor":
-        return void actions.anchor();
+        return setAnchorOpen(true);
       case "verify":
         return void actions.verify();
       case "download":
@@ -973,7 +978,7 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
 
           <section aria-labelledby="report-title" className="grid grid-cols-1 gap-5 pt-6">
             <SectionRule n={4} id="report-title" title="Report and anchor" aside={<span>only the hash goes on chain</span>} />
-            <ReportPanel state={state} busy={busy} onBuild={() => void actions.buildReport()} onAnchor={() => void actions.anchor()} onDownload={() => told(actions.downloadReport())} />
+            <ReportPanel state={state} busy={busy} onBuild={() => void actions.buildReport()} onAnchor={() => setAnchorOpen(true)} onDownload={() => told(actions.downloadReport())} />
           </section>
 
           <section aria-labelledby="live-verify-title" className="grid grid-cols-1 gap-5 pt-6">
@@ -996,6 +1001,7 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
                   idleText={gates.verify.ok ? "Not verified yet. Every transfer is read again from QIE, and the anchor from the registry." : gates.verify.plain}
                   onRun={gates.verify.ok && !busy ? () => void actions.verify() : undefined}
                   runLabel="Verify"
+                  ledgerTrust={ledger.anchorTrust}
                 />
               </div>
               <div className="grid grid-cols-1 gap-4">
@@ -1027,8 +1033,19 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
             onWithdraw={withdraw}
           />
           <AllocateDialog open={allocate.open} view={view} info={info} preset={allocate.preset} onClose={() => setAllocate({ open: false, preset: {} })} live={live} />
-          <PayDialog open={payInvoice !== null} invoice={payInvoice} gate={gates.pay} actions={actions} onClose={() => setPayFor(null)} />
-          <BindDialog open={bindOpen} actions={actions} onClose={() => setBindOpen(false)} />
+          <PayDialog open={payInvoice !== null} invoice={payInvoice} gate={gates.pay} actions={actions} wallet={signingWallet} running={busy} onClose={() => setPayFor(null)} />
+          <BindDialog open={bindOpen} actions={actions} wallet={signingWallet} running={busy} onClose={() => setBindOpen(false)} />
+          <AnchorDialog
+            open={anchorOpen}
+            draft={state.reportDraft}
+            registry={ledger.verifier}
+            trust={ledger.anchorTrust}
+            gate={gates.anchor}
+            actions={actions}
+            wallet={signingWallet}
+            running={busy}
+            onClose={() => setAnchorOpen(false)}
+          />
         </>
       ) : null}
 

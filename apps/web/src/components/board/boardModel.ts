@@ -7,7 +7,7 @@ import type { Ink } from "../../art/dither";
 import { easeOut } from "../../art/scenes";
 import type { Crossing, WeaveModel } from "../../art/weave";
 import { ratio } from "../../lib/format";
-import { cellState } from "../../lib/status";
+import { cellState, conflictOf } from "../../lib/status";
 
 /** Where the board's threads are, in CSS pixels from the board's top left. */
 export interface BoardGeometry {
@@ -43,7 +43,8 @@ export function boardCells(view: LedgerView, rejected: { invoiceKey: string; eve
     view.invoices.map((inv): BoardCell => {
       if (rejected && rejected.invoiceKey === inv.invoiceKey && rejected.eventKey === ev.eventKey) return { state: "reject" };
       const cs = cellState(inv, ev);
-      if (cs.kind === "displaced") return { state: "displaced" };
+      // A signature that counts for nothing: struck out by a reference, or drawn over its cap. The first one decides.
+      if (cs.kind === "displaced") return { state: conflictOf(cs.displaced[0] ?? {}) === "over_cap" ? "overcap" : "displaced" };
       if (cs.kind === "allocated") {
         // A signer's word is periwinkle even when the chain also vouches for part of the same crossing.
         return { state: "lit", ink: cs.labels.includes("SIGNER") ? "peri" : "jade", fill: Math.max(0.12, ratio(cs.amount, inv.amount)) };
@@ -75,8 +76,8 @@ export function boardModel(geometry: BoardGeometry, cell: number, view: LedgerVi
         crossings.push({ warp: col, weft: r, state: "reject", glow: fresh !== null ? Math.max(0.3, 1 - fresh / 1.4) : 0.3, top: "weft" });
       } else if (c.state === "hint") {
         crossings.push({ warp: col, weft: r, state: "hint", top: "weft" });
-      } else if (c.state === "displaced") {
-        crossings.push({ warp: col, weft: r, state: "displaced", top: "weft" });
+      } else if (c.state === "displaced" || c.state === "overcap") {
+        crossings.push({ warp: col, weft: r, state: c.state, top: "weft" });
       }
     }),
   );

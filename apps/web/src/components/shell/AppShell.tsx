@@ -5,6 +5,7 @@ import { ANCHOR_NOT_DEPLOYED, TRUST_MEANING, TRUST_WORD, trustedAnchor, type Tru
 import { checksum, shortHex } from "../../lib/format";
 import { ImportDialog } from "../ImportDialog";
 import { Wordmark } from "../Mark";
+import { TrustMark } from "../TrustChip";
 import { Icon, MICRO, PILL_SM, PRIMARY_SM, SECONDARY_SM } from "../ui";
 import { NAV_GROUPS, currentHref, type NavItem } from "./nav";
 import { ShellContext, type ImportHandler, type ImportOffer, type Shell, type ShellMode } from "./ShellContext";
@@ -106,7 +107,8 @@ function WalletPill({ shell }: { shell: Shell }) {
   );
 }
 
-const ANCHOR_DOT: Record<TrustedAnchorInfo["trust"], string> = { pinned: "bg-chain", configured: "bg-chain", "user-supplied": "bg-hint", none: "bg-dim" };
+/** Under the anchor's address: how it is trusted, in two words at most. With no registry, the address line says it all. */
+const ANCHOR_SHORT: Record<TrustedAnchorInfo["trust"], string | null> = { pinned: "Pinned", configured: "Configured", "user-supplied": "Supplied by you", none: null };
 
 /**
  * Pinned under the links: the facts every page stands on. They are constants, not live readings.
@@ -136,10 +138,16 @@ function Pinned({ anchor }: { anchor: TrustedAnchorInfo }) {
         ))}
         <div className="flex items-baseline justify-between gap-3 whitespace-nowrap" data-testid="pinned-anchor" data-trust={anchor.trust} title={`${TRUST_WORD[anchor.trust]}. ${TRUST_MEANING[anchor.trust]}`}>
           <dt className="text-[13px] text-muted">Anchor</dt>
-          <dd className="flex items-center gap-1.5 font-mono text-[11.5px] text-bone" translate="no">
-            <span aria-hidden="true" className={`size-1.5 rounded-full ${ANCHOR_DOT[anchor.trust]}`} />
-            <span className="sr-only">{TRUST_WORD[anchor.trust]}: </span>
-            {anchor.address ? shortHex(checksum(anchor.address), 4, 4) : ANCHOR_NOT_DEPLOYED}
+          <dd className="grid grid-cols-1 justify-items-end gap-1 font-mono text-[11.5px] text-bone">
+            <span className="flex items-center gap-1.5" translate="no">
+              <TrustMark kind={anchor.trust} className={anchor.trust === "none" ? "text-muted" : ""} />
+              {anchor.address ? shortHex(checksum(anchor.address), 4, 4) : ANCHOR_NOT_DEPLOYED}
+            </span>
+            {ANCHOR_SHORT[anchor.trust] ? (
+              <span className={`text-[9.5px] tracking-[0.14em] uppercase ${anchor.trust === "user-supplied" ? "text-hint" : "text-muted"}`}>{ANCHOR_SHORT[anchor.trust]}</span>
+            ) : (
+              <span className="sr-only">{TRUST_WORD[anchor.trust]}</span>
+            )}
           </dd>
         </div>
       </dl>

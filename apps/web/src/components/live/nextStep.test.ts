@@ -7,6 +7,7 @@ import { HEADLINE_ATTACKS, failedCodes } from "../../lib/verify";
 import type { Workspace, WorkspaceState } from "../../workspace/api";
 import { createWorkspace } from "../../workspace/controller";
 import { FakeQie } from "../../workspace/fake-qie";
+import { NO_REPORT_YET, sheetWallet, walletKey } from "./dialogs";
 import { bindingSummary, nextStep } from "./nextStep";
 import { transactionStep } from "./OperationDock";
 
@@ -192,6 +193,8 @@ describe("a displaced signature on the board", () => {
     expect(invoiceEvidenceLabel(inv([signed]))).toBe("IMPORTED");
     const view: LedgerView = { invoices: [inv([signed])], events: [ev], totals: { due: "0", allocated: "0", outstanding: "0", transferred: "0", unallocatedOnChain: "0" }, issues: [] };
     expect(boardCells(view, null)).toEqual([[{ state: "displaced" }]]);
+    // the board draws the two reasons differently: struck out by a reference, or risen past a cap
+    expect(boardCells({ ...view, invoices: [inv([over])] }, null)).toEqual([[{ state: "overcap" }]]);
   });
 });
 
@@ -212,5 +215,28 @@ describe("the headline attacks", () => {
     const check = (status: string, extra: object) => ({ id: "x", title: "t", status: status as "fail", plain: "", ...extra });
     expect(failedCodes({ checks: [check("pass", { code: "wrong_verifier" }), check("fail", { code: "a", codes: ["a", "payer_not_bound"] }), check("unknown", { code: "rpc_unavailable" })] })).toEqual(["a", "payer_not_bound", "rpc_unavailable"]);
     expect(Object.keys(HEADLINE_ATTACKS).sort()).toEqual(["payer_not_bound", "wrong_verifier"]);
+  });
+});
+
+describe("the wallet a confirm sheet shows", () => {
+  const A = "0xbFa1C2675CFE848c33464D76f8F715462eC85620" as Address;
+  const B = "0x8a2c50c08d5e69a37fe905f605563a409500faaa" as Address;
+  const connected = (account: Address, chainOk = true) => sheetWallet({ status: "connected", account, chainId: chainOk ? 1990 : 1, chainOk, providerName: "W", plain: null });
+
+  it("is the account and network the wallet reports, or nothing when it is not connected", () => {
+    expect(connected(A)).toEqual({ account: A, chainId: 1990, chainOk: true });
+    expect(sheetWallet({ status: "none", providerAvailable: true, providerName: null, plain: null })).toEqual({ account: null, chainId: null, chainOk: false });
+    expect(sheetWallet({ status: "connecting", providerName: null }).account).toBeNull();
+  });
+
+  it("has a key that changes when the account or the network changes, and not with the address's case", () => {
+    expect(walletKey(connected(A))).toBe(walletKey(connected(A.toLowerCase() as Address)));
+    expect(walletKey(connected(A))).not.toBe(walletKey(connected(B)));
+    expect(walletKey(connected(A))).not.toBe(walletKey(connected(A, false)));
+    expect(walletKey(connected(A))).not.toBe(walletKey(sheetWallet({ status: "none", providerAvailable: true, providerName: null, plain: null })));
+  });
+
+  it("anchoring has a sentence for the time before a report is built", () => {
+    expect(NO_REPORT_YET).toContain("Build the report first");
   });
 });
