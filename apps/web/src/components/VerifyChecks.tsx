@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { InvoiceStatus } from "@remitweft/core";
 import type { TamperKind, VerifyCheck, VerifyReport } from "../engine";
-import { TRUST_WORD, type TrustedAnchorInfo } from "../lib/anchor";
+import { TRUST_WORD } from "../lib/anchor";
 import { CLI_COMMAND, CLI_FIXTURE_COMMAND, CLI_HINT, cliFilesHint } from "../lib/copy";
 import { invoiceStatusInfo } from "../lib/status";
 import { VERDICT_WORD, checkStatus, countChecks, limitLines, verdictOf, type CheckStatus, type Verdict } from "../lib/verify";
@@ -139,35 +139,29 @@ export function Limits({ limits }: { limits: { proves: string | readonly string[
 }
 
 /**
- * The verifier's word for why it believed a registry, as the pages' kind of trust and its name.
- * "supplied" is the verifier being handed an address by whoever ran it: on this site, the one the
- * deployment was configured with. An address a person typed is "user-supplied", and says so.
+ * The verifier's `basis` for why it believed a registry, as the pages' kind of trust and its name.
+ * It is read only where a run gives no `source`: a recorded chain file's own registry, or none.
+ * ("supplied" is the older word for an address this site was configured with.)
  */
 export const BASIS: Record<string, { kind: TrustKind; word: string }> = {
   pinned: { kind: "pinned", word: TRUST_WORD.pinned },
   configured: { kind: "configured", word: TRUST_WORD.configured },
   supplied: { kind: "configured", word: TRUST_WORD.configured },
   "user-supplied": { kind: "user-supplied", word: TRUST_WORD["user-supplied"] },
-  "fixture-declared": { kind: "fixture", word: "Declared by the fixture's chain file" },
-  none: { kind: "none", word: "None trusted" },
+  "fixture-declared": { kind: "fixture", word: "Simulated registry (named by the chain file)" },
+  none: { kind: "none", word: TRUST_WORD.none },
 };
 
-type RunTrust = { anchor: string | null; basis: string; plain: string };
+type RunTrust = { anchor: string | null; source?: "pinned" | "configured" | "user-supplied" | null | undefined; basis: string; plain: string };
 
 /**
- * What the trust line says for a run. Where the ledger on the page was given its registry by the
- * person, the run is never shown as configured: an older verifier calls both "supplied", and the
- * page knows which it was.
+ * What the trust line says for a run. The verifier states where the registry's address came from
+ * (`source`), and its check sentences are written from the same fact, so the chip is drawn from it
+ * and the two cannot disagree. With no source, the run's `basis` says which of the two is left: a
+ * recorded chain file named the registry, or nothing was trusted.
  */
-export function trustOfRun(trust: RunTrust, ledgerTrust?: TrustedAnchorInfo["trust"]): { basis: string; kind: TrustKind; word: string; plain: string } {
-  if (ledgerTrust === "user-supplied" && (trust.basis === "supplied" || trust.basis === "configured")) {
-    return {
-      basis: "user-supplied",
-      kind: "user-supplied",
-      word: TRUST_WORD["user-supplied"],
-      plain: `The registry trusted here is ${trust.anchor ?? "an address"}. Its address was supplied by you, not pinned or configured: nothing vouches for it but you.`,
-    };
-  }
+export function trustOfRun(trust: RunTrust): { basis: string; kind: TrustKind; word: string; plain: string } {
+  if (trust.source) return { basis: trust.basis, kind: trust.source, word: TRUST_WORD[trust.source], plain: trust.plain };
   const known = BASIS[trust.basis];
   return { basis: trust.basis, kind: known?.kind ?? "none", word: known?.word ?? trust.basis, plain: trust.plain };
 }
@@ -176,10 +170,9 @@ export function trustOfRun(trust: RunTrust, ledgerTrust?: TrustedAnchorInfo["tru
  * Which ReportAnchor registry this run believed, and why, in the verifier's own sentence. It is
  * never the address a report names on its own say-so. Each kind of trust has its own mark and edge.
  */
-function TrustLine({ report, ledgerTrust }: { report: VerifyReport; ledgerTrust?: TrustedAnchorInfo["trust"] | undefined }) {
-  const raw = (report as VerifyReport & { trust?: RunTrust }).trust;
-  if (!raw) return null;
-  const trust = trustOfRun(raw, ledgerTrust);
+function TrustLine({ report }: { report: VerifyReport }) {
+  if (!report.trust) return null;
+  const trust = trustOfRun(report.trust);
   const edge =
     trust.kind === "none"
       ? "border-dashed border-hint/55 bg-hint/[0.06]"
@@ -235,7 +228,6 @@ export function VerifyChecks({
   runLabel = "Run verification",
   idleText = "Not run yet. Each check passes or fails with its exact reason.",
   note,
-  ledgerTrust,
 }: {
   state: VerifyState;
   fixture: boolean;
@@ -243,8 +235,6 @@ export function VerifyChecks({
   runLabel?: string;
   idleText?: string;
   note?: ReactNode;
-  /** how the ledger on the page came by its registry, where there is one: a typed address is never shown as configured */
-  ledgerTrust?: TrustedAnchorInfo["trust"] | undefined;
 }) {
   const report = state.phase === "done" ? state.report : null;
   const running = state.phase === "running";
@@ -321,7 +311,7 @@ export function VerifyChecks({
       {report ? (
         <>
           <VerdictHead report={report} />
-          <TrustLine report={report} ledgerTrust={ledgerTrust} />
+          <TrustLine report={report} />
           <RpcLine report={report} />
           <ol key={`${report.reportHash}-${report.tampered?.kind ?? "real"}`}>
             {report.checks.map((c, i) => (

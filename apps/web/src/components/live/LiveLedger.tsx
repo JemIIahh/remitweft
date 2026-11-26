@@ -15,9 +15,10 @@ import { StillWeave } from "../StillWeave";
 import { TrustChip } from "../TrustChip";
 import { CARD, CodePill, DotChip, EmptyState, FIELD, Hash, Icon, MICRO, Micro, Notice, PRIMARY, PRIMARY_SM, PageHead, SECONDARY_SM, SectionRule, Skeleton, type IconName } from "../ui";
 import { CliCard, VerifyChecks, type VerifyState } from "../VerifyChecks";
-import { AnchorDialog, BindDialog, NO_REPORT_YET, PayDialog, sheetWallet } from "./dialogs";
+import { AnchorDialog, BindDialog, PayDialog, sheetWallet } from "./dialogs";
 import { BINDING_WORD, nextStep, type NextAction } from "./nextStep";
 import { OperationDock } from "./OperationDock";
+import { CONFIRM_REGISTRY_ID, ConfirmRegistry, DraftNotes, SavedTransfers, registryUnconfirmed, stillOpen } from "./SavedState";
 
 // ---- Small parts -------------------------------------------------------------------------------
 
@@ -229,6 +230,8 @@ function CreateLedger({ state, onCreate }: { state: WorkspaceState; onCreate(set
 // ---- The one light card ------------------------------------------------------------------------
 
 const ACTION_ICON: Record<NextAction, IconName> = {
+  "confirm-registry": "question",
+  recheck: "replay",
   import: "upload",
   "read-bindings": "replay",
   bind: "chain",
@@ -452,8 +455,8 @@ function ReportPanel({ state, busy, onBuild, onAnchor, onDownload }: { state: Wo
     ) : undefined;
   // Anchoring waits on the same thing as building whenever nothing of its own is in the way: say it once.
   const sameReason = !gates.anchor.ok && !gates.buildReport.ok && gates.anchor.code === gates.buildReport.code && gates.anchor.plain === gates.buildReport.plain;
-  // An anchor writes a built report's hash: with no report built there is nothing to write, whatever else is open.
-  const anchorGate: Gate = !gates.anchor.ok ? gates.anchor : draft ? gates.anchor : { ok: false, code: "no_report", plain: NO_REPORT_YET };
+  // An anchor writes a built report's hash: the workspace keeps its gate closed (`not_built`) until there is one.
+  const anchorGate = gates.anchor;
   return (
     <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]" data-testid="report-panel">
       <div className={`${CARD} grid grid-cols-1 gap-5 p-5 sm:p-7`}>
@@ -548,6 +551,12 @@ function Details({ state, onSetAnchor, onReset }: { state: WorkspaceState; onSet
       <span key="r" className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {ledger.verifier ? <Hash value={checksum(ledger.verifier)} label="the ReportAnchor contract" /> : <span className="text-muted">Not set: anchoring is off</span>}
         <TrustChip trust={ledger.anchorTrust} />
+        {registryUnconfirmed(ledger) ? (
+          <span data-testid="registry-unconfirmed" className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-hint/70 px-2.5 py-[5px] font-mono text-[10.5px] leading-none tracking-[0.12em] text-hint uppercase">
+            <Icon name="question" size={11} />
+            Not confirmed
+          </span>
+        ) : null}
       </span>,
     ],
     ["QIE RPCs", <span key="q" data-testid="rpc-sources" className="text-[13.5px] leading-relaxed text-bone/90">{state.rpcSources.probed ? state.rpcSources.plain : "Not asked yet: nothing has been read from the chain."}</span>],
@@ -734,7 +743,9 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
   const { ledger, view, gates } = state;
   useShellMode(ledger ? "mainnet" : "none");
   // The sidebar names the registry this ledger is anchored to (which its owner may have supplied).
-  useShellAnchor(ledger ? ledger.verifier : state.trustedAnchor.address, ledger ? ledger.anchorTrust : state.trustedAnchor.trust);
+  const unconfirmed = registryUnconfirmed(ledger);
+  useShellAnchor(ledger ? ledger.verifier : state.trustedAnchor.address, ledger ? ledger.anchorTrust : state.trustedAnchor.trust, unconfirmed);
+  const savedTransfers = state.unverifiedTransfers ?? [];
 
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null);
   const [allocate, setAllocate] = useState<{ open: boolean; preset: AllocatePreset }>({ open: false, preset: {} });
@@ -765,6 +776,13 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
   const walletReady = state.wallet.status === "connected" && state.wallet.chainOk;
   // the account and network the wallet reports at this moment: every confirm sheet shows it, and quotes again when it changes
   const signingWallet = useMemo(() => sheetWallet(state.wallet), [state.wallet]);
+  // A sheet stays until the wallet has been asked: before that, a refusal (a quote gone stale) is the sheet's to say.
+  const phase = state.operation?.phase.phase ?? null;
+  const walletAsked = phase !== null && phase !== "working" && phase !== "failed";
+  // What a sheet has said, the operation panel does not say again.
+  const saidOnSheet = useCallback(() => actions.dismissOperation(), [actions]);
+  // After a stale quote the page may not know where the wallet is: connecting again reads it (and is asked for, never automatic).
+  const readWallet = useCallback(() => void actions.connect(), [actions]);
 
   // The top bar's "Import pain.001" imports into this ledger, and offers the sample form.
   const viewRef = useRef(view);
@@ -806,6 +824,14 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
 
   const act = (kind: NextAction) => {
     switch (kind) {
+      case "confirm-registry": {
+        // to the card that asks for the address, and into its field
+        const card = document.getElementById(CONFIRM_REGISTRY_ID);
+        card?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+        return card?.querySelector("input")?.focus({ preventScroll: true });
+      }
+      case "recheck":
+        return void actions.recheckSavedTransfers();
       case "import":
         return shell.openImport();
       case "read-bindings":
@@ -867,6 +893,7 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
           say("ok", "The saved draft was removed from this browser.");
         }}
       />
+      <DraftNotes notes={state.draft.notes} />
 
       {walletReady ? null : (
         <WalletGate
@@ -886,6 +913,7 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
 
       {ledger && view ? (
         <>
+          {unconfirmed && ledger.verifier ? <ConfirmRegistry address={ledger.verifier} onConfirm={(address) => actions.setAnchorAddress(address)} /> : null}
           {state.displaced.length > 0 ? (
             <div role="alert" id={DISPLACED_NOTICE_ID} tabIndex={-1} data-testid="displaced-notice" className="grid grid-cols-1 gap-3 rounded-2xl border border-bad/50 bg-bad/[0.06] p-5 outline-offset-4">
               <p className="flex items-center gap-2 font-mono text-[10.5px] tracking-[0.14em] text-bad uppercase">
@@ -971,7 +999,18 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
           </section>
 
           <section ref={transfers} aria-labelledby="live-transfers-title" className="grid scroll-mt-24 grid-cols-1 gap-5 pt-6">
-            <SectionRule n={3} id="live-transfers-title" title="Transfers" aside={<span className="num">{view.events.length} read from QIE</span>} />
+            <SectionRule
+              n={3}
+              id="live-transfers-title"
+              title="Transfers"
+              aside={
+                <span className="num">
+                  {view.events.length} read from QIE
+                  {savedTransfers.some(stillOpen) ? `, ${savedTransfers.filter(stillOpen).length} saved and not confirmed` : ""}
+                </span>
+              }
+            />
+            <SavedTransfers transfers={savedTransfers} busy={busy} onRecheck={() => void actions.recheckSavedTransfers()} />
             {view.events.length > 0 ? <TransferList view={view} onOpen={(k) => setDrawer({ kind: "event", eventKey: k })} /> : null}
             <AddTransfer gate={gates.addTransfer} busy={busy} onAdd={(hash) => actions.addTransfer(hash)} inputRef={addInput} />
           </section>
@@ -1001,7 +1040,6 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
                   idleText={gates.verify.ok ? "Not verified yet. Every transfer is read again from QIE, and the anchor from the registry." : gates.verify.plain}
                   onRun={gates.verify.ok && !busy ? () => void actions.verify() : undefined}
                   runLabel="Verify"
-                  ledgerTrust={ledger.anchorTrust}
                 />
               </div>
               <div className="grid grid-cols-1 gap-4">
@@ -1033,17 +1071,16 @@ export function LiveLedger({ workspace, banner }: { workspace: Workspace; banner
             onWithdraw={withdraw}
           />
           <AllocateDialog open={allocate.open} view={view} info={info} preset={allocate.preset} onClose={() => setAllocate({ open: false, preset: {} })} live={live} />
-          <PayDialog open={payInvoice !== null} invoice={payInvoice} gate={gates.pay} actions={actions} wallet={signingWallet} running={busy} onClose={() => setPayFor(null)} />
-          <BindDialog open={bindOpen} actions={actions} wallet={signingWallet} running={busy} onClose={() => setBindOpen(false)} />
+          <PayDialog open={payInvoice !== null} invoice={payInvoice} gate={gates.pay} actions={actions} wallet={signingWallet} walletAsked={walletAsked} onSaidHere={saidOnSheet} onReadWallet={readWallet} onClose={() => setPayFor(null)} />
+          <BindDialog open={bindOpen} actions={actions} wallet={signingWallet} walletAsked={walletAsked} onSaidHere={saidOnSheet} onReadWallet={readWallet} onClose={() => setBindOpen(false)} />
           <AnchorDialog
             open={anchorOpen}
-            draft={state.reportDraft}
-            registry={ledger.verifier}
+            reportHash={state.reportDraft?.hash ?? null}
             trust={ledger.anchorTrust}
-            gate={gates.anchor}
             actions={actions}
             wallet={signingWallet}
-            running={busy}
+            walletAsked={walletAsked}
+            onSaidHere={saidOnSheet} onReadWallet={readWallet}
             onClose={() => setAnchorOpen(false)}
           />
         </>

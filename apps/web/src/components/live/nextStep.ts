@@ -5,7 +5,7 @@ import { formatQusdc } from "../../lib/format";
 import { verdictOf } from "../../lib/verify";
 import type { Gate, PayerBinding, WorkspaceState } from "../../workspace/api";
 
-export type NextAction = "import" | "read-bindings" | "bind" | "pay" | "allocate" | "withdraw" | "build" | "anchor" | "verify" | "download";
+export type NextAction = "import" | "read-bindings" | "bind" | "pay" | "allocate" | "withdraw" | "build" | "anchor" | "verify" | "download" | "confirm-registry" | "recheck";
 
 export interface NextStep {
   id: string;
@@ -48,6 +48,20 @@ export function nextStep(state: WorkspaceState): NextStep {
   const { view, ledger, gates } = state;
   const account = state.wallet.status === "connected" ? state.wallet.account : null;
 
+  // A ledger put back from this browser's storage, with a registry nothing vouches for: before anything else,
+  // because until it is confirmed nothing is sent to it, signed for it or verified against it.
+  if (ledger && ledger.verifier && ledger.anchorConfirmed === false) {
+    return {
+      id: "confirm-registry",
+      head: "Confirm this ledger's registry.",
+      body: "It came back from this browser's storage with a typed-in address. Until you enter that address again, nothing is sent to it, signed for it or verified against it.",
+      code: "anchor_unconfirmed",
+      action: { kind: "confirm-registry", label: "Confirm it" },
+      gate: OPEN,
+      tone: "hint",
+    };
+  }
+
   if (state.displaced.length > 0) {
     const first = state.displaced[0];
     // why the first one stopped counting: a reference won its place, or it runs over a cap with no reference involved
@@ -60,6 +74,34 @@ export function nextStep(state: WorkspaceState): NextStep {
       action: { kind: "withdraw", label: "Withdraw it" },
       gate: OPEN,
       tone: "bad",
+    };
+  }
+
+  // Transfers the saved draft carried, not yet confirmed by the chain. While they are being read the totals are
+  // not the whole story, so nothing else is offered; where QIE could not be read, reading again is the thing to do.
+  // (One QIE does not know stays listed and counted for nothing: there is nothing to press about it.)
+  const saved = state.unverifiedTransfers ?? [];
+  const checking = saved.filter((t) => t.status === "checking").length;
+  const unreachable = saved.filter((t) => t.status === "unreachable").length;
+  if (checking > 0) {
+    return {
+      id: "saved-checking",
+      head: checking === 1 ? "Reading a saved transfer again." : `Reading ${checking} saved transfers again.`,
+      body: "They came back with this ledger's saved draft. A saved copy is not a chain fact: each counts only once QIE shows the very same transfer.",
+      action: null,
+      gate: OPEN,
+      tone: "plain",
+    };
+  }
+  if (unreachable > 0) {
+    return {
+      id: "saved-unreachable",
+      head: "QIE could not be read.",
+      body: `${unreachable === 1 ? "A saved transfer is" : `${unreachable} saved transfers are`} not counted yet, and a report cannot be built until ${unreachable === 1 ? "it has" : "they have"} been read from the chain again.`,
+      code: "transfers_unverified",
+      action: { kind: "recheck", label: unreachable === 1 ? "Read it again" : "Read them again" },
+      gate: OPEN,
+      tone: "hint",
     };
   }
 

@@ -94,33 +94,27 @@ describe("the command line the pages print", () => {
 });
 
 describe("the registry a run trusted", () => {
-  const run = (basis: string) => ({ anchor: "0x00000000000000000000000000000000000000ee", basis, plain: `the verifier's sentence for ${basis}` });
+  const run = (basis: string, source?: "pinned" | "configured" | "user-supplied" | null) => ({ anchor: "0x00000000000000000000000000000000000000ee", basis, plain: `the verifier's sentence for ${basis}`, ...(source !== undefined ? { source } : {}) });
 
-  it("has a name for each basis, and four kinds of trust that are never the same kind", () => {
-    expect(BASIS.pinned).toEqual({ kind: "pinned", word: "Pinned in this build" });
-    expect(BASIS.supplied).toEqual({ kind: "configured", word: "Configured for this deployment" });
-    expect(BASIS.configured).toEqual(BASIS.supplied);
-    expect(BASIS["user-supplied"]).toEqual({ kind: "user-supplied", word: "Supplied by you" });
-    expect(BASIS.none?.kind).toBe("none");
-    expect(BASIS["fixture-declared"]?.kind).toBe("fixture");
-    expect(new Set(["pinned", "supplied", "user-supplied", "none", "fixture-declared"].map((b) => BASIS[b]!.kind)).size).toBe(5);
-    expect(new Set(["pinned", "supplied", "user-supplied", "none", "fixture-declared"].map((b) => BASIS[b]!.word)).size).toBe(5);
+  it("is drawn from the verifier's own source, so the chip cannot disagree with its sentence", () => {
+    expect(trustOfRun(run("pinned", "pinned"))).toMatchObject({ kind: "pinned", word: "Pinned in this build", plain: "the verifier's sentence for pinned" });
+    expect(trustOfRun(run("supplied", "configured"))).toMatchObject({ kind: "configured", word: "Configured for this deployment" });
+    expect(trustOfRun(run("user-supplied", "user-supplied"))).toMatchObject({ kind: "user-supplied", word: "Supplied by you" });
+    // the source wins over a basis that says something else
+    expect(trustOfRun(run("supplied", "user-supplied"))).toMatchObject({ kind: "user-supplied", word: "Supplied by you" });
   });
 
-  it("uses the verifier's own sentence", () => {
-    expect(trustOfRun(run("pinned"))).toMatchObject({ kind: "pinned", plain: "the verifier's sentence for pinned" });
-    expect(trustOfRun(run("user-supplied"))).toMatchObject({ kind: "user-supplied", word: "Supplied by you", plain: "the verifier's sentence for user-supplied" });
+  it("with no source, is the fixture's own registry or none at all, by the run's basis", () => {
+    expect(trustOfRun(run("fixture-declared", null))).toMatchObject({ kind: "fixture", word: "Simulated registry (named by the chain file)" });
+    expect(trustOfRun(run("none", null))).toMatchObject({ kind: "none", word: "No trusted registry" });
+    expect(trustOfRun(run("none"))).toMatchObject({ kind: "none" });
     expect(trustOfRun(run("something-new"))).toMatchObject({ kind: "none", word: "something-new" });
   });
 
-  it("never shows a registry the person typed as configured for this deployment", () => {
-    // an older verifier calls every handed-over address "supplied": the ledger on the page knows it was typed
-    const shown = trustOfRun(run("supplied"), "user-supplied");
-    expect(shown).toMatchObject({ basis: "user-supplied", kind: "user-supplied", word: "Supplied by you" });
-    expect(shown.plain).toContain("supplied by you, not pinned or configured");
-    expect(shown.plain).toContain("0x00000000000000000000000000000000000000ee");
-    // and a configured ledger stays configured
-    expect(trustOfRun(run("supplied"), "configured")).toMatchObject({ kind: "configured", word: "Configured for this deployment" });
-    expect(trustOfRun(run("pinned"), "user-supplied").kind).toBe("pinned");
+  it("has a name and a kind of its own for every basis", () => {
+    const all = ["pinned", "supplied", "user-supplied", "none", "fixture-declared"];
+    expect(new Set(all.map((b) => BASIS[b]!.kind)).size).toBe(5);
+    expect(new Set(all.map((b) => BASIS[b]!.word)).size).toBe(5);
+    expect(BASIS.configured).toEqual(BASIS.supplied);
   });
 });

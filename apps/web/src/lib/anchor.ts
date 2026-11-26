@@ -20,7 +20,7 @@ export const TRUST_WORD: Record<TrustedAnchorInfo["trust"], string> = {
   pinned: "Pinned in this build",
   configured: "Configured for this deployment",
   "user-supplied": "Supplied by you",
-  none: "None configured",
+  none: "No trusted registry",
 };
 
 /** One sentence on what that trust means for a report. */

@@ -7,7 +7,7 @@ import { HEADLINE_ATTACKS, failedCodes } from "../../lib/verify";
 import type { Workspace, WorkspaceState } from "../../workspace/api";
 import { createWorkspace } from "../../workspace/controller";
 import { FakeQie } from "../../workspace/fake-qie";
-import { NO_REPORT_YET, sheetWallet, walletKey } from "./dialogs";
+import { sheetWallet, walletKey } from "./dialogs";
 import { bindingSummary, nextStep } from "./nextStep";
 import { transactionStep } from "./OperationDock";
 
@@ -15,15 +15,30 @@ const VERIFIER = "0x00000000000000000000000000000000000000ee" as Address;
 const SUPPLIER = "0x2f90c4d7a1e8b36f5d02c9a47be1038d6f5a2c71";
 const SAMPLE = { supplierName: "Kestrel Textiles Ltd", supplierWallet: SUPPLIER, lines: [{ id: "INV-2041", amount: "25" }, { id: "INV-2042", amount: "40.50" }] };
 
+/** A browser's storage, in memory: a draft saved by one workspace is there for the next one. */
+class MemStorage {
+  private m = new Map<string, string>();
+  getItem = (k: string) => this.m.get(k) ?? null;
+  setItem = (k: string, v: string) => void this.m.set(k, v);
+  removeItem = (k: string) => void this.m.delete(k);
+}
+
 /** The real workspace on the functional layer's fake wallet and chain: no network, no key, no funds. */
-function rig(o: { trusted?: boolean } = {}) {
-  const qie = new FakeQie();
+function rig(o: { trusted?: boolean; storage?: MemStorage; qie?: FakeQie } = {}) {
+  const qie = o.qie ?? new FakeQie();
   const trusted = o.trusted ?? true;
-  if (trusted) qie.deployAnchor(VERIFIER);
+  qie.deployAnchor(VERIFIER);
+  const net = { down: false };
   const c = createWorkspace({
     provider: () => qie.provider,
-    chain: { port: async () => qie.port(), rpc: () => ({ configured: 2, reachable: 1, blocked: ["evm-rpc.qie.digital"] }) },
-    storage: null,
+    chain: {
+      port: async () => {
+        if (net.down) throw new Error("QIE cannot be read in this test");
+        return qie.port();
+      },
+      rpc: () => ({ configured: 2, reachable: 1, blocked: ["evm-rpc.qie.digital"] }),
+    },
+    storage: o.storage ?? null,
     trustedAnchor: trusted ? { address: VERIFIER, trust: "configured" } : { address: null, trust: "none" },
     sleep: async () => {},
     wait: { intervalMs: 0, sleep: async () => {}, timeoutMs: 1000 },
@@ -31,10 +46,26 @@ function rig(o: { trusted?: boolean } = {}) {
     providerName: () => "Test wallet",
   });
   const ws = (): Workspace => c.getSnapshot();
-  return { qie, state: () => ws().state, actions: () => ws().actions };
+  return { qie, net, c, state: () => ws().state, actions: () => ws().actions };
 }
+type Rig = ReturnType<typeof rig>;
 
 const key = (state: WorkspaceState, id: string) => state.view!.invoices.find((i) => i.endToEndId === id)!.invoiceKey;
+
+// What the confirm sheets do: ask for the quote, show it, and hand that same quote back with the confirmation.
+const bindAsShown = async (r: Rig) => {
+  const q = r.actions().quoteBindPayer();
+  return q.ok ? r.actions().bindPayer({ confirmed: true, quote: q.quote }) : q;
+};
+const payAsShown = async (r: Rig, invoiceKey: string, opts: { withReference: boolean; amount?: string }) => {
+  const q = r.actions().quotePay(invoiceKey, opts);
+  if (!q.ok) return q;
+  return q.quote.withReference ? r.actions().payWithReference(invoiceKey, { confirmed: true, amount: q.quote.amount, quote: q.quote }) : r.actions().payPlain(invoiceKey, q.quote.amount, { confirmed: true, quote: q.quote });
+};
+const anchorAsShown = async (r: Rig) => {
+  const q = r.actions().quoteAnchor();
+  return q.ok ? r.actions().anchor({ confirmed: true, quote: q.quote }) : q;
+};
 
 describe("nextStep, on the real workspace", () => {
   it("walks a ledger from empty to verified, one step at a time", async () => {
@@ -51,16 +82,16 @@ describe("nextStep, on the real workspace", () => {
     expect(bind).toMatchObject({ id: "bind", action: { kind: "bind" }, tone: "hint" });
     expect(bind.body).toContain("permanently");
 
-    expect((await r.actions().bindPayer({ confirmed: true })).ok).toBe(true);
+    expect((await bindAsShown(r)).ok).toBe(true);
     r.actions().dismissOperation();
     expect(bindingSummary(r.state())).toBe("bound-here");
     expect(nextStep(r.state())).toMatchObject({ id: "pay", head: "65.50 owed. Nothing paid.", action: { kind: "pay" } });
 
-    expect((await r.actions().payWithReference(key(r.state(), "INV-2041"), { confirmed: true })).ok).toBe(true);
+    expect((await payAsShown(r, key(r.state(), "INV-2041"), { withReference: true })).ok).toBe(true);
     r.actions().dismissOperation();
     expect(nextStep(r.state())).toMatchObject({ id: "build", head: "25.00 settled. 40.50 still owed." });
 
-    expect((await r.actions().payPlain(key(r.state(), "INV-2042"), "40500000", { confirmed: true })).ok).toBe(true);
+    expect((await payAsShown(r, key(r.state(), "INV-2042"), { withReference: false, amount: "40500000" })).ok).toBe(true);
     r.actions().dismissOperation();
     const hint = nextStep(r.state());
     expect(hint).toMatchObject({ id: "allocate", head: "40.50 received. Which invoice?", tone: "hint" });
@@ -71,14 +102,63 @@ describe("nextStep, on the real workspace", () => {
     r.actions().dismissOperation();
     expect(nextStep(r.state())).toMatchObject({ id: "build", head: "65.50 settled by evidence.", tone: "ok" });
 
+    // anchoring writes a built report's hash: until one is built there is nothing to quote, and the gate says so
+    expect(r.state().gates.anchor).toMatchObject({ ok: false, code: "not_built" });
+    expect(r.actions().quoteAnchor()).toMatchObject({ ok: false, code: "not_built" });
+
     expect((await r.actions().buildReport()).ok).toBe(true);
     r.actions().dismissOperation();
     expect(nextStep(r.state())).toMatchObject({ id: "anchor", action: { kind: "anchor" } });
+    expect(r.state().gates.anchor.ok).toBe(true);
 
-    expect((await r.actions().anchor()).ok).toBe(true);
+    expect((await anchorAsShown(r)).ok).toBe(true);
     r.actions().dismissOperation();
     const end = nextStep(r.state());
     expect(end).toMatchObject({ id: "verified", head: "Verified, live.", tone: "ok" });
+  });
+
+  it("sends only what a sheet showed: no quote, or a wallet that changed since, sends nothing", async () => {
+    const r = rig();
+    const second = "0x8a2c50c08d5e69a37fe905f605563a409500faaa" as Address;
+    await r.actions().connect();
+    r.actions().createLedger({ payers: [r.qie.address, second] });
+    await r.actions().useSample(SAMPLE);
+    await r.actions().refreshPayerBindings();
+    r.actions().dismissOperation();
+
+    // a confirmation with no quote is not a confirmation of anything
+    expect(await r.actions().bindPayer({ confirmed: true })).toMatchObject({ ok: false, code: "quote_required" });
+    expect(r.qie.sent).toHaveLength(0);
+
+    // the sheet is quoted for the first account; the wallet moves to another one and tells nobody
+    const shown = r.actions().quoteBindPayer();
+    if (!shown.ok) throw new Error(shown.plain);
+    const first = shown.quote.account;
+    r.qie.switchAccount(second, { emit: false });
+    const stale = await r.actions().bindPayer({ confirmed: true, quote: shown.quote });
+    expect(stale).toMatchObject({ ok: false, code: "quote_stale" });
+    expect(r.qie.sent).toHaveLength(0);
+    // The workspace found out when it read the wallet, right before asking it: the operation never reached the wallet.
+    // That is the moment a sheet is still open, so the sheet says it and the page's panel is cleared.
+    expect(r.state().operation?.phase).toMatchObject({ phase: "failed", code: "quote_stale" });
+    r.actions().dismissOperation();
+    expect(r.state().operation).toBeNull();
+
+    // the sheet's answer is a fresh quote. Once the workspace has read the wallet again (a wallet event, or the person
+    // connecting again), the quote names the account that would sign now
+    await r.actions().connect();
+    expect(r.state().wallet).toMatchObject({ status: "connected", account: second });
+    const again = r.actions().quoteBindPayer();
+    if (!again.ok) throw new Error(again.plain);
+    expect(again.quote.account).toBe(second);
+    expect(again.quote.account).not.toBe(first);
+    expect((await r.actions().bindPayer({ confirmed: true, quote: again.quote })).ok).toBe(true);
+    expect(r.qie.sent).toHaveLength(1);
+    expect(r.qie.sent[0]!.from).toBe(second);
+    // and a quote works once
+    r.actions().dismissOperation();
+    expect(await r.actions().bindPayer({ confirmed: true, quote: again.quote })).toMatchObject({ ok: false });
+    expect(r.qie.sent).toHaveLength(1);
   });
 
   it("stops at a wallet that is bound to another ledger, and offers nothing to press", async () => {
@@ -169,6 +249,86 @@ describe("nextStep, on the real workspace", () => {
   });
 });
 
+describe("nextStep, for a ledger put back from this browser's storage", () => {
+  const PLAIN = ("0x" + "a1".repeat(32)) as Hex32;
+  const settle = () => new Promise((r) => setTimeout(r, 40));
+
+  /** A ledger saved with two transfers: one that every chain here has, and one only the first chain ever saw. */
+  async function saved(o: { trusted?: boolean; verifier?: string } = {}) {
+    const storage = new MemStorage();
+    const first = rig({ storage, ...(o.trusted !== undefined ? { trusted: o.trusted } : {}) });
+    first.qie.addTransfer({ txHash: PLAIN, from: first.qie.address, to: SUPPLIER as Address, value: 25_000_000n });
+    await first.actions().connect();
+    first.actions().createLedger(o.verifier ? { verifier: o.verifier } : {});
+    await first.actions().useSample(SAMPLE);
+    if (first.state().ledger?.verifier) {
+      first.qie.bind(first.state().ledger!.verifier!, first.qie.address, first.state().ledger!.ledgerId);
+      await first.actions().refreshPayerBindings();
+    }
+    expect((await first.actions().addTransfer(PLAIN)).ok).toBe(true);
+    expect((await payAsShown(first, key(first.state(), "INV-2042"), { withReference: true })).ok).toBe(true);
+    first.actions().dismissOperation();
+    expect(first.state().view!.events).toHaveLength(2);
+    return { storage, first };
+  }
+  /** The next page load: a new workspace on the same storage, and a chain that has only the first of the two. */
+  function reopened(storage: MemStorage, o: { trusted?: boolean } = {}) {
+    const qie = new FakeQie();
+    qie.addTransfer({ txHash: PLAIN, from: qie.address, to: SUPPLIER as Address, value: 25_000_000n });
+    return rig({ storage, qie, ...(o.trusted !== undefined ? { trusted: o.trusted } : {}) });
+  }
+
+  it("counts a saved transfer only once the chain shows it again, and never the one the chain does not know", async () => {
+    const { storage } = await saved();
+    const r = reopened(storage);
+    r.c.init();
+    await settle();
+    // the one the chain has is back on the ledger; the one it does not know is listed and counts for nothing
+    expect(r.state().view!.events.map((e) => e.txHash)).toEqual([PLAIN]);
+    expect((r.state().unverifiedTransfers ?? []).map((t) => t.status)).toEqual(["not_found"]);
+    const unpaid = r.state().view!.invoices.find((i) => i.endToEndId === "INV-2042")!;
+    expect(unpaid.status).not.toBe("settled");
+    expect(unpaid.allocations).toEqual([]);
+    expect(unpaid.allocated).toBe("0");
+    // nothing can be pressed about a transfer the chain does not know: the card goes on to what can be done
+    expect(nextStep(r.state()).id).not.toMatch(/^saved-/);
+  });
+
+  it("where the chain cannot be read, says so and offers to read again; then goes on", async () => {
+    const { storage } = await saved();
+    const r = reopened(storage);
+    r.net.down = true;
+    r.c.init();
+    await settle();
+    expect((r.state().unverifiedTransfers ?? []).map((t) => t.status)).toEqual(["unreachable", "unreachable"]);
+    expect(r.state().view!.events).toEqual([]);
+    const step = nextStep(r.state());
+    expect(step).toMatchObject({ id: "saved-unreachable", head: "QIE could not be read.", code: "transfers_unverified", action: { kind: "recheck", label: "Read them again" }, tone: "hint" });
+    expect(step.body).toContain("2 saved transfers are not counted yet");
+
+    r.net.down = false;
+    expect(await r.actions().recheckSavedTransfers()).toMatchObject({ ok: true, confirmed: 1, stillUnverified: 1 });
+    r.actions().dismissOperation();
+    expect(r.state().view!.events).toHaveLength(1);
+    expect(nextStep(r.state()).id).not.toMatch(/^saved-/);
+  });
+
+  it("puts an unconfirmed registry before everything else, until its address is entered again", async () => {
+    const typed = VERIFIER;
+    const { storage } = await saved({ trusted: false, verifier: typed });
+    const r = reopened(storage, { trusted: false });
+    r.c.init();
+    await settle();
+    expect(r.state().ledger).toMatchObject({ verifier: typed, anchorTrust: "user-supplied", anchorConfirmed: false });
+    expect(nextStep(r.state())).toMatchObject({ id: "confirm-registry", code: "anchor_unconfirmed", action: { kind: "confirm-registry" }, tone: "hint" });
+    expect(r.state().gates.bindPayer).toMatchObject({ ok: false });
+    // entering the saved address again is the confirmation (the page's card accepts nothing else)
+    expect(r.actions().setAnchorAddress(typed).ok).toBe(true);
+    expect(r.state().ledger).toMatchObject({ anchorConfirmed: true });
+    expect(nextStep(r.state()).id).not.toBe("confirm-registry");
+  });
+});
+
 describe("a displaced signature on the board", () => {
   const inv = (allocations: AllocationView[]): InvoiceView => ({ invoiceKey: ("0x" + "a".repeat(64)) as `0x${string}`, msgId: "M", endToEndId: "INV-A", creditorName: "K", creditorWallet: SUPPLIER as Address, uetr: ("0x" + "1".repeat(32)) as `0x${string}`, source: "sample", amount: "50000000", allocated: "50000000", remaining: "0", status: "settled", allocations, candidateEvents: [] });
   const ev: EventView = { eventKey: "1990:t:h:0", txHash: ("0x" + "b".repeat(64)) as `0x${string}`, logIndex: 0, blockNumber: 1, from: SUPPLIER as Address, to: SUPPLIER as Address, value: "50000000", allocated: "50000000", remaining: "0", status: "fully_allocated", candidateInvoices: [], ambiguous: false };
@@ -226,7 +386,11 @@ describe("the wallet a confirm sheet shows", () => {
   it("is the account and network the wallet reports, or nothing when it is not connected", () => {
     expect(connected(A)).toEqual({ account: A, chainId: 1990, chainOk: true });
     expect(sheetWallet({ status: "none", providerAvailable: true, providerName: null, plain: null })).toEqual({ account: null, chainId: null, chainOk: false });
-    expect(sheetWallet({ status: "connecting", providerName: null }).account).toBeNull();
+    // while the page is asking the wallet where it is, it knows nothing, and that is not a change of wallet
+    const reading = sheetWallet({ status: "connecting", providerName: null });
+    expect(reading).toMatchObject({ account: null, reading: true });
+    expect(walletKey(reading)).toBe("reading");
+    expect(walletKey(reading)).not.toBe(walletKey(sheetWallet({ status: "none", providerAvailable: true, providerName: null, plain: null })));
   });
 
   it("has a key that changes when the account or the network changes, and not with the address's case", () => {
@@ -234,9 +398,5 @@ describe("the wallet a confirm sheet shows", () => {
     expect(walletKey(connected(A))).not.toBe(walletKey(connected(B)));
     expect(walletKey(connected(A))).not.toBe(walletKey(connected(A, false)));
     expect(walletKey(connected(A))).not.toBe(walletKey(sheetWallet({ status: "none", providerAvailable: true, providerName: null, plain: null })));
-  });
-
-  it("anchoring has a sentence for the time before a report is built", () => {
-    expect(NO_REPORT_YET).toContain("Build the report first");
   });
 });

@@ -9,7 +9,7 @@ import { prefersReducedMotion } from "../components/WeaveCanvas";
 import { engine, type FixtureEntry, type VerifyReport } from "../engine";
 import { TRUST_MEANING, trustedAnchor } from "../lib/anchor";
 import { checksum, plural } from "../lib/format";
-import { MAX_REPORT_BYTES, classifyFile, parseReportFile, type ReportFacts } from "../lib/reportFile";
+import { MAX_REPORT_BYTES, classifyFile, parseReportFile, type ReportFacts, withoutBom } from "../lib/reportFile";
 import { HEADLINE_ATTACKS, failedCodes } from "../lib/verify";
 
 /** The two bundled reports that show the attacks the verifier exists to stop. They are set apart. */
@@ -117,7 +117,8 @@ export default function Verify() {
       setHeld(report);
       setSource({ kind: "file", name: report.name, facts: report.facts, chainName: chain?.name ?? null });
       show();
-      void verify(() => engine.verifyReportText(report.text, chain ? { chainFixtureText: chain.text } : {}));
+      // The report goes to the verifier as the file is (it reads a leading byte-order mark itself). The chain file is only data.
+      void verify(() => engine.verifyReportText(report.text, chain ? { chainFixtureText: withoutBom(chain.text) } : {}));
     },
     [held, verify],
   );

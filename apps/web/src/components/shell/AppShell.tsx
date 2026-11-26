@@ -8,7 +8,7 @@ import { Wordmark } from "../Mark";
 import { TrustMark } from "../TrustChip";
 import { Icon, MICRO, PILL_SM, PRIMARY_SM, SECONDARY_SM } from "../ui";
 import { NAV_GROUPS, currentHref, type NavItem } from "./nav";
-import { ShellContext, type ImportHandler, type ImportOffer, type Shell, type ShellMode } from "./ShellContext";
+import { ShellContext, type ImportHandler, type ImportOffer, type Shell, type ShellAnchor, type ShellMode } from "./ShellContext";
 import { setRail, sidebarStore } from "./sidebar";
 import { useWallet } from "./useWallet";
 import { WalletDialog } from "./WalletDialog";
@@ -115,7 +115,7 @@ const ANCHOR_SHORT: Record<TrustedAnchorInfo["trust"], string | null> = { pinned
  * The anchor is the registry this build trusts (or, on a live ledger, the one that ledger is
  * anchored to), with how it is trusted; until there is one it says "not deployed yet".
  */
-function Pinned({ anchor }: { anchor: TrustedAnchorInfo }) {
+function Pinned({ anchor }: { anchor: ShellAnchor }) {
   return (
     <div className={`grid grid-cols-1 shrink-0 gap-2.5 border-t border-line px-3 pt-4 ${FADE} lg:rail:pointer-events-none lg:rail:opacity-0`}>
       <p className={`${MICRO} flex items-center gap-2 whitespace-nowrap`}>
@@ -143,7 +143,9 @@ function Pinned({ anchor }: { anchor: TrustedAnchorInfo }) {
               <TrustMark kind={anchor.trust} className={anchor.trust === "none" ? "text-muted" : ""} />
               {anchor.address ? shortHex(checksum(anchor.address), 4, 4) : ANCHOR_NOT_DEPLOYED}
             </span>
-            {ANCHOR_SHORT[anchor.trust] ? (
+            {anchor.unconfirmed ? (
+              <span data-testid="pinned-unconfirmed" className="text-[9.5px] tracking-[0.14em] text-hint uppercase">Not confirmed</span>
+            ) : ANCHOR_SHORT[anchor.trust] ? (
               <span className={`text-[9.5px] tracking-[0.14em] uppercase ${anchor.trust === "user-supplied" ? "text-hint" : "text-muted"}`}>{ANCHOR_SHORT[anchor.trust]}</span>
             ) : (
               <span className="sr-only">{TRUST_WORD[anchor.trust]}</span>
@@ -176,7 +178,7 @@ export function AppShell() {
   const [mode, setMode] = useState<ShellMode>("none");
   const [importOpen, setImportOpen] = useState(false);
   const [walletOpen, setWalletOpen] = useState(false);
-  const [anchor, setAnchor] = useState<TrustedAnchorInfo | null>(null);
+  const [anchor, setAnchor] = useState<ShellAnchor | null>(null);
   const importHandler = useRef<ImportHandler | null>(null);
   const wantImport = useRef(false);
   const wallet = useWallet();

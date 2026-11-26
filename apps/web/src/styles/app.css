@@ -53,6 +53,10 @@
 
 /* The sidebar as a narrow rail of icons: `rail:` styles a part while <html data-sidebar="rail">. */
 @custom-variant rail (&:where([data-sidebar="rail"] *));
+/* How the ledger board is drawn: with room, compact, or as on a phone (set on the board, by its width and its columns). */
+@custom-variant roomy (&:where([data-density="roomy"] *));
+@custom-variant dense (&:where([data-density="compact"] *, [data-density="phone"] *));
+@custom-variant phone (&:where([data-density="phone"] *));
 
 @layer base {
   html {
@@ -361,6 +365,10 @@ input[type="range"].slider::-moz-range-thumb {
 /* A row that scrolls sideways fades at its right edge while there is more to come. */
 .scroll-cue[data-more="true"] {
   mask-image: linear-gradient(to right, black calc(100% - 2.5rem), transparent);
+}
+/* The ledger board: its far edge fades while more invoices lie past it. The count and the way there are a button above. */
+.board-scroll[data-more-right="true"] {
+  mask-image: linear-gradient(to right, black calc(100% - 2.75rem), transparent);
 }
 .no-scrollbar {
   scrollbar-width: none;

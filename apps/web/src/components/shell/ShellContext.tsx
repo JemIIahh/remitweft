@@ -14,6 +14,9 @@ export interface ImportOffer {
   extra?: () => ReactNode;
 }
 
+/** The registry a page's ledger uses. `unconfirmed`: it came back from this browser's storage and the person has not entered it again. */
+export type ShellAnchor = TrustedAnchorInfo & { unconfirmed?: boolean };
+
 export interface Shell {
   mode: ShellMode;
   setMode(mode: ShellMode): void;
@@ -26,7 +29,7 @@ export interface Shell {
    * The registry the page's ledger is anchored to, when the page has one of its own (a live
    * ledger may carry an address its owner supplied). Null: the one this build trusts.
    */
-  setAnchor(anchor: TrustedAnchorInfo | null): void;
+  setAnchor(anchor: ShellAnchor | null): void;
 }
 
 export const ShellContext = createContext<Shell | null>(null);
@@ -47,12 +50,12 @@ export function useShellMode(mode: ShellMode): void {
 }
 
 /** Says which registry the page's ledger is anchored to, for the sidebar's pinned facts, while the page is shown. */
-export function useShellAnchor(address: string | null, trust: TrustedAnchorInfo["trust"]): void {
+export function useShellAnchor(address: string | null, trust: TrustedAnchorInfo["trust"], unconfirmed = false): void {
   const { setAnchor } = useShell();
   useEffect(() => {
-    setAnchor({ address: address as TrustedAnchorInfo["address"], trust });
+    setAnchor({ address: address as TrustedAnchorInfo["address"], trust, unconfirmed });
     return () => setAnchor(null);
-  }, [address, trust, setAnchor]);
+  }, [address, trust, unconfirmed, setAnchor]);
 }
 
 /** Gives the top bar's "Import pain.001" this page's ledger to import into (and a sample to offer), while the page is shown. */

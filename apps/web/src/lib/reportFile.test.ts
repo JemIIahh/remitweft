@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { engine } from "../engine";
 import { ANCHOR_NOT_DEPLOYED, TRUST_MEANING, TRUST_WORD, anchorAddress, trustedAnchor } from "./anchor";
-import { chainFileOf, classifyFile, pairSavedNote, parseReportFile } from "./reportFile";
+import { chainFileOf, classifyFile, pairSavedNote, parseReportFile, withoutBom } from "./reportFile";
 
 describe("parseReportFile", () => {
   it("reads the report the app downloads", async () => {
@@ -91,5 +91,29 @@ describe("a fixture ledger's pair of files", () => {
     expect(pairSavedNote("report.json", { saved: false, stale: false })).toBe("Saved report.json. Save chain.json too: the command reads both.");
     expect(pairSavedNote("chain.json", { saved: true, stale: false })).toBe("Saved chain.json. With report.json, that is the pair the command reads.");
     expect(pairSavedNote("chain.json", { saved: true, stale: true })).toBe("Saved chain.json. The ledger changed since report.json was saved: save that again, so the two match.");
+  });
+});
+
+describe("a file that begins with a byte-order mark", () => {
+  const BOM = String.fromCharCode(0xfeff);
+
+  it("is read as what it is: the mark is not a reason to call it not JSON", async () => {
+    const session = await engine.open("S6");
+    const report = `${BOM}${JSON.stringify(session.report())}`;
+    const chain = `${BOM}${chainFileOf(session)}`;
+    expect(report.charCodeAt(0)).toBe(0xfeff);
+    const parsed = parseReportFile(report);
+    expect(parsed.ok).toBe(true);
+    expect(classifyFile("anything.json", report)).toBe("report");
+    expect(classifyFile("anything.json", chain)).toBe("chain");
+    expect(withoutBom(report).startsWith("{")).toBe(true);
+    expect(withoutBom("{}")).toBe("{}");
+    // the verifier reads the report's text as it is, mark and all; the chain file is only data, so the page hands it over without its mark
+    expect((await engine.verifyReportText(report, { chainFixtureText: withoutBom(chain) })).verdict).toBe("valid");
+  });
+
+  it("is still refused when what follows the mark is not JSON", () => {
+    expect(parseReportFile(`${BOM}not json`)).toMatchObject({ ok: false });
+    expect(classifyFile("x.json", `${BOM}[]`)).toBe("other");
   });
 });

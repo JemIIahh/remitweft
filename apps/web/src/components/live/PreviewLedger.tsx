@@ -5,19 +5,26 @@
 //
 //   /app/ledger?preview=fake            a wallet that connects, a configured registry, an unbound payer
 //     &anchor=none                      no registry is trusted (a manual address may be supplied)
+//     &trust=pinned                     this "build" claims the registry is pinned. It is not the address compiled
+//                                       into the core package, so the verifier refuses the claim: the way to
+//                                       see `trust_source_refused`
 //     &wallet=none                      no wallet in the browser
 //     &net=wrong                        the wallet is on another network
 //     &bound=here | elsewhere           the paying wallet is already bound to this ledger / to another
 //     &decline=connect | send | sign    the next wallet prompt of that kind is declined
 //     &slow=700                         milliseconds between polls, so that the phases can be seen
-//     &trust=pinned                     the registry is pinned in the build, not merely configured
 //     &draft=broken                     a saved draft that cannot be opened is waiting in this browser
+//     &store=session                    the draft is kept in this tab's sessionStorage (never the app's own
+//                                       localStorage), so a reload restores it: the saved transfers are read
+//                                       again from the fake chain, which is new on every load. A transfer
+//                                       this page paid is unknown to the new chain (not_found); the two that
+//                                       are always on it (PREVIEW_PLAIN_TX, PREVIEW_REFERENCED_TX) are found
+//       &chain=down                     ... and the chain cannot be read (unreachable)
+//       &chain=slow                     ... and each read takes four seconds (checking)
+//       &chain=differs                  ... and PREVIEW_PLAIN_TX is now a 26.00 transfer (differs: discarded)
 //     &malformed=1                      once a ledger has invoices, one of them reaches the page with an
 //                                       amount that is not a number, as a damaged stored record would: the
 //                                       page cannot be drawn, and the boundary around it says so
-//     &stale=1                          the first bind, payment or anchor confirmed on a sheet is refused with
-//                                       `quote_stale`. SYNTHETIC, and to be removed: it stands in for the
-//                                       workspace's own refusal until that is on main.
 //     &displaced=cap                    once one allocation is signed, draws a second signature on the same
 //                                       transfer, to another invoice, that runs over the transfer's cap.
 //                                       SYNTHETIC, and the only synthetic state here: the workspace refuses to
@@ -25,9 +32,10 @@
 //                                       to one. The real one keeps counting; the drawn one counts for nothing,
 //                                       closes the report gates, and can be "withdrawn" (from the drawing).
 //
-// The banner's two buttons switch the fake wallet to its second account (PREVIEW_SECOND_WALLET) and
-// back, or to another network and back, and tell the page as a real wallet does (accountsChanged,
-// chainChanged). That is how a confirm sheet is seen re-quoting under an open wallet change. List
+// The banner's buttons move the fake wallet to its second account (PREVIEW_SECOND_WALLET) and back,
+// or to another network and back. "Switch" tells the page, as a wallet does (accountsChanged,
+// chainChanged): an open confirm sheet quotes again. "Quietly" tells nobody: the page finds out only
+// when the workspace reads the wallet right before asking it, and refuses with `quote_stale`. List
 // the second account among the paying wallets when creating the ledger to see it bind or pay.
 //
 // A signature displaced by a chain reference is reached for real, with no parameter:
@@ -42,7 +50,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import type { Address, AllocationView, Hex16, Hex32 } from "@remitweft/core";
 import { displacedPlain } from "../../engine/messages";
 import { formatQusdc, shortHex } from "../../lib/format";
-import type { DisplacedAllocation, Gate, Outcome, Workspace } from "../../workspace/api";
+import type { DisplacedAllocation, Gate, Workspace } from "../../workspace/api";
 import { accounts } from "@remitweft/core/testkit";
 import { createWorkspace, type WorkspaceController } from "../../workspace/controller";
 import { FakeQie } from "../../workspace/fake-qie";
@@ -68,35 +76,44 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /** What the banner can do to the fake wallet while the page is open. */
 interface WalletControls {
-  switchAccount(): void;
-  switchNetwork(): void;
+  /** to the second account and back; quietly = without the wallet telling the page */
+  switchAccount(quietly?: boolean): void;
+  /** to another network and back */
+  switchNetwork(quietly?: boolean): void;
+}
+
+/** This tab's own storage, when it can be had: a preview's saved draft never goes near the app's localStorage. */
+function sessionStore() {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
 }
 
 function build(params: URLSearchParams): { controller: WorkspaceController; controls: WalletControls } {
   const qie = new FakeQie();
+  const first = qie.address;
   const slow = Number(params.get("slow") ?? 650);
   const trusted = params.get("anchor") !== "none";
+  const chain = params.get("chain");
   // The contract is on the fake chain whatever this "build" trusts: with &anchor=none its address can be typed in.
   qie.deployAnchor(VERIFIER);
   if (params.get("net") === "wrong") qie.chainIdHex = "0x1";
-  if (params.get("bound") === "elsewhere") qie.bind(VERIFIER, qie.address, OTHER_LEDGER);
+  if (params.get("bound") === "elsewhere") qie.bind(VERIFIER, first, OTHER_LEDGER);
   const decline = params.get("decline");
   if (decline === "connect" || decline === "send" || decline === "sign") qie.decline = decline;
-  qie.addTransfer({ txHash: PREVIEW_PLAIN_TX, from: qie.address, to: PREVIEW_SUPPLIER, value: 25_000_000n });
-  qie.addTransfer({ txHash: PREVIEW_REFERENCED_TX, from: qie.address, to: PREVIEW_SUPPLIER, value: 25_000_000n, uetr: `0x${PREVIEW_REFERENCED_UETR.replace(/-/g, "")}` as Hex16 });
+  // "&chain=differs": the chain now holds another transfer where the saved one was
+  qie.addTransfer({ txHash: PREVIEW_PLAIN_TX, from: first, to: PREVIEW_SUPPLIER, value: chain === "differs" ? 26_000_000n : 25_000_000n });
+  qie.addTransfer({ txHash: PREVIEW_REFERENCED_TX, from: first, to: PREVIEW_SUPPLIER, value: 25_000_000n, uetr: `0x${PREVIEW_REFERENCED_UETR.replace(/-/g, "")}` as Hex16 });
 
-  // The wallet can be switched to a second account, or to another network, under the open page.
-  let second = false;
-  const listeners = new Map<string, Set<(payload: unknown) => void>>();
-  const emit = (event: string, payload: unknown) => listeners.get(event)?.forEach((fn) => fn(payload));
+  // The fake wallet moves between its two accounts, or to another network, under the open page.
   const controls: WalletControls = {
-    switchAccount() {
-      second = !second;
-      emit("accountsChanged", [second ? PREVIEW_SECOND_WALLET : qie.address]);
+    switchAccount(quietly = false) {
+      qie.switchAccount(qie.address === first ? PREVIEW_SECOND_WALLET : first, { emit: !quietly });
     },
-    switchNetwork() {
-      qie.chainIdHex = qie.chainIdHex === "0x7c6" ? "0x1" : "0x7c6";
-      emit("chainChanged", qie.chainIdHex);
+    switchNetwork(quietly = false) {
+      qie.switchChain(qie.chainIdHex === "0x7c6" ? "0x1" : "0x7c6", { emit: !quietly });
     },
   };
 
@@ -105,24 +122,24 @@ function build(params: URLSearchParams): { controller: WorkspaceController; cont
     request: async (args) => {
       if (args.method === "eth_sendTransaction" || args.method === "eth_requestAccounts" || args.method === "eth_signTypedData_v4") await sleep(slow);
       if (args.method === "eth_sendTransaction") qie.hideForPolls = 2;
-      const answer = await qie.provider.request(args);
-      const accountsAsked = args.method === "eth_accounts" || args.method === "eth_requestAccounts";
-      return second && accountsAsked && Array.isArray(answer) && answer.length > 0 ? [PREVIEW_SECOND_WALLET] : answer;
+      return qie.provider.request(args);
     },
-    on: (event: string, fn: (payload: unknown) => void) => {
-      if (!listeners.has(event)) listeners.set(event, new Set());
-      listeners.get(event)?.add(fn);
-    },
-    removeListener: (event: string, fn: (payload: unknown) => void) => {
-      listeners.get(event)?.delete(fn);
-    },
+    on: (event, handler) => qie.provider.on?.(event, handler),
+    removeListener: (event, handler) => qie.provider.removeListener?.(event, handler),
   };
 
   const controller = createWorkspace({
     provider: () => (params.get("wallet") === "none" ? null : provider),
-    chain: { port: async () => qie.port(), rpc: () => ({ configured: 2, reachable: 1, blocked: ["evm-rpc.qie.digital"] }) },
-    // "&draft=broken": something was saved here and it cannot be read. Removing it empties the slot.
-    storage: params.get("draft") === "broken" ? brokenDraft() : null,
+    chain: {
+      port: async () => {
+        if (chain === "down") throw new Error("the preview's chain cannot be read");
+        if (chain === "slow") await sleep(4000);
+        return qie.port();
+      },
+      rpc: () => ({ configured: 2, reachable: 1, blocked: ["evm-rpc.qie.digital"] }),
+    },
+    // "&draft=broken": something was saved here and it cannot be read. "&store=session": a draft that survives a reload.
+    storage: params.get("draft") === "broken" ? brokenDraft() : params.get("store") === "session" ? sessionStore() : null,
     trustedAnchor: trusted ? { address: VERIFIER, trust: params.get("trust") === "pinned" ? "pinned" : "configured" } : { address: null, trust: "none" },
     sleep,
     wait: { intervalMs: slow, sleep, timeoutMs: 60_000 },
@@ -136,7 +153,7 @@ function build(params: URLSearchParams): { controller: WorkspaceController; cont
       const ledger = controller.getSnapshot().state.ledger;
       if (!ledger?.verifier) return;
       stop();
-      qie.bind(ledger.verifier, qie.address, ledger.ledgerId);
+      qie.bind(ledger.verifier, first, ledger.ledgerId);
     });
   }
   return { controller, controls };
@@ -197,21 +214,20 @@ function withOverCap(workspace: Workspace, onWithdraw: () => void): Workspace {
 export default function PreviewLedger({ query }: { query: string }) {
   const { controller, controls } = useMemo(() => build(new URLSearchParams(query)), [query]);
   const workspace = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
-  useEffect(() => controller.init(), [controller]);
+  // Started once per controller and never stopped. React's development double mount would otherwise run init,
+  // cleanup, init back to back, and two restores that overlap lose a saved transfer the chain confirms (reported
+  // to the workspace's owners). The preview must show what a single restore does.
+  const started = useRef<WorkspaceController | null>(null);
+  useEffect(() => {
+    if (started.current === controller) return;
+    started.current = controller;
+    controller.init();
+  }, [controller]);
   const [capWithdrawn, setCapWithdrawn] = useState(false);
-  const staleLeft = useRef(new URLSearchParams(query).get("stale") === "1" ? 1 : 0);
-  const shown = useMemo(() => {
-    const drawn = new URLSearchParams(query).get("displaced") === "cap" && !capWithdrawn ? withOverCap(workspace, () => setCapWithdrawn(true)) : workspace;
-    if (staleLeft.current === 0) return drawn;
-    // "&stale=1": the first confirmed transaction is refused as the workspace will refuse a stale quote
-    const once = <A extends unknown[], R extends object>(real: (...a: A) => Promise<Outcome<R>>) => (...a: A): Promise<Outcome<R>> => {
-      if (staleLeft.current === 0) return real(...a);
-      staleLeft.current -= 1;
-      return Promise.resolve({ ok: false, code: "quote_stale", plain: "Your wallet's account or network changed after this was shown, so what you confirmed is no longer what would be signed.", retryable: true });
-    };
-    const a = drawn.actions;
-    return { state: drawn.state, actions: { ...a, bindPayer: once(a.bindPayer), payWithReference: once(a.payWithReference), payPlain: once(a.payPlain), anchor: once(a.anchor) } };
-  }, [query, workspace, capWithdrawn]);
+  const shown = useMemo(
+    () => (new URLSearchParams(query).get("displaced") === "cap" && !capWithdrawn ? withOverCap(workspace, () => setCapWithdrawn(true)) : workspace),
+    [query, workspace, capWithdrawn],
+  );
   // "&malformed=1": a record in a shape the page cannot draw, until the ledger is reset
   const [malformed, setMalformed] = useState(() => new URLSearchParams(query).get("malformed") === "1");
   const view = shown.state.view;
@@ -234,12 +250,18 @@ export default function PreviewLedger({ query }: { query: string }) {
           </span>
           <span className="min-w-0 flex-1">A fake wallet and a fake chain, for looking at this page's states. Nothing here is on QIE, and this mode does not exist in a build.</span>
           <span className="flex shrink-0 flex-wrap gap-2 max-sm:w-full">
-            <button type="button" data-testid="preview-switch-account" onClick={controls.switchAccount} className="rounded-full border border-hint/45 px-2.5 py-1 font-mono text-[10px] tracking-[0.12em] text-hint uppercase hover:border-hint">
-              Switch account
-            </button>
-            <button type="button" data-testid="preview-switch-network" onClick={controls.switchNetwork} className="rounded-full border border-hint/45 px-2.5 py-1 font-mono text-[10px] tracking-[0.12em] text-hint uppercase hover:border-hint">
-              Switch network
-            </button>
+            {(
+              [
+                ["preview-switch-account", "Switch account", () => controls.switchAccount()],
+                ["preview-switch-network", "Switch network", () => controls.switchNetwork()],
+                ["preview-quiet-account", "Account, quietly", () => controls.switchAccount(true)],
+                ["preview-quiet-network", "Network, quietly", () => controls.switchNetwork(true)],
+              ] as const
+            ).map(([id, label, run]) => (
+              <button key={id} type="button" data-testid={id} onClick={run} className="rounded-full border border-hint/45 px-2.5 py-1 font-mono text-[10px] tracking-[0.12em] text-hint uppercase hover:border-hint">
+                {label}
+              </button>
+            ))}
           </span>
         </p>
       }

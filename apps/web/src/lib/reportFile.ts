@@ -19,10 +19,17 @@ export const MAX_REPORT_BYTES = 5_000_000;
 
 const count = (value: unknown) => (Array.isArray(value) ? value.length : 0);
 
+/**
+ * A file saved by some editors begins with a byte-order mark (code point 0xFEFF), which JSON.parse
+ * refuses. The verifier reads such a file, so the page must not call it "not JSON": the mark is
+ * dropped before the text is looked at here. (What is handed to the verifier is the file as it is.)
+ */
+export const withoutBom = (text: string): string => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+
 export function parseReportFile(text: string): ParsedReport {
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(withoutBom(text));
   } catch {
     return { ok: false, error: "That file is not JSON. A report is the report.json the app or the command line writes." };
   }
@@ -59,7 +66,7 @@ export const CHAIN_FIXTURE_SCHEMA = "remitweft.chain-fixture/v1";
  */
 export function classifyFile(name: string, text: string): "report" | "chain" | "other" {
   try {
-    const value: unknown = JSON.parse(text);
+    const value: unknown = JSON.parse(withoutBom(text));
     if (typeof value === "object" && value !== null) {
       const schema = (value as { schema?: unknown }).schema;
       if (schema === CHAIN_FIXTURE_SCHEMA) return "chain";
