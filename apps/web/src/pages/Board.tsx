@@ -1,0 +1,64 @@
+import { useMemo } from "react";
+import { FixtureBanner, LedgerWorkspace } from "../components/ledger/LedgerWorkspace";
+import { useImportHandler, useShellMode } from "../components/shell/ShellContext";
+import { Icon, Micro, PRIMARY, PageHead, SEGMENT, SEGMENTS } from "../components/ui";
+import { engine } from "../engine";
+import { useScrollCue } from "../lib/useScrollCue";
+import { SAMPLE_PAIN001 } from "../engine/sample-pain001";
+import { useLedger } from "../state/useLedger";
+
+/**
+ * The board on its own: any of the fixture scenarios, with nothing guiding the hand. Press a
+ * crossing to see its evidence, allocate what you like, and run the verifier on what you made.
+ */
+export default function Board() {
+  const ledger = useLedger({ guided: false });
+  useShellMode("fixture");
+  useImportHandler(ledger.importXml, SAMPLE_PAIN001);
+  const scenarios = useMemo(() => engine.scenarios(), []);
+  const cue = useScrollCue<HTMLDivElement>();
+  const current = scenarios.find((s) => s.id === ledger.scenario) ?? scenarios[0];
+  const at = scenarios.findIndex((s) => s.id === ledger.scenario);
+
+  const aside = (
+    <section data-testid="scenario-card" aria-labelledby="scenario-head" className="on-paper flex min-h-[22rem] flex-col rounded-2xl bg-paper p-6 text-ink sm:p-7">
+      <Micro marker>
+        Scenario {at + 1} of {scenarios.length}
+      </Micro>
+      <div key={current?.id} className="rise mt-7 grid grid-cols-1 gap-3">
+        <h2 id="scenario-head" className="text-[1.95rem] leading-[1.04] font-semibold tracking-[-0.04em] text-balance">
+          {current?.title}.
+        </h2>
+        <p className="text-[15px] leading-relaxed text-ink/75">{current?.start}</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 pt-7">
+        <button type="button" className={PRIMARY} disabled={!ledger.view || ledger.loading} onClick={() => ledger.setAllocate({ open: true, preset: {} })} data-testid="open-allocate">
+          <Icon name="pen" size={13} />
+          Allocate a payment
+        </button>
+      </div>
+    </section>
+  );
+
+  return (
+    <div className="grid grid-cols-1 gap-5" data-testid="board-page">
+      <FixtureBanner />
+      <PageHead label="Ledger · Board" title="The ledger board." muted="Every crossing is a question.">
+        Did this transfer pay this invoice? Press a crossing for its evidence, allocate what you like, then run the verifier on what you made.
+      </PageHead>
+      <div ref={cue} className="scroll-cue no-scrollbar -mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+        <div role="group" aria-label="Scenario" className={`${SEGMENTS} max-w-none`}>
+          {scenarios.map((s) => (
+            <button key={s.id} type="button" title={s.start} aria-pressed={s.id === ledger.scenario} onClick={() => void ledger.openScenario(s.id)} className={SEGMENT} data-testid={`scenario-${s.id}`}>
+              <span aria-hidden="true" className="opacity-55">
+                {s.id}
+              </span>
+              {s.title}
+            </button>
+          ))}
+        </div>
+      </div>
+      <LedgerWorkspace ledger={ledger} aside={aside} />
+    </div>
+  );
+}

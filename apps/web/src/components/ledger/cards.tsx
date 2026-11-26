@@ -1,0 +1,191 @@
+import type { ReactNode } from "react";
+import type { EventView, EvidenceLabel, InvoiceView, LedgerView } from "@remitweft/core";
+import { formatQusdc, plural, shortHex } from "../../lib/format";
+import { eventStatusInfo, invoiceEvidenceLabel, isDisplaced } from "../../lib/status";
+import { Meter } from "../board/LedgerBoard";
+import { Amount, CARD, DotChip, EvidenceChip, ICON_ROUND, Icon, LINK_CARD, MICRO, StatusChip } from "../ui";
+
+const SOURCE_TEXT: Record<InvoiceView["source"], string> = {
+  sample: "Sample pain.001 file",
+  uploaded: "Uploaded pain.001 file",
+  gateway: "QIE gateway record",
+};
+
+const sumBy = (inv: InvoiceView, label: "CHAIN" | "SIGNER") => inv.allocations.filter((a) => a.label === label && !isDisplaced(a)).reduce((s, a) => s + BigInt(a.amount), 0n);
+
+/**
+ * An invoice, as one of the grid's cards: its status and amount at the top, its name and supplier,
+ * the kinds of evidence behind it, how much of it is covered, and at its foot where it came from
+ * and the round arrow that opens its evidence (the whole card is that link).
+ */
+export function InvoiceCard({ inv, onOpen, action }: { inv: InvoiceView; onOpen(): void; action?: ReactNode }) {
+  const kinds: EvidenceLabel[] = ["IMPORTED", ...(["CHAIN", "SIGNER"] as const).filter((k) => inv.allocations.some((a) => a.label === k && !isDisplaced(a)))];
+  const displaced = inv.allocations.filter(isDisplaced).length;
+  return (
+    <li data-testid="invoice-card" data-status={inv.status} className={`${LINK_CARD} group flex min-w-0 flex-col p-6 sm:p-7`}>
+      <div className="flex items-center gap-3">
+        <StatusChip status={inv.status} evidence={invoiceEvidenceLabel(inv)} />
+        <span className="ml-auto text-xl leading-tight font-medium tracking-[-0.02em] text-bone">
+          <Amount units={inv.amount} />
+        </span>
+      </div>
+      <h3 className="mt-6 text-xl leading-snug font-medium tracking-[-0.02em] text-bone">{inv.endToEndId}</h3>
+      <p className="mt-1.5 truncate text-[14px] text-muted">{inv.creditorName}</p>
+      <ul aria-label="Kinds of fact behind this invoice" className="mt-4 flex flex-wrap gap-1.5">
+        {kinds.map((kind) => (
+          <li key={kind}>
+            <EvidenceChip kind={kind} />
+          </li>
+        ))}
+        {displaced > 0 ? (
+          <li>
+            <DisplacedChip count={displaced} />
+          </li>
+        ) : null}
+      </ul>
+      <div className="mt-6 grid grid-cols-1 gap-2">
+        <Meter chain={sumBy(inv, "CHAIN")} signer={sumBy(inv, "SIGNER")} whole={inv.amount} />
+        <p className="text-[13px] text-muted">
+          <span className="num text-bone">{formatQusdc(inv.allocated)}</span> of <span className="num">{formatQusdc(inv.amount)}</span> covered by evidence
+        </p>
+      </div>
+      {action ? <div className="relative z-10 mt-5 flex flex-wrap gap-2">{action}</div> : null}
+      <div className="mt-auto flex items-center gap-3 pt-7">
+        <div className="grid grid-cols-1 min-w-0 flex-1 gap-1">
+          <p className="truncate text-[14px] leading-snug text-bone">{SOURCE_TEXT[inv.source]}</p>
+          <p translate="no" className="truncate font-mono text-[12px] text-muted">
+            {inv.msgId}
+          </p>
+        </div>
+        <button type="button" onClick={onOpen} aria-label={`Open the evidence for ${inv.endToEndId}`} className={`${ICON_ROUND} after:absolute after:inset-0 after:rounded-2xl after:content-['']`}>
+          <Icon name="arrow" size={16} className="transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0" />
+        </button>
+      </div>
+    </li>
+  );
+}
+
+/** A signature a chain reference displaced: it is shown, counts for nothing, and waits to be withdrawn. */
+export function DisplacedChip({ count = 1 }: { count?: number }) {
+  return (
+    <span data-testid="displaced-chip" className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-bad/55 px-2 py-[5px] font-mono text-[10px] leading-none tracking-[0.12em] text-bad uppercase">
+      <Icon name="cross" size={11} />
+      {count > 1 ? `${count} displaced` : "Displaced"}
+    </span>
+  );
+}
+
+/** The grid's last place: a way to bring more instructions in. */
+export function ImportCard({ onImport }: { onImport(): void }) {
+  return (
+    <li className="flex min-h-56 min-w-0">
+      <button
+        type="button"
+        onClick={onImport}
+        data-testid="import-card"
+        className="group flex w-full flex-col items-start justify-between gap-6 rounded-2xl border border-dashed border-dim/70 p-6 text-left transition-colors hover:border-bone/50 hover:bg-panel motion-reduce:transition-none sm:p-7"
+      >
+        <span className="grid grid-cols-1 size-11 place-items-center rounded-full border border-line text-muted transition-colors group-hover:border-bone/40 group-hover:text-bone motion-reduce:transition-none">
+          <Icon name="plus" size={16} />
+        </span>
+        <span className="grid grid-cols-1 gap-1.5">
+          <span className="text-xl leading-snug font-medium tracking-[-0.02em] text-bone">Import pain.001</span>
+          <span className="max-w-[18rem] text-[14px] leading-relaxed text-muted">Add instructions from a file. Importing the same file twice changes nothing.</span>
+        </span>
+      </button>
+    </li>
+  );
+}
+
+const EVENT_DOT: Record<ReturnType<typeof eventStatusInfo>["tone"], string> = {
+  full: "bg-chain",
+  part: "bg-[linear-gradient(to_right,var(--ev-chain)_50%,transparent_50%)] ring-1 ring-inset ring-chain",
+  ambiguous: "bg-hint",
+  none: "bg-current opacity-35",
+};
+
+/** The transfers the ledger relies on, as rows: what the chain says, and how much of each is assigned. */
+export function TransferList({ view, onOpen }: { view: LedgerView; onOpen(eventKey: string): void }) {
+  const nameOf = (address: string) => view.invoices.find((i) => i.creditorWallet.toLowerCase() === address.toLowerCase())?.creditorName;
+  const refOf = (ev: EventView) => (ev.refUetr ? view.invoices.find((i) => i.uetr.toLowerCase() === ev.refUetr?.toLowerCase())?.endToEndId : undefined);
+  if (view.events.length === 0) {
+    return <p className={`${CARD} p-6 text-[14.5px] text-muted`}>No QUSDC transfers to these suppliers yet. Invoices stay outstanding until evidence arrives.</p>;
+  }
+  return (
+    <ul className={`${CARD} overflow-hidden`} data-testid="transfer-list">
+      {view.events.map((ev) => {
+        const st = eventStatusInfo(ev);
+        const ref = refOf(ev);
+        return (
+          <li key={ev.eventKey} className="group relative grid grid-cols-1 items-center gap-x-6 gap-y-3 border-t border-line p-5 transition-colors first:border-t-0 hover:bg-raised/50 motion-reduce:transition-none sm:px-7 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1.3fr)_minmax(0,1fr)_auto]">
+            <div className="grid grid-cols-1 min-w-0 gap-2">
+              <div className="flex items-center gap-3">
+                <EvidenceChip kind="CHAIN" />
+                <code translate="no" className="truncate font-mono text-[13px] text-bone">
+                  {shortHex(ev.txHash, 8, 6)}
+                </code>
+              </div>
+              <p className="num text-[13px] text-muted">
+                Block {ev.blockNumber.toLocaleString("en-US")} · log {ev.logIndex}
+              </p>
+            </div>
+            <div className="grid grid-cols-1 min-w-0 gap-1">
+              <p className="truncate text-[14px] text-bone">to {nameOf(ev.to) ?? shortHex(ev.to, 6, 4)}</p>
+              <p className="truncate text-[13px] text-muted">{ref ? `Carries ${ref}'s reference in its calldata` : ev.refUetr ? "Carries a reference that matches no invoice" : "A plain transfer: it carries no reference"}</p>
+            </div>
+            <div className="grid grid-cols-1 gap-2 md:justify-items-end">
+              <span className="text-xl leading-tight font-medium tracking-[-0.02em] text-bone">
+                <Amount units={ev.value} />
+              </span>
+              <DotChip dot={EVENT_DOT[st.tone]}>{st.label}</DotChip>
+            </div>
+            <button type="button" onClick={() => onOpen(ev.eventKey)} aria-label={`Open the evidence for transfer ${shortHex(ev.txHash)}`} className={`${ICON_ROUND} justify-self-end after:absolute after:inset-0 after:content-[''] max-md:absolute max-md:top-5 max-md:right-5`}>
+              <Icon name="arrow" size={16} className="transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0" />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+interface Stat {
+  label: string;
+  units: string;
+  note: string;
+  kinds: EvidenceLabel[];
+  testId: string;
+}
+
+/** The ledger's four totals, each a block of its own, each saying which kind of fact it is. */
+export function StatBlocks({ view }: { view: LedgerView }) {
+  const stats: Stat[] = [
+    { label: "Owed", units: view.totals.due, note: `What the file says, across ${plural(view.invoices.length, "invoice")}.`, kinds: ["IMPORTED"], testId: "stat-owed" },
+    { label: "Settled by evidence", units: view.totals.allocated, note: "Covered by a reference or a signature.", kinds: ["CHAIN", "SIGNER"], testId: "stat-settled" },
+    { label: "Still owed", units: view.totals.outstanding, note: "Owed, less what evidence covers.", kinds: [], testId: "stat-outstanding" },
+    { label: "On chain, not assigned", units: view.totals.unallocatedOnChain, note: "Arrived, and tied to no invoice.", kinds: ["CHAIN"], testId: "stat-unassigned" },
+  ];
+  return (
+    <dl className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4" data-testid="stats">
+      {stats.map((stat) => (
+        <div key={stat.label} data-testid={stat.testId} className={`${CARD} flex min-h-[10rem] min-w-0 flex-col p-4 sm:p-5`}>
+          <dt className="grid grid-cols-1 gap-2.5">
+            <span className="flex min-h-3 flex-wrap gap-x-2.5 gap-y-1.5">
+              {stat.kinds.length === 0 ? <span className="font-mono text-[10px] leading-none tracking-[0.12em] text-dim uppercase">Derived</span> : null}
+              {stat.kinds.map((kind) => (
+                <EvidenceChip key={kind} kind={kind} quiet />
+              ))}
+            </span>
+            <span className={`${MICRO} text-bone/90`}>{stat.label}</span>
+          </dt>
+          <dd className="mt-auto pt-5">
+            <span className="block text-[1.7rem] leading-none font-medium tracking-[-0.035em] text-bone sm:text-[2.35rem]">
+              <Amount units={stat.units} />
+            </span>
+            <span className="mt-2.5 block text-[13px] leading-snug text-muted max-sm:hidden">{stat.note}</span>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}

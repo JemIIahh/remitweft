@@ -30,32 +30,42 @@ export function eventStatusInfo(e: Pick<EventView, "status" | "ambiguous" | "can
   return { label: "Unassigned", tone: "none" };
 }
 
-export type CellKind = "empty" | "hint" | "allocated";
+export type CellKind = "empty" | "hint" | "allocated" | "displaced";
+
+/** A signed allocation that no longer counts: a chain reference now wins its place (SPEC 6.2). */
+export const isDisplaced = (a: Pick<AllocationView, "conflict">) => a.conflict === "reference_displaced";
 
 export interface CellState {
   kind: CellKind;
+  /** the allocations that count at this crossing */
   allocations: AllocationView[];
-  /** sum of allocation amounts, base units */
+  /** sum of the counting allocations' amounts, base units */
   amount: bigint;
   /** which kinds of evidence back this crossing (CHAIN and/or SIGNER) */
   labels: Array<Extract<EvidenceLabel, "CHAIN" | "SIGNER">>;
+  /** signed allocations here that a chain reference displaced: shown, counted nowhere, to be withdrawn */
+  displaced: AllocationView[];
 }
 
-/** What one crossing of the board shows. Hints are never evidence. */
+/** What one crossing of the board shows. Hints are never evidence, and a displaced signature counts for nothing. */
 export function cellState(invoice: InvoiceView, event: EventView): CellState {
-  const allocations = invoice.allocations.filter((a) => a.eventKey === event.eventKey);
+  const here = invoice.allocations.filter((a) => a.eventKey === event.eventKey);
+  const displaced = here.filter(isDisplaced);
+  const allocations = here.filter((a) => !isDisplaced(a));
   if (allocations.length > 0) {
     const labels = [...new Set(allocations.map((a) => a.label))];
-    return { kind: "allocated", allocations, amount: allocations.reduce((s, a) => s + BigInt(a.amount), 0n), labels };
+    return { kind: "allocated", allocations, amount: allocations.reduce((s, a) => s + BigInt(a.amount), 0n), labels, displaced };
   }
-  if (invoice.candidateEvents.includes(event.eventKey)) return { kind: "hint", allocations: [], amount: 0n, labels: [] };
-  return { kind: "empty", allocations: [], amount: 0n, labels: [] };
+  if (displaced.length > 0) return { kind: "displaced", allocations: [], amount: 0n, labels: [], displaced };
+  if (invoice.candidateEvents.includes(event.eventKey)) return { kind: "hint", allocations: [], amount: 0n, labels: [], displaced };
+  return { kind: "empty", allocations: [], amount: 0n, labels: [], displaced };
 }
 
 /** The label that describes how an invoice got its status (settled/partial). Unresolved and outstanding only have the IMPORTED claim. */
 export function invoiceEvidenceLabel(inv: Pick<InvoiceView, "allocations">): EvidenceLabel {
-  if (inv.allocations.length === 0) return "IMPORTED";
-  return inv.allocations.some((a) => a.label === "SIGNER") ? "SIGNER" : "CHAIN";
+  const counting = inv.allocations.filter((a) => !isDisplaced(a));
+  if (counting.length === 0) return "IMPORTED";
+  return counting.some((a) => a.label === "SIGNER") ? "SIGNER" : "CHAIN";
 }
 
 export const LABEL_MEANING: Record<EvidenceLabel, { short: string; long: string }> = {

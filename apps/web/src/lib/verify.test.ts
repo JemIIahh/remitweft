@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { engine } from "../engine";
+import { LIMITS } from "./copy";
+import { countChecks, limitLines, terminalLines, verdictOf } from "./verify";
+
+const check = (status: string, extra: object = {}) => ({ id: status, title: `A ${status} check`, status: status as "pass", plain: "", ...extra });
+
+describe("verdictOf", () => {
+  it("is invalid as soon as one check fails, whatever else is said", () => {
+    expect(verdictOf({ ok: true, checks: [check("pass"), check("fail")] })).toBe("invalid");
+    expect(verdictOf({ ok: false, verdict: "valid", checks: [check("fail")] })).toBe("invalid");
+  });
+  it("is valid only when the engine says so and nothing is unknown", () => {
+    expect(verdictOf({ ok: true, checks: [check("pass"), check("skip")] })).toBe("valid");
+    expect(verdictOf({ ok: true, verdict: "valid", checks: [check("pass")] })).toBe("valid");
+  });
+  it("is undetermined when a check could not be carried out, and never valid on a guess", () => {
+    expect(verdictOf({ ok: true, checks: [check("pass"), check("unknown")] })).toBe("undetermined");
+    expect(verdictOf({ ok: false, verdict: "undetermined", checks: [check("pass")] })).toBe("undetermined");
+    expect(verdictOf({ ok: false, checks: [check("pass")] })).toBe("undetermined");
+    expect(verdictOf({ ok: true, checks: [check("something-new")] })).toBe("undetermined");
+  });
+});
+
+describe("countChecks", () => {
+  it("counts each kind", () => {
+    expect(countChecks([check("pass"), check("pass"), check("fail"), check("skip"), check("unknown")])).toEqual({ pass: 2, fail: 1, skip: 1, unknown: 1 });
+  });
+});
+
+describe("limitLines", () => {
+  it("keeps a list as it is", () => {
+    expect(limitLines(["one", "two"])).toEqual(["one", "two"]);
+  });
+  it("splits the spec's two sentences at their clauses", () => {
+    expect(limitLines("the disclosed ledger is internally consistent, the cited events are real QUSDC transfers on chain 1990, each signed allocation came from an authorized signer, and the disclosed report is the one the owner anchored.")).toEqual([...LIMITS.proves]);
+    expect(
+      limitLines(
+        "that the treasury disclosed every invoice it owes; that an IMPORTED invoice is genuine; that a plain transfer was meant for a given invoice (that is exactly what the signature says); that a later report still contains everything an earlier report disclosed (every anchor is permanent, so compare the reports of consecutive sequence numbers yourself).",
+      ),
+    ).toEqual([...LIMITS.cannotProve]);
+  });
+});
+
+describe("the limits the pages print", () => {
+  it("say, word for word, every line the engine's verifier prints", async () => {
+    const report = await (await engine.open("S1")).verify();
+    const proves = limitLines(report.limits.proves);
+    const cannot = limitLines(report.limits.cannotProve);
+    expect(proves).toEqual([...LIMITS.proves]);
+    expect(cannot.length).toBeGreaterThanOrEqual(3);
+    // The engine may still print the first three only; it never prints a line the pages do not.
+    expect([...LIMITS.cannotProve].slice(0, cannot.length)).toEqual(cannot);
+  });
+});
+
+describe("terminalLines", () => {
+  it("prints a real run as the command line does: banner, hash, a line a check, the verdict last", async () => {
+    const session = await engine.open("S6");
+    const lines = terminalLines(await session.verify());
+    expect(lines[0]).toEqual({ tone: "prompt", text: "remitweft-verify ./report.json" });
+    expect(lines[1]?.tone).toBe("banner");
+    expect(lines[1]?.text).toContain("LOCAL FIXTURE");
+    expect(lines.filter((l) => l.word === "PASS").length).toBeGreaterThan(3);
+    expect(lines.at(-1)).toEqual({ tone: "verdict-valid", text: "VALID" });
+  });
+  it("names the failed check and its code on a tampered copy", async () => {
+    const session = await engine.open("S6");
+    const lines = terminalLines(await session.tamper("amount"));
+    const failed = lines.filter((l) => l.tone === "fail");
+    expect(failed.length).toBeGreaterThan(0);
+    expect(failed[0]?.word).toBe("FAIL");
+    expect(failed.some((l) => /[a-z]+_[a-z_]+/.test(l.text))).toBe(true);
+    expect(lines.at(-1)?.tone).toBe("verdict-invalid");
+    expect(lines.at(-1)?.text).toMatch(/^INVALID: \d+ checks? failed$/);
+  });
+});

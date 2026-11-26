@@ -1,0 +1,211 @@
+// What the live ledger's one light card says: the next thing to do, worked out from the workspace
+// as it stands. Pure, so that every state of a ledger has words and a test.
+
+import { formatQusdc } from "../../lib/format";
+import { verdictOf } from "../../lib/verify";
+import type { Gate, PayerBinding, WorkspaceState } from "../../workspace/api";
+
+export type NextAction = "import" | "read-bindings" | "bind" | "pay" | "allocate" | "withdraw" | "build" | "anchor" | "verify" | "download";
+
+export interface NextStep {
+  id: string;
+  /** the line said large */
+  head: string;
+  /** the sentence under it */
+  body: string;
+  /** a machine code, when the step is about a refusal */
+  code?: string;
+  /** the one thing to do, and its words; null when there is nothing to press */
+  action: { kind: NextAction; label: string } | null;
+  /** whether it can be done now, and why not when it cannot */
+  gate: Gate;
+  tone: "plain" | "hint" | "bad" | "ok";
+}
+
+const OPEN: Gate = { ok: true };
+
+/** How the ledger's paying wallets stand, taken together: the worst of them decides. */
+export function bindingSummary(state: Pick<WorkspaceState, "ledger" | "payerBindings">): PayerBinding | "none" {
+  const payers = state.ledger?.payers ?? [];
+  if (payers.length === 0) return "none";
+  const all = payers.map((p) => state.payerBindings[p] ?? "unknown");
+  if (all.includes("bound-elsewhere")) return "bound-elsewhere";
+  if (all.includes("unknown")) return "unknown";
+  if (all.includes("unbound")) return "unbound";
+  return "bound-here";
+}
+
+export function nextStep(state: WorkspaceState): NextStep {
+  const { view, ledger, gates } = state;
+  const account = state.wallet.status === "connected" ? state.wallet.account : null;
+
+  if (state.displaced.length > 0) {
+    const first = state.displaced[0];
+    return {
+      id: "displaced",
+      head: state.displaced.length === 1 ? "A signature was displaced." : `${state.displaced.length} signatures were displaced.`,
+      body: first?.plain ?? "A payment that names its own invoice wins over a signer's word. Withdraw the signature it displaced.",
+      code: "reference_displaced",
+      action: { kind: "withdraw", label: "Withdraw it" },
+      gate: OPEN,
+      tone: "bad",
+    };
+  }
+
+  if (!view || view.invoices.length === 0) {
+    return {
+      id: "import",
+      head: "Import what you instructed.",
+      body: "A pain.001.001.09 file, or a sample you describe. It arrives labelled IMPORTED, and nothing is sent anywhere.",
+      action: { kind: "import", label: "Import pain.001" },
+      gate: gates.import,
+      tone: "plain",
+    };
+  }
+
+  // The paying wallets come before the payments: a transfer counts only from a wallet bound to this ledger.
+  if (ledger?.verifier) {
+    const binding = bindingSummary(state);
+    if (binding === "bound-elsewhere") {
+      return {
+        id: "bound-elsewhere",
+        head: "A paying wallet serves another ledger.",
+        body: "It bound itself elsewhere, and a binding is permanent. Its payments can never count here, so no report can be built with it as a payer.",
+        code: "payer_not_bound",
+        action: null,
+        gate: OPEN,
+        tone: "bad",
+      };
+    }
+    if (binding === "unknown") {
+      return {
+        id: "read-bindings",
+        head: "Read the paying wallets from the chain.",
+        body: "A wallet's payments count only once it has bound itself to this ledger. The chain says whether it has.",
+        action: { kind: "read-bindings", label: "Read from QIE" },
+        gate: OPEN,
+        tone: "plain",
+      };
+    }
+    if (binding === "unbound") {
+      const mine = account !== null && ledger.payers.includes(account) && state.payerBindings[account] === "unbound";
+      return {
+        id: "bind",
+        head: "Bind the paying wallet.",
+        body: mine
+          ? "Once, and permanently: from then on this wallet serves only this ledger, and no other ledger can count its transfers."
+          : "The wallet that pays must bind itself. Connect that wallet, and bind it from there.",
+        action: mine ? { kind: "bind", label: "Bind this wallet" } : null,
+        gate: gates.bindPayer,
+        tone: "hint",
+      };
+    }
+  }
+
+  const unresolved = view.invoices.filter((i) => i.status === "unresolved");
+  if (unresolved.length > 0) {
+    const received = BigInt(view.totals.unallocatedOnChain);
+    return {
+      id: "allocate",
+      head: `${formatQusdc(received)} received. Which invoice?`,
+      body: `A plain transfer fits ${unresolved.length === 1 ? unresolved[0]?.endToEndId : `${unresolved.length} invoices`}, and nothing proves what it was for. A signer says; the board marks it SIGNER.`,
+      action: { kind: "allocate", label: "Sign an allocation" },
+      gate: gates.allocate,
+      tone: "hint",
+    };
+  }
+
+  const owed = view.invoices.filter((i) => BigInt(i.remaining) > 0n);
+  if (owed.length > 0 && view.events.length === 0) {
+    return {
+      id: "pay",
+      head: `${formatQusdc(view.totals.outstanding)} owed. Nothing paid.`,
+      body: "Pay an invoice with its reference and the chain alone settles it. Or add a payment someone already sent, by its transaction hash.",
+      action: { kind: "pay", label: "Pay an invoice" },
+      gate: gates.pay,
+      tone: "plain",
+    };
+  }
+
+  if (!state.reportDraft && state.anchoring.status !== "anchored") {
+    return {
+      id: "build",
+      head: owed.length > 0 ? `${formatQusdc(view.totals.allocated)} settled. ${formatQusdc(view.totals.outstanding)} still owed.` : `${formatQusdc(view.totals.allocated)} settled by evidence.`,
+      body: "Freeze the ledger as a report. It says what is settled and by which kind of fact, and what is still owed.",
+      action: { kind: "build", label: "Build the report" },
+      gate: gates.buildReport,
+      tone: owed.length > 0 ? "plain" : "ok",
+    };
+  }
+
+  if (state.anchoring.status === "off") {
+    return {
+      id: "download",
+      head: "The report is built.",
+      body: state.anchoring.off ?? "Anchoring is off, so the report can be downloaded and not yet anchored.",
+      action: { kind: "download", label: "Download report.json" },
+      gate: OPEN,
+      tone: "plain",
+    };
+  }
+
+  if (state.anchoring.status !== "anchored") {
+    return {
+      id: "anchor",
+      head: "Anchor its hash.",
+      body: "Only the report's hash goes on chain, at this ledger's next position. Invoice ids and suppliers stay in the file.",
+      action: { kind: "anchor", label: "Anchor on QIE" },
+      gate: gates.anchor,
+      tone: "plain",
+    };
+  }
+
+  const result = state.verification.result;
+  if (state.verification.status === "done" && result) {
+    const verdict = verdictOf(result);
+    if (verdict === "valid") {
+      return { id: "verified", head: "Verified, live.", body: `${result.summary} Anyone can run the same checks on the file.`, action: { kind: "download", label: "Download report.json" }, gate: OPEN, tone: "ok" };
+    }
+    const failed = result.checks.find((c) => c.status === "fail") ?? result.checks.find((c) => (c.status as string) === "unknown");
+    return {
+      id: verdict,
+      head: verdict === "invalid" ? "The report does not verify." : "The verdict is undetermined.",
+      body: failed?.plain ?? result.summary,
+      ...(failed?.code ? { code: failed.code } : {}),
+      action: { kind: "verify", label: "Verify again" },
+      gate: gates.verify,
+      tone: verdict === "invalid" ? "bad" : "hint",
+    };
+  }
+  return {
+    id: "verify",
+    head: "Anchored. Now verify it.",
+    body: "Every transfer is read again from QIE and the report is compared with the hash you anchored.",
+    action: { kind: "verify", label: "Verify live" },
+    gate: gates.verify,
+    tone: "plain",
+  };
+}
+
+/** What each kind of work is called while it runs, for the operation's panel. */
+export const OPERATION_TITLE: Record<string, string> = {
+  pay: "Paying",
+  "bind-payer": "Binding the paying wallet",
+  "read-bindings": "Reading the paying wallets",
+  "add-transfer": "Adding a transfer",
+  allocate: "Signing an allocation",
+  "build-report": "Building the report",
+  anchor: "Anchoring the report",
+  verify: "Verifying",
+  import: "Importing",
+};
+
+/** The kinds of work that send a transaction, and so pass through the wallet and the chain. */
+export const SENDS_TRANSACTION = new Set(["pay", "bind-payer", "anchor"]);
+
+export const BINDING_WORD: Record<PayerBinding, string> = {
+  unknown: "Not read yet",
+  unbound: "Not bound",
+  "bound-here": "Bound to this ledger",
+  "bound-elsewhere": "Bound to another ledger",
+};

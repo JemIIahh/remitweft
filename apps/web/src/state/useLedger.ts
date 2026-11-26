@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { engine } from "../engine";
 import type { Hex32 } from "@remitweft/core";
-import type { AllocateResult, LedgerView, Session, SessionInfo, TamperKind, VerifyProgress, VerifyReport } from "../engine";
+import type { AllocateResult, LedgerView, ScenarioId, Session, SessionInfo, TamperKind, VerifyReport } from "../engine";
 import { demoSigner } from "../wallet/signer";
 import { STEPS } from "../judge/steps";
+import { artNow, prefersReducedMotion } from "../components/WeaveCanvas";
 
 export type DrawerTarget =
   | { kind: "invoice"; invoiceKey: string }
@@ -21,6 +22,8 @@ export interface Flash {
   eventKey: string;
   kind: "reject" | "accept";
   n: number;
+  /** when it happened, on the art's clock: the board's cloth animates from here */
+  at: number;
 }
 
 export interface Rejection {
@@ -42,23 +45,43 @@ export interface AllocatePreset {
   amount?: string;
 }
 
+export interface VerifyProgressLike {
+  done: number;
+  total: number;
+}
+
 export type VerifyState =
   | { phase: "idle" }
-  | { phase: "running"; tampered?: TamperKind; progress?: VerifyProgress }
+  | { phase: "running"; tampered?: TamperKind; progress?: VerifyProgressLike }
   | { phase: "done"; report: VerifyReport };
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-export const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+// The engine's newer calls take options (a progress callback, where an imported file came from).
+// They are called through these shapes, so that this compiles against an engine with or without them.
+type VerifyOpts = { onProgress?: (progress: VerifyProgressLike) => void };
+type ImportSource = { source?: "sample" | "uploaded" };
+const verifyWith = (s: Session, opts: VerifyOpts) => (s.verify as (o?: VerifyOpts) => Promise<VerifyReport>).call(s, opts);
+const tamperWith = (s: Session, kind: TamperKind, opts: VerifyOpts) => (s.tamper as (k: TamperKind, o?: VerifyOpts) => Promise<VerifyReport>).call(s, kind, opts);
+const importWith = (s: Session, xml: string, opts?: ImportSource) => (s.importXml as (x: string, o?: ImportSource) => ReturnType<Session["importXml"]>).call(s, xml, opts);
 
-export function useWeave() {
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export { prefersReducedMotion };
+
+/**
+ * One fixture ledger and everything a page does with it: open a scenario, look at evidence, try and
+ * sign an allocation, run the verifier on it or on a tampered copy, import instructions.
+ *
+ * `guided` is the judge path: six steps, each of which opens its scenario, and the URL's hash
+ * (`#step-3`) follows the step. Without it the page chooses scenarios itself (`openScenario`).
+ */
+export function useLedger({ guided }: { guided: boolean }) {
   const [stepIndex, setStepIndex] = useState(0);
+  const [scenario, setScenario] = useState<ScenarioId>("S1");
   const [session, setSession] = useState<Session | null>(null);
   const [view, setView] = useState<LedgerView | null>(null);
   const [info, setInfo] = useState<SessionInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null);
   const [allocate, setAllocate] = useState<{ open: boolean; preset: AllocatePreset }>({ open: false, preset: {} });
-  const [importOpen, setImportOpen] = useState(false);
   const [verify, setVerify] = useState<VerifyState>({ phase: "idle" });
   const [trace, setTrace] = useState<TraceLine[]>([]);
   const [flash, setFlash] = useState<Flash | null>(null);
@@ -66,6 +89,7 @@ export function useWeave() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [busy, setBusy] = useState(false);
   const [pulseTamper, setPulseTamper] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const req = useRef(0);
   const flashN = useRef(0);
   const toastN = useRef(0);
@@ -89,24 +113,18 @@ export function useWeave() {
   const runVerify = useCallback(
     async (s: Session) => {
       setVerify({ phase: "running" });
-      const [report] = await Promise.all([s.verify({ onProgress: (progress) => setVerify({ phase: "running", progress }) }), sleep(prefersReducedMotion() ? 0 : 350)]);
+      const [report] = await Promise.all([verifyWith(s, { onProgress: (progress) => setVerify({ phase: "running", progress }) }), sleep(prefersReducedMotion() ? 0 : 350)]);
       setVerify({ phase: "done", report });
     },
     [],
   );
 
-  const goStep = useCallback(
-    async (i: number) => {
-      const step = STEPS[i];
-      if (!step) return;
+  const openScenario = useCallback(
+    async (id: ScenarioId, autoVerify = false) => {
       const my = ++req.current;
-      setStepIndex(i);
-      try {
-        history.replaceState(null, "", `#step-${step.n}`);
-      } catch {
-        /* file:// or sandboxed: the URL just won't track the step */
-      }
+      setScenario(id);
       setLoading(true);
+      setLoadError(null);
       setDrawer(null);
       setAllocate({ open: false, preset: {} });
       setTrace([]);
@@ -114,17 +132,44 @@ export function useWeave() {
       setRejection(null);
       setVerify({ phase: "idle" });
       setToasts([]);
-      const s = await engine.open(step.scenario);
+      let s: Session;
+      try {
+        s = await engine.open(id);
+      } catch (e) {
+        if (my !== req.current) return;
+        setLoading(false);
+        setLoadError(e instanceof Error ? e.message : "The ledger could not be opened.");
+        return;
+      }
       if (my !== req.current) return;
       setSession(s);
       refresh(s);
       setLoading(false);
-      if (step.autoVerify) void runVerify(s);
+      if (autoVerify) void runVerify(s);
     },
     [refresh, runVerify],
   );
 
+  const goStep = useCallback(
+    async (i: number) => {
+      const step = STEPS[i];
+      if (!step) return;
+      setStepIndex(i);
+      try {
+        history.replaceState(history.state, "", `#step-${step.n}`);
+      } catch {
+        /* sandboxed: the URL just won't track the step */
+      }
+      await openScenario(step.scenario, step.autoVerify);
+    },
+    [openScenario],
+  );
+
   useEffect(() => {
+    if (!guided) {
+      void openScenario("S1");
+      return;
+    }
     const fromHash = () => {
       const n = Number(window.location.hash.match(/^#step-([1-6])$/)?.[1]);
       return n ? n - 1 : null;
@@ -136,12 +181,12 @@ export function useWeave() {
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, [goStep]);
+  }, [guided, goStep, openScenario]);
 
   const markChanged = useCallback(() => setVerify({ phase: "idle" }), []);
 
   const doFlash = useCallback((invoiceKey: string, eventKey: string, kind: Flash["kind"]) => {
-    setFlash({ invoiceKey, eventKey, kind, n: ++flashN.current });
+    setFlash({ invoiceKey, eventKey, kind, n: ++flashN.current, at: artNow() });
   }, []);
 
   /** Commit a signed allocation from the dialog. */
@@ -207,7 +252,8 @@ export function useWeave() {
     await sleep(pace / 2);
     const vr = await session.tamper("extra-allocation");
     setVerify({ phase: "done", report: vr });
-    const failed = vr.checks.find((c) => c.status === "fail" && c.codes?.includes("event_overallocated")) ?? vr.checks.find((c) => c.status === "fail");
+    const overallocated = (c: (typeof vr.checks)[number]) => c.code === "event_overallocated" || ((c as { codes?: string[] }).codes?.includes("event_overallocated") ?? false);
+    const failed = vr.checks.find((c) => c.status === "fail" && overallocated(c)) ?? vr.checks.find((c) => c.status === "fail");
     push({ tone: vr.ok ? "info" : "bad", text: vr.ok ? "Verified." : `Rejected: ${failed?.plain ?? vr.summary}`, ...(failed?.code ? { code: failed.code } : {}) });
     scrollToVerify();
     setBusy(false);
@@ -217,16 +263,16 @@ export function useWeave() {
     async (kind: TamperKind) => {
       if (!session) return;
       setVerify({ phase: "running", tampered: kind });
-      const [report] = await Promise.all([session.tamper(kind, { onProgress: (progress) => setVerify({ phase: "running", tampered: kind, progress }) }), sleep(prefersReducedMotion() ? 0 : 450)]);
+      const [report] = await Promise.all([tamperWith(session, kind, { onProgress: (progress) => setVerify({ phase: "running", tampered: kind, progress }) }), sleep(prefersReducedMotion() ? 0 : 450)]);
       setVerify({ phase: "done", report });
     },
     [session],
   );
 
   const importXml = useCallback(
-    async (xml: string, opts?: { source?: "sample" | "uploaded" }) => {
+    async (xml: string, opts?: ImportSource) => {
       if (!session) return { ok: false as const, error: "No ledger is open." };
-      const r = await session.importXml(xml, opts);
+      const r = await importWith(session, xml, opts);
       if (r.ok) {
         refresh(session);
         markChanged();
@@ -234,6 +280,21 @@ export function useWeave() {
       return r;
     },
     [session, refresh, markChanged],
+  );
+
+  /** Takes a displaced signed allocation off a fixture ledger, when its session can. */
+  const withdraw = useCallback(
+    (digest: string) => {
+      const can = session as (Session & { withdraw?: (digest: Hex32) => { ok: true } | { ok: false; plain: string } }) | null;
+      if (!can?.withdraw) return toast("bad", "This ledger cannot withdraw an allocation.");
+      const r = can.withdraw(digest as Hex32);
+      if (!r.ok) return toast("bad", r.plain);
+      refresh(can);
+      markChanged();
+      setDrawer(null);
+      toast("ok", "Withdrawn. The ledger no longer holds that signature.");
+    },
+    [session, refresh, markChanged, toast],
   );
 
   const downloadReport = useCallback(() => {
@@ -249,13 +310,14 @@ export function useWeave() {
   }, [session, toast]);
 
   return {
-    stepIndex, step: STEPS[stepIndex]!, session, view, info, loading, drawer, setDrawer, allocate, setAllocate, importOpen, setImportOpen,
+    guided, scenario, openScenario, loadError, retry: () => (guided ? goStep(stepIndex) : openScenario(scenario)),
+    stepIndex, step: STEPS[stepIndex]!, session, view, info, loading, drawer, setDrawer, allocate, setAllocate,
     verify, runVerify: () => (session ? runVerify(session) : undefined), runTamper, trace, flash, rejection, setRejection, toasts, busy,
-    goStep, commitAllocate, playDoubleAssign, importXml, downloadReport, verifyRef, scrollToVerify, pulseTamper, setPulseTamper, toast,
+    goStep, commitAllocate, playDoubleAssign, importXml, downloadReport, withdraw, verifyRef, scrollToVerify, pulseTamper, setPulseTamper, toast,
   };
 }
 
-export type Weave = ReturnType<typeof useWeave>;
+export type Ledger = ReturnType<typeof useLedger>;
 
 import { formatQusdc } from "../lib/format";
 const fmt = (v: string) => formatQusdc(v);

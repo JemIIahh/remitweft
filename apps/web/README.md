@@ -1,21 +1,58 @@
 # @remitweft/web
 
-Static Vite + React + TypeScript app. The functional layer (this README) is src/engine, src/wallet and src/workspace; the pages are the design lane's.
+Static Vite + React + TypeScript app. No backend: everything runs in the browser. The pages and the drawing are the design layer (`src/components`, `src/pages`, `src/art`, `src/styles`, `src/state`, `src/judge`, `src/lib`); the functional layer is `src/engine`, `src/wallet` and `src/workspace`.
 
 ```
-pnpm --filter @remitweft/web dev        # http://localhost:5173, deep-link a step with #step-4
-pnpm --filter @remitweft/web build      # tsc --noEmit + vite build -> dist/ (relative base, host anywhere)
-pnpm --filter @remitweft/web test       # vitest: engine adapter, messages, live workspace (fake wallet + chain), wallet, formatting
+pnpm --filter @remitweft/web dev        # http://localhost:5173
+pnpm --filter @remitweft/web build      # tsc --noEmit + vite build -> dist/
+pnpm --filter @remitweft/web test       # vitest: tokens and contrast, the cloth, verdict logic, the judge path's words, engine adapter, messages, live workspace (fake wallet + chain), wallet, formatting
+pnpm --filter @remitweft/web typecheck
 ```
 
-## Layers
+## Routes
 
-| Folder | What it is | Owner |
-| --- | --- | --- |
-| `src/engine` | `EngineApi`: the SPEC section 9 scenarios, `verifyReport` / `verifyReportText` for any report, `fixtures()`, the trusted anchor, the plain-sentence tables. | functional |
-| `src/wallet` | EIP-1193: connect, sign an allocation, send a transaction, wait for 2 confirmations. | functional |
-| `src/workspace` | The headless "Your ledger" workspace: `useWorkspace()` returns `{ state, actions }`. | functional |
-| `src/components`, `src/state`, `src/judge`, `src/styles`, `src/lib` | Pages and drawing. | design |
+| Path | What it is |
+|---|---|
+| `/` | Landing: headline, the interactive woven hero (five stage chips, a what-if for the signer), the three kinds of fact, the calldata reference, a real verifier run, the limits |
+| `/app/demo` | The judge path: six steps (`#step-1` … `#step-6` deep-link a step) |
+| `/app/board` | The ledger board on its own, with any fixture scenario |
+| `/app/ledger` | Your ledger, live on QIE mainnet, drawn from `useWorkspace()`: connect, create, import, bind the paying wallet, pay, add a transfer by hash, sign, withdraw, build, anchor, verify, download |
+| `/app/verify` | Verify a report: drop a `report.json` (with its `chain.json`, for a local fixture), or pick a bundled fixture (`?fixture=s3-signed` opens one) |
+| `/app/how-it-works`, `/app/evidence` | Short, visual explanations |
+
+Every unknown path is rewritten to `index.html` (`vercel.json`), and the app is built for a site root (`base: "/"`).
+
+## Configuration
+
+- `VITE_ANCHOR_ADDRESS` and `VITE_RPC_URLS`: see "Configuration (build time)" below. Until a ReportAnchor is pinned or configured, every place that names the anchor says "not deployed yet" (`src/lib/anchor.ts`, which asks `src/engine/anchor.ts`).
+
+## How it is put together
+
+- `src/styles/app.css`: Tailwind v4 with the tokens in `@theme` (near-black ground, bone type, one accent: jade). `src/styles/tokens.ts` holds the same values; `tokens.test.ts` keeps the two in step and checks every text pairing against WCAG AA.
+- Evidence colours mean one thing each, everywhere, and always come with an icon and the word: CHAIN jade, SIGNER periwinkle, IMPORTED bone-grey, a hint amber, a refusal red. `.on-paper` (the one light card on a page) turns them deep enough to read on paper.
+- `src/art/`: the woven cloth, drawn in code and dithered (`dither.ts`, `weave.ts`), and what it shows where (`scenes.ts`). `components/WeaveCanvas.tsx` plays it at 24 fps while on screen, and draws one settled frame under `prefers-reduced-motion`.
+- `src/components/board/`: the ledger board. Buttons for invoices, transfers and crossings on top; the cloth on a canvas behind them, built from the real `LedgerView` (`boardModel.ts`).
+- `src/components/shell/`: the app's frame: sidebar (collapsible to a rail, `⌘B`), top bar with the mode pill (LOCAL FIXTURE / MAINNET), "Import pain.001" and the wallet.
+- `src/components/ui.tsx`: buttons, chips, labels, cards, dialogs, empty and error states. Pages take their parts from here.
+- `src/state/useLedger.ts`: one fixture ledger and everything a page does with it (the judge path and the free board).
+- `src/components/live/`: the live ledger. `LiveLedger.tsx` draws a `Workspace` and nothing else: every closed button prints its gate's sentence, the one light card says the next step (`nextStep.ts`, tested on the real controller), the confirm sheets print the workspace's own quote lines (`dialogs.tsx`), and the work in flight shows its phases in a panel pinned to the foot of the screen (`OperationDock.tsx`).
+- `src/lib/verify.ts`: what the pages say about a verifier run (verdict, counts, the two headline attacks by their codes, the terminal's lines).
+
+### Looking at the live ledger without a wallet (development only)
+
+`/app/ledger?preview=fake` runs the REAL workspace controller on the functional layer's fake wallet and fake chain (`src/workspace/fake-qie.ts`), under a "Dev preview" banner. Options are listed at the top of `src/components/live/PreviewLedger.tsx` (`&anchor=none`, `&wallet=none`, `&net=wrong`, `&bound=here|elsewhere`, `&decline=connect|send|sign`, `&slow=700`, `&displaced=1`). It is imported only behind `import.meta.env.DEV`: a build contains neither that file nor the test support it uses.
+
+`.shots/` is git-ignored.
+
+## The functional layer
+
+| Folder | What it is |
+| --- | --- |
+| `src/engine` | `EngineApi`: the SPEC section 9 scenarios, `verifyReport` / `verifyReportText` for any report, `fixtures()`, the trusted anchor, the plain-sentence tables. |
+| `src/wallet` | EIP-1193: connect, sign an allocation, send a transaction, wait for 2 confirmations. |
+| `src/workspace` | The headless "Your ledger" workspace: `useWorkspace()` returns `{ state, actions }`. |
+
+The pages talk to the engine only through `src/engine/api.ts`, and to the live ledger only through `src/workspace/api.ts`.
 
 ### The workspace contract (`src/workspace/api.ts`)
 
