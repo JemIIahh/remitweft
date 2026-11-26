@@ -32,6 +32,8 @@ export const KNOWN: Record<string, { title: string; expect: "valid" | "invalid";
   "s6-invoice-amount": { title: "Invoice amount lowered", expect: "invalid", shows: "An invoice amount was lowered after anchoring (50.00 to 30.00) so that it looks paid." },
   "not-anchored": { title: "Never anchored", expect: "invalid", shows: "A consistent report whose hash was never anchored." },
   "event-not-on-chain": { title: "Transfer not on chain", expect: "invalid", shows: "The report cites a transfer the chain does not have." },
+  "wrong-verifier": { title: "A registry nobody trusts", expect: "invalid", shows: "The report names a different ReportAnchor than the one this chain file trusts, so nothing is read from it: any contract can claim to hold an anchor." },
+  "payer-not-bound": { title: "A wallet that belongs to another ledger", expect: "invalid", shows: "The paying wallet is bound to a different ledger on chain, so its transfers can't count here: a wallet belongs to exactly one ledger." },
 };
 
 const reports = import.meta.glob("../../../../fixtures/local/*.report.json", { query: "?raw", import: "default" }) as Record<string, () => Promise<string>>;

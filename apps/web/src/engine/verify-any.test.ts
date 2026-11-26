@@ -40,6 +40,37 @@ describe("bundled fixtures", () => {
   });
 });
 
+describe("the two attacks the registry and the payer binding stop", () => {
+  it("fixtures() lists wrong-verifier and payer-not-bound, both labelled invalid, after the others", async () => {
+    const list = await engine.fixtures();
+    const ids = list.map((f) => f.id);
+    expect(ids).toContain("wrong-verifier");
+    expect(ids).toContain("payer-not-bound");
+    expect(ids.indexOf("wrong-verifier")).toBeGreaterThan(ids.indexOf("event-not-on-chain"));
+    for (const id of ["wrong-verifier", "payer-not-bound"]) {
+      const f = list.find((x) => x.id === id)!;
+      expect(f.expect).toBe("invalid");
+      expect(f.title.length).toBeGreaterThan(3);
+      expect(f.chainFixtureText).toContain("remitweft.chain-fixture");
+    }
+  });
+
+  it.each([
+    ["wrong-verifier", "ledger", "wrong_verifier"],
+    ["payer-not-bound", "payers", "payer_not_bound"],
+  ])("%s verifies INVALID, and only the %s check fails, with %s", async (id, check, code) => {
+    const f = (await engine.fixtures()).find((x) => x.id === id)!;
+    for (const r of [await engine.verifyReport(f.report, { chainFixture: f.chainFixture }), await engine.verifyReportText(f.reportText, { chainFixtureText: f.chainFixtureText })]) {
+      expect(r.verdict).toBe("invalid");
+      expect(r.ok).toBe(false);
+      expect(r.checks.filter((c) => c.status === "fail").map((c) => c.id)).toEqual([check]);
+      expect(r.checks.find((c) => c.id === check)!.codes).toContain(code);
+      expect(r.checks.find((c) => c.id === check)!.plain.length).toBeGreaterThan(20);
+      expect(r.statuses).toEqual([]);
+    }
+  });
+});
+
 describe("whose registry a local-fixture report trusts", () => {
   const s3 = async () => (await loadBundledFixtures()).find((f) => f.id === "s3-signed")!;
 
