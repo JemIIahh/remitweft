@@ -110,6 +110,11 @@ export interface VerifyReport {
   rpc?: { configured: number; reachable: number; blocked: string[] };
   /** set when this run was on a deliberately modified copy */
   tampered?: { kind: TamperKind; what: string };
+  /**
+   * Which ReportAnchor registry this run believed, and why (never the address the report names on its own say-so).
+   * `plain` is a sentence to print under the verdict. Absent only for results that predate it.
+   */
+  trust?: { anchor: Address | null; basis: "pinned" | "supplied" | "fixture-declared" | "none"; plain: string };
 }
 
 export type TamperKind = "amount" | "txHash" | "signer" | "extra-allocation" | "invoice-amount";

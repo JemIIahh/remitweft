@@ -40,6 +40,46 @@ describe("bundled fixtures", () => {
   });
 });
 
+describe("whose registry a local-fixture report trusts", () => {
+  const s3 = async () => (await loadBundledFixtures()).find((f) => f.id === "s3-signed")!;
+
+  it("the dropped chain file's own trustedAnchor, never the report: the result says so and names a SIMULATED registry", async () => {
+    const f = await s3();
+    const r = await engine.verifyReportText(f.reportText, { chainFixtureText: f.chainFixtureText });
+    expect(r.verdict).toBe("valid");
+    expect(r.trust).toMatchObject({ basis: "fixture-declared", anchor: (f.chainFixture as { trustedAnchor: string }).trustedAnchor });
+    expect(r.trust!.plain).toMatch(/SIMULATED contract named by the recorded chain file/);
+  });
+
+  it("a chain file that names no trusted registry leaves it undetermined, with the verifier's own reason", async () => {
+    const f = await s3();
+    const { trustedAnchor: _drop, ...bare } = f.chainFixture as Record<string, unknown>;
+    const r = await engine.verifyReport(f.report, { chainFixture: bare });
+    expect(r.verdict).toBe("undetermined");
+    expect(r.ok).toBe(false);
+    expect(r.checks.find((c) => c.id === "ledger")).toMatchObject({ status: "unknown", code: "no_trusted_anchor" });
+    expect(r.checks.find((c) => c.id === "ledger")!.plain).toMatch(/chain file names no trusted registry/);
+    expect(r.statuses).toEqual([]);
+    expect(r.trust).toMatchObject({ anchor: null, basis: "none" });
+    expect(r.trust!.plain).toMatch(/No registry is trusted/);
+  });
+
+  it("a report that names a different registry than its chain file is rejected: wrong_verifier, nothing read from either", async () => {
+    const f = await s3();
+    const moved = { ...(f.report as Record<string, unknown>), verifier: "0x00000000000000000000000000000000000000bb" };
+    const r = await engine.verifyReport(moved, { chainFixture: f.chainFixture });
+    expect(r.verdict).toBe("invalid");
+    expect(r.checks.find((c) => c.id === "ledger")!.code).toBe("wrong_verifier");
+  });
+
+  it("the mainnet ReportAnchor configured for this site is never offered to a local-fixture report", async () => {
+    const f = await s3();
+    // a site that trusts some real registry must still verify the bundled fixtures against their own simulated one
+    const r = await verifyAnyReport(f.report, { chainFixture: f.chainFixture }, { trustedAnchor: undefined });
+    expect(r.verdict).toBe("valid");
+  });
+});
+
 describe("untrusted input never throws", () => {
   const garbage: unknown[] = [undefined, null, 0, "text", [], {}, { mode: "mainnet" }, { mode: "local-fixture" }, { schema: "remitweft.report/v1" }, [[[[]]]], { a: { b: { c: {} } } }];
   it.each(garbage.map((g, i) => [i, g]))("object #%i comes back as an invalid report with the format check failed", async (_i, g) => {

@@ -124,7 +124,7 @@ describe("chain, input and report codes", () => {
       expect(describeReportCode(c)).not.toBe(c);
     }
     // the verifier's newer codes (trust, payer binding, displaced references) read as sentences too
-    for (const c of ["wrong_verifier", "no_trusted_anchor", "payer_not_bound", "reference_displaced", "duplicate_uetr"]) expect(describeReportCode(c), c).not.toBe(c);
+    for (const c of ["wrong_verifier", "no_trusted_anchor", "reader_not_fixture", "payer_not_bound", "reference_displaced", "duplicate_uetr"]) expect(describeReportCode(c), c).not.toBe(c);
     expect(describeReportCode("brand_new")).toBe("brand_new");
   });
 });

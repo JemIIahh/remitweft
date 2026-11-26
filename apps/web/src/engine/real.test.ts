@@ -291,13 +291,15 @@ describe("tamper: each kind is caught, by the check that should catch it", () =>
 });
 
 describe("undetermined: a chain that cannot be reached is not a pass and not a fail", () => {
+  // A recorded-chain reader (kind "fixture") whose every read fails: the fixture ledger's own registry is its trust root, so the
+  // ledger check passes and only the chain reads are unknown. (A LIVE reader can never check a local-fixture report: see below.)
   const down: ChainReader = {
     chainId: async () => { throw new ChainError("rpc_unavailable", "network error"); },
     headBlock: async () => { throw new ChainError("rpc_unavailable", "network error"); },
     readTransferEvent: async () => ({ ok: false, code: "rpc_unavailable", detail: "https://rpc1mainnet.qie.digital eth_getTransactionReceipt: network error (gave up after 4 attempt(s))" }),
     readAnchor: async () => { throw new ChainError("rpc_unavailable", "network error"); },
-    kind: "live",
-    trustedAnchor: null,
+    kind: "fixture",
+    trustedAnchor: s1().state.cfg.verifier,
     readLatestSeq: async () => { throw new ChainError("rpc_unavailable", "network error"); },
     readPayerLedger: async () => { throw new ChainError("rpc_unavailable", "network error"); },
   };
@@ -314,6 +316,18 @@ describe("undetermined: a chain that cannot be reached is not a pass and not a f
     expect(v.statuses).toEqual([]);
     expect(v.sources).toBeNull();
     expect(v.rpc).toEqual({ configured: 2, reachable: 0, blocked: [] });
+  });
+
+  it("a LIVE reader can't check a local-fixture report: undetermined with reader_not_fixture, and nothing is read from it", async () => {
+    const start = s1();
+    const live = { ...down, kind: "live" as const, trustedAnchor: null };
+    const s = createLedgerSession({ initial: start.state, meta: FIXTURE_META, chain: { kind: "port", port: () => live } });
+    const v = await s.verify();
+    expect(v.verdict).toBe("undetermined");
+    expect(v.checks.find((c) => c.id === "ledger")!.codes).toContain("reader_not_fixture");
+    expect(v.checks.find((c) => c.id === "ledger")!.plain).toMatch(/can only be checked against its own recorded chain file, and this chain connection is a live one/);
+    expect(v.checks.find((c) => c.id === "events")!.status).toBe("skip");
+    expect(v.statuses).toEqual([]);
   });
 
   it("a reader that throws something unexpected is also undetermined, not a crash", async () => {

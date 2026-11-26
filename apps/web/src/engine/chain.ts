@@ -53,6 +53,8 @@ export function fixtureFromEvents(events: readonly TransferEvent[], anchor?: Sim
     }),
     ...(anchor
       ? {
+          // the simulated registry the judge-path ledgers use is this fixture's trust root; a report never names its own
+          trustedAnchor: anchor.verifier,
           anchors: [{ verifier: anchor.verifier, ledgerId: anchor.ledgerId, hashes: { [String(anchor.seq)]: anchor.hash }, latestSeq: anchor.seq }],
           ...(anchor.payers && anchor.payers.length > 0 ? { payerBindings: anchor.payers.map((payer) => ({ verifier: anchor.verifier, payer, ledgerId: anchor.ledgerId })) } : {}),
         }
