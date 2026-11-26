@@ -21,9 +21,11 @@
 #   - a negative act (SPEC §6.2), on a second ledger with its own payer wallet (bound on chain): a signature to INV-A on a
 #     payment that carries INV-P's reference, then INV-P is imported: the signature is DISPLACED, `status` says so, the
 #     report build is refused (`reference_displaced`), the printed `allocate remove --invoice-key ...` withdraws it, the
-#     ledger is clean again, and its report builds, is anchored and the verifier prints VALID;
-#   - the REAL verifier (`pnpm verify`, a separate read-only program) checks the anchored reports against this node and
-#     prints VALID; a tampered copy is INVALID (exit 1);
+#     ledger is clean again, and its report builds, is anchored and the verifier exits 3 with the last line
+#     `VALID (registry supplied by you, not pinned; local chain)`;
+#   - the REAL verifier (`pnpm verify`, a separate read-only program) checks the anchored reports against this node, with
+#     --anchor (a registry supplied by us, not pinned): exit 3, last line `VALID (registry supplied by you, not pinned; local chain)`;
+#     a tampered copy is INVALID (exit 1);
 #   - the second adversarial review's findings, each as a negative act that must be REFUSED: F1a a hand-edited creditorWallet
 #     (pay, payer bind, allocate request, report build all refuse and print nothing), F1b a transfer that never happened
 #     written into the workspace (status shows it unverified, report build re-reads the chain and refuses), F2 the printed
@@ -582,6 +584,29 @@ show "status --offline --local-fixture   on the REAL ledger   (a mainnet ledger 
 if OUT="$(rwf "$DECOY_LEDGER" status --offline --local-fixture 2>&1)"; then fail "a mainnet ledger accepted --local-fixture"; fi
 assert_contains "refused" "$OUT" "recorded as a mainnet ledger"
 
+# --- 4c. a payer that is a contract wallet is noted, not refused (review N1) -------------------------------------------
+# anvil_setCode puts code at a throwaway address of OUR OWN anvil (a local node proven ours above), so the real chain
+# reader sees a contract at the payer. Ordinary key wallets must get no such line.
+step "a payer that is a contract wallet gets one plain line (its binding is only as strong as the contract's call policy)"
+CONTRACT_PAYER="0x000000000000000000000000000000000000c0de"
+cast rpc anvil_setCode "$CONTRACT_PAYER" 0x6000600055 --rpc-url "$RPC" >/dev/null || fail "anvil_setCode failed on our own node"
+[[ "$(cast code "$CONTRACT_PAYER" --rpc-url "$RPC")" == "0x6000600055" ]] || fail "the code was not placed at the throwaway payer"
+# the reader looks at a pinned block a little behind the head, so mine past the one the code was set in (our own anvil only)
+cast rpc anvil_mine 6 --rpc-url "$RPC" >/dev/null || fail "anvil_mine failed on our own node"
+CLEDGER="$WORK/contract-payer.ledger.json"
+rwc() { (cd "$WORK" && node "$CLI" "$@" --ledger-file "$CLEDGER"); }
+rwc init --owner "$TREASURY" --payer "$CONTRACT_PAYER" --signer "$TREASURY" --verifier "$ANCHOR" --salt "0x$(printf 'c0%.0s' $(seq 1 32))" --mode mainnet >/dev/null
+show "payer status --rpc $RPC   (the payer address holds contract code)"
+OUT="$(rwc payer status --rpc "$RPC" 2>&1 || true)"
+say "$OUT" | cut -c1-230 | sed 's/^/        /'
+assert_contains "the contract payer is named as a contract wallet" "$OUT" "is a contract wallet: its binding is only as strong as the contract's own call policy. A guarded multisig (such as Safe) is fine; an open relay can be bound by anyone."
+assert_contains "and it is still reported as not bound (a note, not a pass)" "$OUT" "NOT bound"
+assert_eq "--json flags it" "$(rwc payer status --rpc "$RPC" --json 2>/dev/null | jq -er '.payers[0].contractWallet' || true)" "true"
+show "payer status --rpc $RPC   on a ledger whose payer is an ordinary key wallet"
+OUT="$(rwf "$DECOY_LEDGER" payer status --rpc "$RPC" 2>&1 || true)"
+[[ "$OUT" != *"contract wallet"* ]] || fail "an ordinary key wallet was called a contract wallet"
+ok "no contract note for an ordinary key wallet"
+
 # --- 5. negative act: a signature displaced by a payment's own reference (SPEC §6.2) --------------------------------
 # A second ledger, with its OWN payer wallet (anvil's PUBLIC account #2: the treasury wallet is bound to the first
 # ledger forever), so this act can end the way a real one does: withdrawn, report built, anchored, VERIFIED.
@@ -726,9 +751,9 @@ DVOUT="$(node "$VERIFY_CLI" "$WORK/displaced-final.json" --rpc "$RPC" --anchor "
 DVRC=$?
 set -e
 say "$DVOUT" | sed 's/^/        /'
-assert_eq "verifier exit code on the displacement ledger's report (0 = VALID)" "$DVRC" "0"
-printf '%s\n' "$DVOUT" | grep -qw 'VALID' || fail "the verifier did not print VALID for the displacement ledger's report"
-ok "the verifier printed VALID after the displaced signature was withdrawn"
+assert_eq "verifier exit code on the displacement ledger's report (3 = VALID against a registry supplied by us, not pinned)" "$DVRC" "3"
+assert_eq "verifier last line on the displacement ledger's report" "$(printf '%s\n' "$DVOUT" | tail -n 1)" "VALID (registry supplied by you, not pinned; local chain)"
+ok "the verifier said VALID (registry supplied by you, not pinned; local chain) after the displaced signature was withdrawn"
 
 step "the CLI sent nothing itself: the treasury account's transactions are exactly the setup plus our printed lines"
 # mint (1) + ReportAnchor deploy (1) + bindPayer (1) + three payments (3) + one anchor (1) + the second payer's mint (1) + the second ledger's anchor (1)
@@ -748,9 +773,9 @@ VOUT="$(node "$VERIFY_CLI" "$WORK/report.json" --rpc "$RPC" --anchor "$ANCHOR" -
 VRC=$?
 set -e
 say "$VOUT" | sed 's/^/        /'
-assert_eq "verifier exit code (0 = VALID)" "$VRC" "0"
-printf '%s\n' "$VOUT" | grep -qw 'VALID' || fail "the verifier did not print VALID"
-ok "the verifier printed VALID"
+assert_eq "verifier exit code (3 = VALID against a registry supplied by us, not pinned)" "$VRC" "3"
+assert_eq "verifier last line" "$(printf '%s\n' "$VOUT" | tail -n 1)" "VALID (registry supplied by you, not pinned; local chain)"
+ok "the verifier said VALID (registry supplied by you, not pinned; local chain)"
 jq -c '.batches[0].instructions[0].amount = "1"' "$WORK/report.json" >"$WORK/tampered.json"
 run "pnpm verify tampered.json --rpc $RPC --anchor $ANCHOR   (one invoice amount changed after anchoring)"
 set +e
@@ -774,7 +799,7 @@ say "  INV-A / INV-B     unresolved + ambiguous, then INV-A settled by SIGNER, 2
 say "  INV-P             settled by CHAIN reference, zero signatures"
 say "  payer binding     report build refused while unbound; bindPayer ($BIND_TX) then bound_here; a 2nd bind refused; bound_elsewhere in a 2nd ledger"
 say "  negative act      second ledger, own payer (bound on chain): signature to INV-A displaced by INV-P's reference, reported by status, blocked the report, withdrawn by the printed allocate remove --invoice-key; report built, anchored (anchorOf == hash), real verifier VALID"
-say "  real verifier     VALID (exit 0) on both anchored reports; INVALID (exit 1) on a tampered copy"
+say "  real verifier     exit 3, VALID (registry supplied by you, not pinned; local chain) on both anchored reports; INVALID (exit 1) on a tampered copy"
 say "  review acts       F1a edited creditorWallet: pay / payer bind / allocate request / report build refused, nothing printed; F1b a transfer that never happened: status 'unverified', report build refused after re-reading the chain (tx_not_found)"
 say "                    F2 printed lines carry --from: cast refused the wrong wallet's key for bindPayer (exit $WRC) and for the payment (exit $PRC), nothing sent, wrong wallet still unbound"
 say "                    F4 'M1/INV-7' ambiguous between two invoices: refused, candidates listed with their keys; F5 swapped request file: refused request_changed, --digest required"

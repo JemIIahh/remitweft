@@ -39,6 +39,8 @@ Walk-through on a local node with no funds: `scripts/rehearsal/run.sh`. The real
 
 Rules cannot tell a transfer that happened from one written into the file, so the chain is asked: `report build` re-reads **every** transfer the report would cite (`readTransferEvent`, by transaction hash, the same fields the verifier compares, including the calldata reference) before it writes a report or prints an anchor command, and `status` does the same unless `--offline`. A transfer the chain does not show, or shows differently, refuses the build and turns the invoices resting on it into `unverified`.
 
+`payer status` and `status` also say, in one plain line, when a payer address holds contract code at the pinned block (the chain reader reads it with the binding): "is a contract wallet: its binding is only as strong as the contract's own call policy. A guarded multisig (such as Safe) is fine; an open relay can be bound by anyone." It is a note, never a refusal, and it changes no verdict or exit code.
+
 A workspace whose verifier is not the `REPORT_ANCHOR` pinned in this build is refused (`wrong_verifier`) by **every** command that acts on it (`status` lists it among its failures instead); with nothing pinned yet, every command that targets the registry prints `(not pinned in this build ...)` next to its address.
 
 ## Rehearsal or real: the operator and the build decide, never the file

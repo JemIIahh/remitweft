@@ -311,3 +311,95 @@ describe("init and the pinned ReportAnchor", () => {
     expect(r.out).toContain("remitweft payer bind");
   });
 });
+
+describe("a payer that is a contract wallet is noted, never refused (review N1)", () => {
+  const NOTE = "is a contract wallet: its binding is only as strong as the contract's own call policy. A guarded multisig (such as Safe) is fine; an open relay can be bound by anyone.";
+  const contractReader = (answer: PayerLedgerFn, contractPayers: Address[]) => cliReader(fx(), answer, { contractPayers });
+
+  it("payer status: one plain line under a contract payer, the verdict and exit code unchanged", async () => {
+    const env = await twoPayerLedger(); // PAYER (bound here) + SECOND (unbound)
+    env.setReader(contractReader(defaultPayerLedger, [PAYER]));
+    const r = await env.run(["payer", "status"]);
+    expect(r.code).toBe(1); // SECOND is unbound, exactly as without the note
+    expect(r.out).toContain(`${getAddress(PAYER)} ${NOTE}`);
+    expect(r.out.split(NOTE)).toHaveLength(2); // once, and only for the contract
+    expect(r.out).not.toContain(`${getAddress(SECOND)} ${NOTE}`);
+    expect(r.out).toContain("Not every payer is bound to this ledger");
+    // a contract payer that IS bound is not refused: status stays green when it is the only payer
+    const one = makeEnv();
+    await one.init();
+    one.setReader(contractReader(defaultPayerLedger, [PAYER]));
+    const ok = await one.run(["payer", "status"]);
+    expect(ok.code, ok.err).toBe(0);
+    expect(ok.out).toContain(`${getAddress(PAYER)} ${NOTE}`);
+    expect(ok.out).toContain("Every payer is bound to this ledger.");
+  });
+
+  it("an ordinary key wallet gets no note, and neither does a payer whose read failed", async () => {
+    const env = await twoPayerLedger();
+    env.setReader(contractReader(defaultPayerLedger, []));
+    expect((await env.run(["payer", "status"])).out).not.toContain("contract wallet");
+    env.setReader(contractReader(() => "rpc-down", [PAYER]));
+    const down = await env.run(["payer", "status"]);
+    expect(down.out).not.toContain("contract wallet"); // nothing was read, so nothing is claimed
+  });
+
+  it("an unbound contract payer is still reported unbound (the note does not soften it)", async () => {
+    const env = makeEnv();
+    await env.init();
+    env.setReader(contractReader(() => null, [PAYER]));
+    const r = await env.run(["payer", "status"]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("NOT bound");
+    expect(r.out).toContain(NOTE);
+  });
+
+  it("--json carries contractWallet and the same sentence on that payer only", async () => {
+    const env = await twoPayerLedger();
+    env.setReader(contractReader(defaultPayerLedger, [PAYER]));
+    const j = (await env.run(["payer", "status", "--json"])).json();
+    const byAddr = (a: Address) => j.payers.find((p: { payer: string }) => p.payer.toLowerCase() === a.toLowerCase());
+    expect(byAddr(PAYER)).toMatchObject({ contractWallet: true, contractNote: `${getAddress(PAYER)} ${NOTE}` });
+    expect(byAddr(SECOND).contractWallet).toBeUndefined();
+    expect(byAddr(SECOND).contractNote).toBeUndefined();
+  });
+
+  it("status prints it too, whether the contract payer is bound or not, and never changes the exit code", async () => {
+    for (const [answer, bound] of [[defaultPayerLedger, true], [() => null, false]] as const) {
+      const env = makeEnv();
+      await env.init();
+      env.setReader(contractReader(answer, [PAYER]));
+      const r = await env.run(["status"]);
+      expect(r.out, String(bound)).toContain(`NOTE ${getAddress(PAYER)} ${NOTE}`);
+      expect(r.out.split(NOTE), String(bound)).toHaveLength(2);
+      const plain = makeEnv();
+      await plain.init();
+      plain.setReader(cliReader(fx(), answer));
+      expect(r.code, String(bound)).toBe((await plain.run(["status"])).code);
+    }
+    const j = await (async () => {
+      const env = makeEnv();
+      await env.init();
+      env.setReader(contractReader(defaultPayerLedger, [PAYER]));
+      return (await env.run(["status", "--json"])).json();
+    })();
+    expect(j.payerBindings[0]).toMatchObject({ contractWallet: true });
+  });
+
+  it("status with two payers notes only the contract one", async () => {
+    const env = await twoPayerLedger();
+    env.setReader(contractReader(defaultPayerLedger, [SECOND]));
+    const r = await env.run(["status"]);
+    expect(r.out).toContain(`NOTE ${getAddress(SECOND)} ${NOTE}`);
+    expect(r.out.split(NOTE)).toHaveLength(2);
+    expect(r.out).not.toContain(`${getAddress(PAYER)} ${NOTE}`);
+  });
+
+  it("status --offline reads nothing, so it says nothing about contracts", async () => {
+    const env = makeEnv();
+    await env.init();
+    env.setReader(noChain());
+    const r = await env.run(["status", "--offline"]);
+    expect(r.out).not.toContain("contract wallet");
+  });
+});

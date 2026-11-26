@@ -3,7 +3,7 @@ import { CAST_OPTIONS, listOption, parse } from "../args.js";
 import { castCall, castSendCall, printedRpc, signerFlags } from "../castcmd.js";
 import { CliError, UsageError, type Ctx } from "../context.js";
 import { checksum } from "../format.js";
-import { allBoundHere, bindingLabel, readPayerBindings } from "../payers.js";
+import { allBoundHere, bindingLabel, contractWalletNote, readPayerBindings } from "../payers.js";
 import { hint, loadSound, registryLabel, registryNote } from "../guard.js";
 
 export const PAYER_USAGE = `remitweft payer bind   [--payer <addr>] [--rpc <url>] [--account <keystore> | --cast-signer "<cast flags>"] [--legacy]
@@ -78,7 +78,7 @@ async function statusCmd(args: string[], ctx: Ctx): Promise<number> {
   const ok = allBoundHere(bindings);
 
   if (ctx.json) {
-    ctx.emit({ ok, ledgerId: cfg.ledger.id, verifier: cfg.verifier, verifierPinned: registryNote(ctx, cfg).pinned, verifierNote: registryNote(ctx, cfg).text, payers: bindings });
+    ctx.emit({ ok, ledgerId: cfg.ledger.id, verifier: cfg.verifier, verifierPinned: registryNote(ctx, cfg).pinned, verifierNote: registryNote(ctx, cfg).text, payers: bindings.map((b) => (b.contractWallet === true ? { ...b, contractNote: contractWalletNote(b.payer) } : b)) });
     return ok ? 0 : 1;
   }
   ctx.say(`Payer bindings for ledger ${cfg.ledger.id} (ReportAnchor ${registryLabel(ctx, cfg)})`);
@@ -86,6 +86,7 @@ async function statusCmd(args: string[], ctx: Ctx): Promise<number> {
     const at = b.atBlock === undefined ? "" : `   [block ${b.atBlock}, ${b.sources} ${b.sources === 1 ? "RPC" : "RPCs, which agree"}]`;
     ctx.say(`  ${checksum(b.payer)}  ${bindingLabel(b)}${at}`);
     if (b.state !== "bound_here") ctx.say(`      ${b.message}`);
+    if (b.contractWallet === true) ctx.say(`      ${contractWalletNote(b.payer)}`);
   }
   ctx.say(ok ? "Every payer is bound to this ledger." : "Not every payer is bound to this ledger: the verifier will reject a report built now (payer_not_bound).");
   return ok ? 0 : 1;

@@ -5,7 +5,7 @@ import { contradicted, notConfirmed, recheckEvents, unreadable, unreadableEvents
 import { WITHDRAWABLE, formatFailures, hint, loadChecked, registryLabel, registryNote } from "../guard.js";
 import { formatQusdc } from "../amount.js";
 import { checksum, plural, shortAddr, shortTx, table } from "../format.js";
-import { allBoundHere, bindingCheckFailures, bindingWarnings, readPayerBindings, unreadableBindings, type PayerBinding } from "../payers.js";
+import { allBoundHere, bindingCheckFailures, bindingWarnings, contractWalletNote, contractWalletNotes, readPayerBindings, unreadableBindings, type PayerBinding } from "../payers.js";
 import { invoiceLabels } from "../resolve.js";
 import { clean, hex, uint } from "../shell.js";
 
@@ -69,7 +69,7 @@ export async function status(args: string[], ctx: Ctx): Promise<number> {
     const trustedView = { ...view, invoices: view.invoices.map((i) => (shown(i) === i.status ? i : { ...i, status: "unverified", engineStatus: i.status })) };
     ctx.emit({
       ok, mode: cfg.mode, ledger: cfg.ledger, verifier: cfg.verifier, verifierPinned: registryNote(ctx, cfg).pinned, verifierNote: registryNote(ctx, cfg).text,
-      payerBindings: payers, view: trustedView, ruleFailures: rules.failures, workspaceSound: !unsound,
+      payerBindings: payers === null ? null : payers.map((b) => (b.contractWallet === true ? { ...b, contractNote: contractWalletNote(b.payer) } : b)), view: trustedView, ruleFailures: rules.failures, workspaceSound: !unsound,
       transfersReRead: offline ? "offline" : bad.length > 0 ? "contradicted" : unread.length > 0 ? "unreadable" : "confirmed", eventChecks: checks,
     });
     return ok ? 0 : 1;
@@ -102,6 +102,8 @@ export async function status(args: string[], ctx: Ctx): Promise<number> {
     // a failed read is one plain line, never an error: the tables below are still true
     for (const f of bindingCheckFailures(payers)) ctx.say(`  ${f}`);
   }
+  // not a refusal, whatever the binding says: a contract payer is only as strong as its own call policy
+  for (const n of contractWalletNotes(payers ?? [])) ctx.say(`  NOTE ${n}`);
   ctx.say();
 
   if (view.invoices.length === 0) {

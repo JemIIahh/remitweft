@@ -5,18 +5,18 @@ RemitWeft zero-funds rehearsal
 
 ==> [1] build the CLI bundle (packages/cli/dist/remitweft.mjs)
     $ pnpm --filter remitweft build
-    ok: single-file bundle with shebang: 523768 bytes, runs on bare Node v22.22.2
+    ok: single-file bundle with shebang: 525022 bytes, runs on bare Node v22.22.2
 
 ==> [2] build the verifier bundle (packages/verify/dist/cli.mjs): a separate read-only program that re-checks a report
     $ pnpm --filter remitweft-verify build
     ok: verifier bundle built, and it takes --anchor <the registry to trust>
 
 ==> [3] start anvil (chain id 1990, paris) on a free port, and prove the node is OURS before sending anything
-    port 8545 (free), genesis timestamp marker 1716620125
-    ok: the process listening on port 8545 is the anvil we started (pid 88890)
+    port 8545 (free), genesis timestamp marker 1673177879
+    ok: the process listening on port 8545 is the anvil we started (pid 69391)
     ok: chain id = 1990
-    ok: genesis block timestamp = this run's marker (the node is ours) = 1716620125
-    anvil pid 88890 on http://127.0.0.1:8545 (will be stopped by exact PID on exit)
+    ok: genesis block timestamp = this run's marker (the node is ours) = 1673177879
+    anvil pid 69391 on http://127.0.0.1:8545 (will be stopped by exact PID on exit)
 
 ==> [4] put MockQUSDC (LOCAL REHEARSAL ONLY) at the pinned QUSDC address and fund the treasury with 100 QUSDC
     $ cast rpc anvil_setCode 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 <MockQUSDC runtime, 2806 hex chars>
@@ -300,7 +300,7 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
 ==> [18] report build: seq and previous hash come from the contract on the node; then run the printed anchor command
     $ remitweft report build --rpc http://127.0.0.1:8545 --out report.json --cast-signer='--private-key $TREASURY_KEY'
         Report built: report.json   (mode mainnet)
-          hash      0x57200a34a02f86c0dfb2e85a8b5b2201136b794a95aab0b7acff443f74e511f8   (keccak256 of the file's exact bytes)
+          hash      0xc25e6070a34d8c7c02e0f3f1f9d1995a4bec03250066bc82a29c0fe3d5870198   (keccak256 of the file's exact bytes)
           seq       1   read from the contract at block 14 (1 RPC): latestSeq 0
           prev      none (first report in this ledger)
           registry  0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 (not pinned in this build: nothing but this workspace says it is the right contract; a verifier checks a mainnet report against it only with --anchor <address>)
@@ -308,23 +308,23 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
           contents  3 invoices, 3 transfers, 1 signed allocation, 2 chain references
           invoices  INV-A settled, INV-B outstanding, INV-P settled
         Anchor it FROM the ledger owner 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (the ledger id is derived from the sender, so any other account writes to a different ledger). The command carries --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266, so cast refuses any other wallet. This spends gas:
-          cast send 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "anchor(bytes32,bytes32,uint64)" 0xabababababababababababababababababababababababababababababababab 0x57200a34a02f86c0dfb2e85a8b5b2201136b794a95aab0b7acff443f74e511f8 1 --rpc-url http://127.0.0.1:8545 --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --private-key $TREASURY_KEY
-        After 2 confirmations, read it back (must print 0x57200a34a02f86c0dfb2e85a8b5b2201136b794a95aab0b7acff443f74e511f8):
+          cast send 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "anchor(bytes32,bytes32,uint64)" 0xabababababababababababababababababababababababababababababababab 0xc25e6070a34d8c7c02e0f3f1f9d1995a4bec03250066bc82a29c0fe3d5870198 1 --rpc-url http://127.0.0.1:8545 --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --private-key $TREASURY_KEY
+        After 2 confirmations, read it back (must print 0xc25e6070a34d8c7c02e0f3f1f9d1995a4bec03250066bc82a29c0fe3d5870198):
           cast call 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "anchorOf(bytes32,uint64)(bytes32)" 0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de 1 --rpc-url http://127.0.0.1:8545
         Then verify: pnpm verify report.json
     ok: first report contains [seq       1]
     ok: no predecessor contains [prev      none]
-    ok: hash = keccak256 of the exact bytes of report.json = 0x57200a34a02f86c0dfb2e85a8b5b2201136b794a95aab0b7acff443f74e511f8
+    ok: hash = keccak256 of the exact bytes of report.json = 0xc25e6070a34d8c7c02e0f3f1f9d1995a4bec03250066bc82a29c0fe3d5870198
     ok: report mode = mainnet
     $ (running the printed anchor line)
-    anchor tx 0x890a7e4f8f0918fbb85408823e9f50e42a3c74a565a0ee68d5a52b8e45dfe7fd
-    ok: cast call anchorOf(ledgerId, 1) = 0x57200a34a02f86c0dfb2e85a8b5b2201136b794a95aab0b7acff443f74e511f8
+    anchor tx 0xfa7656c66529587b0d1c3fc2a4efba5db27001697c7e3b69ee8dd24fba779a4d
+    ok: cast call anchorOf(ledgerId, 1) = 0xc25e6070a34d8c7c02e0f3f1f9d1995a4bec03250066bc82a29c0fe3d5870198
     ok: cast call latestSeq(ledgerId) = 1
 
 ==> [19] a second report build now reads seq 2 and prevReportHash = the anchored hash (chain pick, no transaction sent)
     ok: second report contains [seq       2]
-    ok: predecessor contains [prev      0x57200a34a02f86c0dfb2e85a8b5b2201136b794a95aab0b7acff443f74e511f8]
-    ok: report2.prevReportHash = 0x57200a34a02f86c0dfb2e85a8b5b2201136b794a95aab0b7acff443f74e511f8
+    ok: predecessor contains [prev      0xc25e6070a34d8c7c02e0f3f1f9d1995a4bec03250066bc82a29c0fe3d5870198]
+    ok: report2.prevReportHash = 0xc25e6070a34d8c7c02e0f3f1f9d1995a4bec03250066bc82a29c0fe3d5870198
 
 ==> [20] negative act (review finding F1a): INV-A's creditorWallet is edited by hand in the workspace -> pay, payer bind, allocate request and report build all REFUSE
     ok: the edit changed exactly the wallet = 0x00000000000000000000000000000000000e0e1e
@@ -418,18 +418,31 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
     $ remitweft status --offline --local-fixture   on the REAL ledger   (a mainnet ledger is never operated as a rehearsal)
     ok: refused contains [recorded as a mainnet ledger]
 
-==> [24] a wallet bound to ONE ledger cannot pay for another: a throwaway ledger naming the treasury wallet as payer
+==> [24] a payer that is a contract wallet gets one plain line (its binding is only as strong as the contract's call policy)
+    $ remitweft payer status --rpc http://127.0.0.1:8545   (the payer address holds contract code)
+        Payer bindings for ledger 0x223217bb75ab327124a066bb5973d6c433fdc500d5dfeb73ab69c8181324a840 (ReportAnchor 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 (not pinned in this build: nothing but this workspace says it is the right contr
+          0x000000000000000000000000000000000000c0DE  NOT bound   [block 23, 1 RPC]
+              0x000000000000000000000000000000000000c0DE is NOT bound to this ledger, so the verifier will reject this report: payer_not_bound. Run `remitweft payer bind`, send the printed command from that wallet, wait for 2 confirmation
+              0x000000000000000000000000000000000000c0DE is a contract wallet: its binding is only as strong as the contract's own call policy. A guarded multisig (such as Safe) is fine; an open relay can be bound by anyone.
+        Not every payer is bound to this ledger: the verifier will reject a report built now (payer_not_bound).
+    ok: the contract payer is named as a contract wallet contains [is a contract wallet: its binding is only as strong as the contract's own call policy. A guarded multisig (such as Safe) is fine; an open relay can be bound by anyone.]
+    ok: and it is still reported as not bound (a note, not a pass) contains [NOT bound]
+    ok: --json flags it = true
+    $ remitweft payer status --rpc http://127.0.0.1:8545   on a ledger whose payer is an ordinary key wallet
+    ok: no contract note for an ordinary key wallet
+
+==> [25] a wallet bound to ONE ledger cannot pay for another: a throwaway ledger naming the treasury wallet as payer
     $ remitweft init (another ledger, same wallets, another salt)
     $ remitweft payer status --rpc http://127.0.0.1:8545   (the wallet is already bound to the FIRST ledger, forever)
     ok: state in the other ledger = bound_elsewhere
     ok: bound to the first ledger = 0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de
 
-==> [25] negative act: a displacement ledger with its own payer wallet; sign a payment that carries INV-P's reference to INV-A BEFORE INV-P is imported
+==> [26] negative act: a displacement ledger with its own payer wallet; sign a payment that carries INV-P's reference to INV-A BEFORE INV-P is imported
     second payer (anvil account #2) 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC
     $ remitweft init (a second ledger: owner and signer the treasury, payer = the second wallet, another salt)
     $ cast send MockQUSDC mint(address,uint256) 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC 5000000   (the LOCAL mock faucet: funds the second payer)
 
-==> [26] negative act (review finding F2): the printed bindPayer carries --from <payer>, so cast REFUSES any other wallet's key (it would have bound the wrong wallet, permanently)
+==> [27] negative act (review finding F2): the printed bindPayer carries --from <payer>, so cast REFUSES any other wallet's key (it would have bound the wrong wallet, permanently)
     wrong wallet (anvil account #3) 0x90F79bf6EB2c4f870365E785982E1f101E93b906: not a payer of any ledger
     $ remitweft payer bind --rpc http://127.0.0.1:8545 --cast-signer='--private-key $WRONG_KEY'   (the operator reached for the wrong wallet's key)
         Bind this payer to ledger 0x3fc41fdac202f64a431f9857d2bfcc6547864753433d184f9c3c87bf91bd91b2 on the ReportAnchor 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 (not pinned in this build: nothing but this workspace says it is the right contract; a verifier checks a mainnet report against it only with --anchor <address>).
@@ -460,24 +473,24 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
     $ (running the printed line with the second wallet's key)
     ok: cast refuses the wrong wallet for the payment too contains [does not match the sender]
     $ cast send 0x3F43DA82eC9A4f5285F10FaF1F26EcA7319E5DA5 <the printed calldata> --from 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC   (the harness sends the printed calldata as the second ledger's payer)
-    sent tx 0x8896262c832a8c84dad35a3da5a98e3dc21afe43336ffc6aecad9abf572ace29
-    $ remitweft event add 0x8896262c832a8c84dad35a3da5a98e3dc21afe43336ffc6aecad9abf572ace29 --rpc http://127.0.0.1:8545   (it carries INV-P's reference, but INV-P is not in this ledger yet)
-        Recorded: 0x8896262c…2ace29#0  (CHAIN)
+    sent tx 0xf2696e5294f3e9e4ba017b5f45511e50c2a99cdca3fa0f451610f86cac088f40
+    $ remitweft event add 0xf2696e5294f3e9e4ba017b5f45511e50c2a99cdca3fa0f451610f86cac088f40 --rpc http://127.0.0.1:8545   (it carries INV-P's reference, but INV-P is not in this ledger yet)
+        Recorded: 0xf2696e52…088f40#0  (CHAIN)
           from          0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC   (ledger payer)
           to            0x70997970C51812dc3A010C7d01b50e0d17dc79C8
           value         2.50 QUSDC
-          block         25, 3 confirmations, read from 1 RPC
+          block         31, 3 confirmations, read from 1 RPC
           call          direct transfer to the QUSDC contract
           reference     carries UETR c4a7e815-6f2d-4b90-a3c8-0d1e9f7b6a32 but it matches no imported invoice from this payer to this recipient; ignored
           could settle  INV-A, INV-B   AMBIGUOUS
-    $ remitweft allocate request --invoice INV-A --event 0x8896262c832a8c84dad35a3da5a98e3dc21afe43336ffc6aecad9abf572ace29:0 --amount 2.50 --out D-A.json
-    $ remitweft allocate add --request D-A.json --digest 0xf47ac7681432129fc56cb6a79eaaf580e05921ae4c6817dc4d97d63de88d3f6d --signature 0x709e1d0226f7b1e6e09aef83fc5d6a7e7be627e434f4e1905539e038d6b86cbb7d5a5843b36a144754e1841b002c6ed3623b9fa9790d055ab9b1982e613c86671c
-        Accepted: 2.50 QUSDC of 0x8896262c…2ace29#0 allocated to INV-A, signed by 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (SIGNER).
+    $ remitweft allocate request --invoice INV-A --event 0xf2696e5294f3e9e4ba017b5f45511e50c2a99cdca3fa0f451610f86cac088f40:0 --amount 2.50 --out D-A.json
+    $ remitweft allocate add --request D-A.json --digest 0xbddc2c4a7adeae594b25b3cedc2f8b2fe3e9efe2c8003ef053d0789d7089b77a --signature 0x7d14f7c47815b67e25079682e711ac01889cfb92aea06b2f0487f592fd699cd63ac9f2a09e2f437294acb10b4e897458ab0793ec6935bb8604790429f35642681b
+        Accepted: 2.50 QUSDC of 0xf2696e52…088f40#0 allocated to INV-A, signed by 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (SIGNER).
         INV-A is now partial (2.50 of 5.00 allocated).
     ok: the signature is accepted while INV-P is unknown contains [allocated to INV-A]
     ok: clean so far contains [ISSUES  none]
 
-==> [27] INV-P arrives: the payment's own reference wins, the signature is DISPLACED, status says so, the report is blocked
+==> [28] INV-P arrives: the payment's own reference wins, the signature is DISPLACED, status says so, the report is blocked
     $ remitweft import partial-payments.xml --source sample
         Imported RWFT-SAMPLE-0002 (sample, pain.001.001.09): 1 added, 0 already imported (ignored), 0 conflicts
           + INV-P  5.00 QUSDC  Acme Supplies Ltd
@@ -493,20 +506,20 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
           ID     SUPPLIER            DUE  ALLOCATED  STATUS       EVIDENCE
           INV-A  Acme Supplies Ltd  5.00       0.00  outstanding  SIGNER
               nothing received that could settle it, 5.00 still owed
-              Signature for INV-A is displaced: this payment carries INV-P's reference. Withdraw it with `remitweft allocate remove --invoice-key 0x88ad8145df0bd7701b8145ee7ab669b3befd78b525f811d1658b754cdd6d5c26 --event 0x8896262c832a8c84dad35a3da5a98e3dc21afe43336ffc6aecad9abf572ace29:0`.
+              Signature for INV-A is displaced: this payment carries INV-P's reference. Withdraw it with `remitweft allocate remove --invoice-key 0x88ad8145df0bd7701b8145ee7ab669b3befd78b525f811d1658b754cdd6d5c26 --event 0xf2696e5294f3e9e4ba017b5f45511e50c2a99cdca3fa0f451610f86cac088f40:0`.
           INV-B  Acme Supplies Ltd  5.00       0.00  outstanding  -
               nothing received that could settle it, 5.00 still owed
           INV-P  Acme Supplies Ltd  5.00       2.50  partial      CHAIN
               2.50 allocated, 2.50 still owed
         
         TRANSFERS (CHAIN: each one re-read from QIE by transaction hash just now and equal to the workspace, field by field)
-          0x8896262c…2ace29#0  2.50 QUSDC  0x3C44…93BC -> 0x7099…79C8  block 25
+          0xf2696e52…088f40#0  2.50 QUSDC  0x3C44…93BC -> 0x7099…79C8  block 31
               allocated 2.50 · remaining 0.00 · fully allocated · carries reference -> INV-P
         
         TOTALS  due 15.00 · allocated 2.50 · outstanding 12.50 · transferred 2.50 · unallocated on chain 0.00
         ISSUES  2 issues
-          - reference_displaced: signed allocation of 2500000 to invoice INV-A (0x88ad8145) from event 1990:0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5:0x8896262c832a8c84dad35a3da5a98e3dc21afe43336ffc6aecad9abf572ace29:0 does not fit and is displaced: event 1990:0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5:0x8896262c832a8c84dad35a3da5a98e3dc21afe43336ffc6aecad9abf572ace29:0 has only 0 left, because its chain reference gives it to invoice INV-P (0x65911761). Withdraw it (removeSignedAllocation) to make the ledger valid again
-          - event_overallocated: event 1990:0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5:0x8896262c832a8c84dad35a3da5a98e3dc21afe43336ffc6aecad9abf572ace29:0 has 5000000 allocated but transferred only 2500000
+          - reference_displaced: signed allocation of 2500000 to invoice INV-A (0x88ad8145) from event 1990:0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5:0xf2696e5294f3e9e4ba017b5f45511e50c2a99cdca3fa0f451610f86cac088f40:0 does not fit and is displaced: event 1990:0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5:0xf2696e5294f3e9e4ba017b5f45511e50c2a99cdca3fa0f451610f86cac088f40:0 has only 0 left, because its chain reference gives it to invoice INV-P (0x65911761). Withdraw it (removeSignedAllocation) to make the ledger valid again
+          - event_overallocated: event 1990:0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5:0xf2696e5294f3e9e4ba017b5f45511e50c2a99cdca3fa0f451610f86cac088f40:0 has 5000000 allocated but transferred only 2500000
     ok: displaced wording contains [Signature for INV-A is displaced: this payment carries INV-P's reference. Withdraw it with]
     ok: the issue code contains [reference_displaced]
     ok: the printed hint names the invoice by its key, not its id contains [allocate remove --invoice-key 0x]
@@ -515,15 +528,15 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
     ok: the signature is listed on INV-A as a reference_displaced conflict = reference_displaced
     $ remitweft report build --rpc http://127.0.0.1:8545 --out displaced-report.json   (must refuse while the signature is displaced)
         error: this workspace fails the engine's own consistency rules, so `report build` will not print anything from it:
-          - reference_displaced: signed allocation of 2500000 to invoice INV-A (0x88ad8145) from event 1990:0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5:0x8896262c832a8c84dad35a3da5a98e3dc21afe43336ffc6aecad9abf572ace29:0 does not fit and is displaced: event 1990:0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5:0x8896262c832a8c84dad35a3da5a98e3dc21afe43336ffc6aecad9abf572ace29:0 has only 0 left, because its chain reference gives it to invoice INV-P (0x65911761). Withdraw it (removeSignedAllocation) to make the ledger valid again
-          - event_overallocated: event 1990:0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5:0x8896262c832a8c84dad35a3da5a98e3dc21afe43336ffc6aecad9abf572ace29:0 has 5000000 allocated but transferred only 2500000
+          - reference_displaced: signed allocation of 2500000 to invoice INV-A (0x88ad8145) from event 1990:0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5:0xf2696e5294f3e9e4ba017b5f45511e50c2a99cdca3fa0f451610f86cac088f40:0 does not fit and is displaced: event 1990:0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5:0xf2696e5294f3e9e4ba017b5f45511e50c2a99cdca3fa0f451610f86cac088f40:0 has only 0 left, because its chain reference gives it to invoice INV-P (0x65911761). Withdraw it (removeSignedAllocation) to make the ledger valid again
+          - event_overallocated: event 1990:0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5:0xf2696e5294f3e9e4ba017b5f45511e50c2a99cdca3fa0f451610f86cac088f40:0 has 5000000 allocated but transferred only 2500000
         `remitweft status` shows each one with the `remitweft allocate remove` command that withdraws it.
     ok: report build refuses contains [reference_displaced]
     ok: nothing was written by the refused build
 
-==> [28] allocate remove: run the command status printed; the ledger is clean again; the report builds, is anchored, and the real verifier says VALID
-    $ remitweft allocate remove --invoice-key 0x88ad8145df0bd7701b8145ee7ab669b3befd78b525f811d1658b754cdd6d5c26 --event 0x8896262c832a8c84dad35a3da5a98e3dc21afe43336ffc6aecad9abf572ace29:0
-        Withdrawn: the signed allocation of 2.50 QUSDC from 0x8896262c…2ace29#0 to INV-A (signed by 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266).
+==> [29] allocate remove: run the command status printed; the ledger is clean again; the report builds, is anchored, and the real verifier says VALID
+    $ remitweft allocate remove --invoice-key 0x88ad8145df0bd7701b8145ee7ab669b3befd78b525f811d1658b754cdd6d5c26 --event 0xf2696e5294f3e9e4ba017b5f45511e50c2a99cdca3fa0f451610f86cac088f40:0
+        Withdrawn: the signed allocation of 2.50 QUSDC from 0xf2696e52…088f40#0 to INV-A (signed by 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266).
         INV-A is now outstanding (0.00 of 5.00 allocated).
         A report that was already anchored is unaffected; the next report will not contain this signature.
     ok: withdrawn contains [Withdrawn: the signed allocation of 2.50 QUSDC]
@@ -532,33 +545,33 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
     ok: second removal contains [there is no signed allocation]
     $ remitweft report build --rpc http://127.0.0.1:8545 --out displaced-final.json --cast-signer='--private-key $TREASURY_KEY'
         Report built: displaced-final.json   (mode mainnet)
-          hash      0x8a99591a2345473cb673235da696b83dc10c1f595e8ec6b3405e8a50aa0632f7   (keccak256 of the file's exact bytes)
-          seq       1   read from the contract at block 26 (1 RPC): latestSeq 0
+          hash      0xe51c1893551a89d4497298338ba584b4aa53189244f5a426d970e64b1604ba59   (keccak256 of the file's exact bytes)
+          seq       1   read from the contract at block 32 (1 RPC): latestSeq 0
           prev      none (first report in this ledger)
           registry  0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 (not pinned in this build: nothing but this workspace says it is the right contract; a verifier checks a mainnet report against it only with --anchor <address>)
           chain     1 cited transfer re-read from QIE by transaction hash just now; every field matches the workspace
           contents  3 invoices, 1 transfer, 0 signed allocations, 1 chain reference
           invoices  INV-A outstanding, INV-B outstanding, INV-P partial
         Anchor it FROM the ledger owner 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 (the ledger id is derived from the sender, so any other account writes to a different ledger). The command carries --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266, so cast refuses any other wallet. This spends gas:
-          cast send 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "anchor(bytes32,bytes32,uint64)" 0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd 0x8a99591a2345473cb673235da696b83dc10c1f595e8ec6b3405e8a50aa0632f7 1 --rpc-url http://127.0.0.1:8545 --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --private-key $TREASURY_KEY
-        After 2 confirmations, read it back (must print 0x8a99591a2345473cb673235da696b83dc10c1f595e8ec6b3405e8a50aa0632f7):
+          cast send 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "anchor(bytes32,bytes32,uint64)" 0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd 0xe51c1893551a89d4497298338ba584b4aa53189244f5a426d970e64b1604ba59 1 --rpc-url http://127.0.0.1:8545 --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --private-key $TREASURY_KEY
+        After 2 confirmations, read it back (must print 0xe51c1893551a89d4497298338ba584b4aa53189244f5a426d970e64b1604ba59):
           cast call 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "anchorOf(bytes32,uint64)(bytes32)" 0x3fc41fdac202f64a431f9857d2bfcc6547864753433d184f9c3c87bf91bd91b2 1 --rpc-url http://127.0.0.1:8545
         Then verify: pnpm verify displaced-final.json
     $ (running the printed anchor line)
-    ok: cast call anchorOf(second ledger, 1) = 0x8a99591a2345473cb673235da696b83dc10c1f595e8ec6b3405e8a50aa0632f7
+    ok: cast call anchorOf(second ledger, 1) = 0xe51c1893551a89d4497298338ba584b4aa53189244f5a426d970e64b1604ba59
     $ pnpm verify displaced-final.json --rpc http://127.0.0.1:8545 --anchor 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512
-        Report hash  0x8a99591a2345473cb673235da696b83dc10c1f595e8ec6b3405e8a50aa0632f7
+        Report hash  0xe51c1893551a89d4497298338ba584b4aa53189244f5a426d970e64b1604ba59
         Mode         mainnet
-        Registry     0xe7f1725e7734ce288f8367e1bb143e90bb3f0512  (supplied by the person running this verifier, not pinned)
+        Registry     0xe7f1725e7734ce288f8367e1bb143e90bb3f0512  supplied by the person running this verifier (not pinned)
         
-        PASS  Report format — Well-formed remitweft.report/v1 (3 invoices, 1 transfer, 0 signed allocations). Report hash 0x8a99591a2345473cb673235da696b83dc10c1f595e8ec6b3405e8a50aa0632f7.
-        PASS  Ledger identity and registry — ledger.id is keccak256(owner, salt) (0x3fc41fda…bd91b2), and the report's registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 is the ReportAnchor address supplied by the person running this verifier (not pinned).
-        PASS  Paying wallets bound on chain [CHAIN] — The 1 paying wallet is bound to this ledger on the trusted registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 (each wallet called bindPayer itself; read at block 29).
+        PASS  Report format — Well-formed remitweft.report/v1 (3 invoices, 1 transfer, 0 signed allocations). Report hash 0xe51c1893551a89d4497298338ba584b4aa53189244f5a426d970e64b1604ba59.
+        PASS  Ledger identity and registry — ledger.id is keccak256(owner, salt) (0x3fc41fda…bd91b2), and the report's registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 is the ReportAnchor supplied by the person running this verifier (not pinned).
+        PASS  Paying wallets bound on chain [CHAIN] — The 1 paying wallet is bound to this ledger on the trusted registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 (each wallet called bindPayer itself; read at block 35).
         PASS  Transfers re-read from QIE [CHAIN] — The 1 transfer was re-read by transaction hash from chain 1990 and matches the report field by field (1 independent RPC source per read).
         PASS  Chain references [CHAIN] — The 1 chain-reference allocation in the report equals the one recomputed from the verified transfers.
         PASS  Signed allocations [SIGNER] — The report contains no signed allocations, so there was no signature to check.
         PASS  Accounting rules — Rules hold over the whole ledger: no transfer or invoice is over-allocated, no invoice/transfer pair is allocated twice, counterparties and keys are consistent (3 invoices, 1 transfer).
-        PASS  On-chain anchor [CHAIN] — Report hash 0x8a99591a…0632f7 is anchored at seq 1 in ReportAnchor 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512, read at block 29 from 1 independent RPC source.
+        PASS  On-chain anchor [CHAIN] — Report hash 0xe51c1893…04ba59 is anchored at seq 1 in ReportAnchor 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512, read at block 35 from 1 independent RPC source.
         PASS  Invoice result — 3 invoices: 1 partial, 2 outstanding. Statuses come from the allocations above; each is tagged CHAIN, SIGNER or IMPORTED.
         
         Independent RPC sources behind chain reads: 1.
@@ -570,7 +583,7 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
           INV-B    Acme Supplies Ltd  5.00       0.00  outstanding  IMPORTED
             no allocation and no transfer that could match
           INV-P    Acme Supplies Ltd  5.00       2.50  partial      IMPORTED + CHAIN
-            CHAIN       2.50  from tx 0x8896262c…ce29 #0, reference carried in the payment's calldata
+            CHAIN       2.50  from tx 0xf2696e52…8f40 #0, reference carried in the payment's calldata
         
         IMPORTED = invoice ids, suppliers and amounts come from the sample pain.001 file; the chain was never asked about them.
         CHAIN = re-read from QIE (a transfer, or a reference in its calldata). SIGNER = an allocation signed by an authorized treasury signer.
@@ -588,32 +601,33 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
           - that a plain transfer was meant for a given invoice (that is exactly what the signature says)
           - that a later report still contains everything an earlier report disclosed (every anchor is permanent, so compare the reports of consecutive sequence numbers yourself)
         
-        VALID
-    ok: verifier exit code on the displacement ledger's report (0 = VALID) = 0
-    ok: the verifier printed VALID after the displaced signature was withdrawn
+        VALID (registry supplied by you, not pinned; local chain)
+    ok: verifier exit code on the displacement ledger's report (3 = VALID against a registry supplied by us, not pinned) = 3
+    ok: verifier last line on the displacement ledger's report = VALID (registry supplied by you, not pinned; local chain)
+    ok: the verifier said VALID (registry supplied by you, not pinned; local chain) after the displaced signature was withdrawn
 
-==> [29] the CLI sent nothing itself: the treasury account's transactions are exactly the setup plus our printed lines
+==> [30] the CLI sent nothing itself: the treasury account's transactions are exactly the setup plus our printed lines
     ok: treasury nonce = 9
     gas used on anvil (mock token; use as a rough guide only):
       plain transfer (68-byte calldata)      51447
       referenced transfer (88-byte calldata) 34667
       bindPayer(ledgerId)                    45629
-      anchor(salt, hash, seq)                69762
+      anchor(salt, hash, seq)                69750
 
-==> [30] the REAL verifier checks the anchored report of the first ledger against this node, and a tampered copy
+==> [31] the REAL verifier checks the anchored report of the first ledger against this node, and a tampered copy
     $ pnpm verify report.json --rpc http://127.0.0.1:8545 --anchor 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512
-        Report hash  0x57200a34a02f86c0dfb2e85a8b5b2201136b794a95aab0b7acff443f74e511f8
+        Report hash  0xc25e6070a34d8c7c02e0f3f1f9d1995a4bec03250066bc82a29c0fe3d5870198
         Mode         mainnet
-        Registry     0xe7f1725e7734ce288f8367e1bb143e90bb3f0512  (supplied by the person running this verifier, not pinned)
+        Registry     0xe7f1725e7734ce288f8367e1bb143e90bb3f0512  supplied by the person running this verifier (not pinned)
         
-        PASS  Report format — Well-formed remitweft.report/v1 (3 invoices, 3 transfers, 1 signed allocation). Report hash 0x57200a34a02f86c0dfb2e85a8b5b2201136b794a95aab0b7acff443f74e511f8.
-        PASS  Ledger identity and registry — ledger.id is keccak256(owner, salt) (0x97ede22f…ee75de), and the report's registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 is the ReportAnchor address supplied by the person running this verifier (not pinned).
-        PASS  Paying wallets bound on chain [CHAIN] — The 1 paying wallet is bound to this ledger on the trusted registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 (each wallet called bindPayer itself; read at block 29).
+        PASS  Report format — Well-formed remitweft.report/v1 (3 invoices, 3 transfers, 1 signed allocation). Report hash 0xc25e6070a34d8c7c02e0f3f1f9d1995a4bec03250066bc82a29c0fe3d5870198.
+        PASS  Ledger identity and registry — ledger.id is keccak256(owner, salt) (0x97ede22f…ee75de), and the report's registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 is the ReportAnchor supplied by the person running this verifier (not pinned).
+        PASS  Paying wallets bound on chain [CHAIN] — The 1 paying wallet is bound to this ledger on the trusted registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 (each wallet called bindPayer itself; read at block 35).
         PASS  Transfers re-read from QIE [CHAIN] — All 3 transfers were re-read by transaction hash from chain 1990 and match the report field by field (1 independent RPC source per read).
         PASS  Chain references [CHAIN] — The 2 chain-reference allocations in the report equal the ones recomputed from the verified transfers.
         PASS  Signed allocations [SIGNER] — 1 signed allocation: every EIP-712 signature recovers to an authorized signer and matches its disclosed invoice and transfer.
         PASS  Accounting rules — Rules hold over the whole ledger: no transfer or invoice is over-allocated, no invoice/transfer pair is allocated twice, counterparties and keys are consistent (3 invoices, 3 transfers).
-        PASS  On-chain anchor [CHAIN] — Report hash 0x57200a34…e511f8 is anchored at seq 1 in ReportAnchor 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512, read at block 29 from 1 independent RPC source.
+        PASS  On-chain anchor [CHAIN] — Report hash 0xc25e6070…870198 is anchored at seq 1 in ReportAnchor 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512, read at block 35 from 1 independent RPC source.
         PASS  Invoice result — 3 invoices: 2 settled, 1 outstanding. Statuses come from the allocations above; each is tagged CHAIN, SIGNER or IMPORTED.
         
         Independent RPC sources behind chain reads: 1.
@@ -644,17 +658,18 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
           - that a plain transfer was meant for a given invoice (that is exactly what the signature says)
           - that a later report still contains everything an earlier report disclosed (every anchor is permanent, so compare the reports of consecutive sequence numbers yourself)
         
-        VALID
-    ok: verifier exit code (0 = VALID) = 0
-    ok: the verifier printed VALID
+        VALID (registry supplied by you, not pinned; local chain)
+    ok: verifier exit code (3 = VALID against a registry supplied by us, not pinned) = 3
+    ok: verifier last line = VALID (registry supplied by you, not pinned; local chain)
+    ok: the verifier said VALID (registry supplied by you, not pinned; local chain)
     $ pnpm verify tampered.json --rpc http://127.0.0.1:8545 --anchor 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512   (one invoice amount changed after anchoring)
-        Report hash  0x4d0cff0849b350896dba2d9bba5953922d59ac67be71391076214fc2fe9c1204
+        Report hash  0x0e51525d04f0189d1babc63adf0587e231274b27b356ead170d003f20227daab
         Mode         mainnet
-        Registry     0xe7f1725e7734ce288f8367e1bb143e90bb3f0512  (supplied by the person running this verifier, not pinned)
+        Registry     0xe7f1725e7734ce288f8367e1bb143e90bb3f0512  supplied by the person running this verifier (not pinned)
         
-        PASS  Report format — Well-formed remitweft.report/v1 (3 invoices, 3 transfers, 1 signed allocation). Report hash 0x4d0cff0849b350896dba2d9bba5953922d59ac67be71391076214fc2fe9c1204.
-        PASS  Ledger identity and registry — ledger.id is keccak256(owner, salt) (0x97ede22f…ee75de), and the report's registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 is the ReportAnchor address supplied by the person running this verifier (not pinned).
-        PASS  Paying wallets bound on chain [CHAIN] — The 1 paying wallet is bound to this ledger on the trusted registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 (each wallet called bindPayer itself; read at block 29).
+        PASS  Report format — Well-formed remitweft.report/v1 (3 invoices, 3 transfers, 1 signed allocation). Report hash 0x0e51525d04f0189d1babc63adf0587e231274b27b356ead170d003f20227daab.
+        PASS  Ledger identity and registry — ledger.id is keccak256(owner, salt) (0x97ede22f…ee75de), and the report's registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 is the ReportAnchor supplied by the person running this verifier (not pinned).
+        PASS  Paying wallets bound on chain [CHAIN] — The 1 paying wallet is bound to this ledger on the trusted registry 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512 (each wallet called bindPayer itself; read at block 35).
         PASS  Transfers re-read from QIE [CHAIN] — All 3 transfers were re-read by transaction hash from chain 1990 and match the report field by field (1 independent RPC source per read).
         FAIL  Chain references [CHAIN] — 3 problems: the chain-reference allocations in the report are not the ones the verified transfers imply.
                 references_mismatch  missing chain-reference allocation of 1 to 0x7be4e1dc9446dd043e90c25e7ac900cf2ca8146bcdbc88824149675a0551c0af from 1990:0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5:0x782ed830051e775a370ce94fb88ea129ad530579a23b4a6a6d2f6e7e01f99c62:0
@@ -665,7 +680,7 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
                 instruction_hash_mismatch  instructionHash of INV-P does not match its content
                 invoice_overallocated  invoice 0x7be4e1dc9446dd043e90c25e7ac900cf2ca8146bcdbc88824149675a0551c0af has 5000000 allocated but is worth only 1
         FAIL  On-chain anchor [CHAIN] — 1 problem: this is not the report that was anchored.
-                report_hash_mismatch  the chain holds 0x57200a34a02f86c0dfb2e85a8b5b2201136b794a95aab0b7acff443f74e511f8 at seq 1, but this report hashes to 0x4d0cff0849b350896dba2d9bba5953922d59ac67be71391076214fc2fe9c1204: it is not the report the owner anchored
+                report_hash_mismatch  the chain holds 0xc25e6070a34d8c7c02e0f3f1f9d1995a4bec03250066bc82a29c0fe3d5870198 at seq 1, but this report hashes to 0x0e51525d04f0189d1babc63adf0587e231274b27b356ead170d003f20227daab: it is not the report the owner anchored
         SKIP  Invoice result — Not checked: verification did not pass (references, accounting, anchor), so no invoice status is shown: statuses from an unverified report would mislead
         
         Independent RPC sources behind chain reads: 1.
@@ -686,7 +701,7 @@ These amounts and parties are IMPORTED data from the file; they are not checked 
     ok: the verifier printed INVALID for the tampered copy
 
 ================================================================================
-REHEARSAL PASS: 131 checks
+REHEARSAL PASS: 137 checks
   chain             anvil, chain id 1990 (local; nothing real was touched)
   ledgerId          0x97ede22f435bbe8557bbe00e175905d034085a5ddfc23da4ed15fc9cd3ee75de
   ReportAnchor      0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512
@@ -696,12 +711,12 @@ REHEARSAL PASS: 131 checks
   INV-P             settled by CHAIN reference, zero signatures
   payer binding     report build refused while unbound; bindPayer (0x30e98f96ba3e9082c03ad17fa78d9f916292b8bd23a9052ec02584788756e606) then bound_here; a 2nd bind refused; bound_elsewhere in a 2nd ledger
   negative act      second ledger, own payer (bound on chain): signature to INV-A displaced by INV-P's reference, reported by status, blocked the report, withdrawn by the printed allocate remove --invoice-key; report built, anchored (anchorOf == hash), real verifier VALID
-  real verifier     VALID (exit 0) on both anchored reports; INVALID (exit 1) on a tampered copy
+  real verifier     exit 3, VALID (registry supplied by you, not pinned; local chain) on both anchored reports; INVALID (exit 1) on a tampered copy
   review acts       F1a edited creditorWallet: pay / payer bind / allocate request / report build refused, nothing printed; F1b a transfer that never happened: status 'unverified', report build refused after re-reading the chain (tx_not_found)
                     F2 printed lines carry --from: cast refused the wrong wallet's key for bindPayer (exit 1) and for the payment (exit 1), nothing sent, wrong wallet still unbound
                     F4 'M1/INV-7' ambiguous between two invoices: refused, candidates listed with their keys; F5 swapped request file: refused request_changed, --digest required
-  anchored report   0x57200a34a02f86c0dfb2e85a8b5b2201136b794a95aab0b7acff443f74e511f8 (seq 1), anchorOf == report hash, keccak256(report.json) == hash
+  anchored report   0xc25e6070a34d8c7c02e0f3f1f9d1995a4bec03250066bc82a29c0fe3d5870198 (seq 1), anchorOf == report hash, keccak256(report.json) == hash
 ================================================================================
 
-stopped the anvil this script started (pid 88890)
+stopped the anvil this script started (pid 69391)
 work directory (ledger, requests, report, anvil log): $WORK

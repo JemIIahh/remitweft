@@ -29,6 +29,8 @@ export interface PayerBinding {
   boundTo: Hex32 | null;
   /** one plain sentence */
   message: string;
+  /** the payer address holds contract code at the pinned block (a contract wallet, not an ordinary key); `bindPayer` then ran through that contract */
+  contractWallet?: boolean | undefined;
   atBlock?: number | undefined;
   sources?: number | undefined;
 }
@@ -55,7 +57,7 @@ async function readOne(reader: CliReader, cfg: LedgerConfig, payer: Address): Pr
   const who = checksum(payer);
   try {
     const r = await reader.readPayerLedger(cfg.verifier, payer);
-    const base = { payer, atBlock: r.atBlock, sources: r.sources };
+    const base = { payer, atBlock: r.atBlock, sources: r.sources, ...(r.payerHasCode ? { contractWallet: true } : {}) };
     if (!r.hasCode) {
       return { ...base, state: "no_contract", boundTo: null, message: `${who}: there is no contract at the verifier address ${checksum(cfg.verifier)} (block ${r.atBlock}), so nothing can be bound. Deploy ReportAnchor first, or check the --verifier given to \`init\`.` };
     }
@@ -78,6 +80,15 @@ async function readOne(reader: CliReader, cfg: LedgerConfig, payer: Address): Pr
     return { payer, state: "unreadable", boundTo: null, message: checkFailed(e instanceof Error ? e.message : String(e)) };
   }
 }
+
+/**
+ * A payer that is a contract: its binding is only as strong as that contract's own call policy, because the contract is
+ * what called `bindPayer`. Not a refusal (a guarded multisig such as Safe is a fine payer); one plain line, once per such payer.
+ */
+export const contractWalletNote = (payer: Address): string =>
+  `${checksum(payer)} is a contract wallet: its binding is only as strong as the contract's own call policy. A guarded multisig (such as Safe) is fine; an open relay can be bound by anyone.`;
+
+export const contractWalletNotes = (bs: PayerBinding[]): string[] => bs.filter((b) => b.contractWallet === true).map((b) => contractWalletNote(b.payer));
 
 /** The one-line labels used in tables. */
 export function bindingLabel(b: PayerBinding): string {

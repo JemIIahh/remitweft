@@ -93,7 +93,7 @@ export type PayerLedgerFn = (payer: Address) => PayerAnswer;
 export const defaultPayerLedger: PayerLedgerFn = (p) => (p.toLowerCase() === PAYER.toLowerCase() ? STD_LEDGER_ID : null);
 
 /** A fixture reader that also offers `fetchRaw` (as the live reader does) so `event add <txHash>` can find the log, and `readPayerLedger`. */
-export function cliReader(fx: ChainFixture, payerLedger: PayerLedgerFn = defaultPayerLedger): CliReader {
+export function cliReader(fx: ChainFixture, payerLedger: PayerLedgerFn = defaultPayerLedger, opts: { contractPayers?: Address[] } = {}): CliReader {
   const base = fixtureReader(fx);
   const byHash = new Map(fx.transactions.map((t) => [t.txHash.toLowerCase(), t]));
   return {
@@ -101,7 +101,8 @@ export function cliReader(fx: ChainFixture, payerLedger: PayerLedgerFn = default
     async readPayerLedger(_verifier, payer): Promise<PayerLedgerRead> {
       const a = payerLedger(payer);
       if (a === "rpc-down") throw new ChainError("rpc_unavailable", "every RPC refused");
-      return { hasCode: a !== "no-code", ledgerId: a === "no-code" ? null : a, sources: 2, atBlock: fx.headBlock };
+      const payerHasCode = (opts.contractPayers ?? []).some((c) => c.toLowerCase() === payer.toLowerCase());
+      return { hasCode: a !== "no-code", ledgerId: a === "no-code" ? null : a, payerHasCode, sources: 2, atBlock: fx.headBlock };
     },
     async fetchRaw(txHash) {
       const rec = byHash.get(txHash.toLowerCase());
