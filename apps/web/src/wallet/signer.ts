@@ -19,6 +19,7 @@ import {
   type AllocationMessage,
 } from "@remitweft/core";
 import { accounts } from "@remitweft/core/testkit";
+import { legacyName, walletRegistry } from "./discovery";
 
 export interface TypedAllocation {
   /** ReportAnchor contract = EIP-712 verifyingContract */
@@ -43,17 +44,14 @@ export interface Eip1193Provider {
   removeListener?(event: string, handler: () => void): void;
 }
 
-/** A name for the page to show: window.qie is the QIE wallet; otherwise whatever the injected wallet says it is. */
+/** A name for the page to show: the name the wallet announced, else what its flags say it is. */
 export function providerNameOf(provider: Eip1193Provider | null): string | null {
   if (!provider) return null;
+  const known = walletRegistry()?.list().find((w) => w.provider === provider);
+  if (known) return known.name;
   const w = (typeof window === "undefined" ? undefined : window) as (Window & { qie?: unknown }) | undefined;
   if (w?.qie && w.qie === provider) return "QIE Wallet";
-  const flags = provider as unknown as { isMetaMask?: boolean; isRabby?: boolean; isCoinbaseWallet?: boolean; isBraveWallet?: boolean };
-  if (flags.isRabby) return "Rabby";
-  if (flags.isCoinbaseWallet) return "Coinbase Wallet";
-  if (flags.isBraveWallet) return "Brave Wallet";
-  if (flags.isMetaMask) return "MetaMask";
-  return "Browser wallet";
+  return legacyName(provider);
 }
 
 export type WalletErrorCode = "no-wallet" | "wrong-network" | "account-changed" | "rejected" | "unknown";
@@ -86,11 +84,9 @@ const demoAccount = accounts.treasury;
 export const DEMO_SIGNER_ADDRESS = demoAccount.address.toLowerCase() as Address;
 export const DEMO_SIGNER_LABEL = "Demo signer — local fixture key";
 
+/** The wallet the viewer picked (OKX, MetaMask, the QIE wallet…), else the first one installed, else null. */
 export function getInjectedProvider(): Eip1193Provider | null {
-  const w = (typeof window === "undefined" ? undefined : window) as
-    | (Window & { qie?: Eip1193Provider; ethereum?: Eip1193Provider })
-    | undefined;
-  return w?.qie ?? w?.ethereum ?? null;
+  return walletRegistry()?.selected()?.provider ?? null;
 }
 
 const isUserRejection = (e: unknown) => {
@@ -166,10 +162,18 @@ const jsonSafe = (m: AllocationMessage) => ({
   basis: String(m.basis),
 });
 
-export function injectedSigner(provider: Eip1193Provider | null = getInjectedProvider()): AllocationSigner {
+/**
+ * Signs with the viewer's wallet. Given a provider, it always uses that one; without, it uses whichever wallet is picked at
+ * the moment it is asked (the viewer can change wallets while a window is open), and forgets an address that belonged to
+ * the previous one.
+ */
+export function injectedSigner(fixed?: Eip1193Provider | null): AllocationSigner {
   let address: Address | null = null;
+  let addressFrom: Eip1193Provider | null = null;
   const need = () => {
+    const provider = fixed === undefined ? getInjectedProvider() : fixed;
     if (!provider) throw new WalletError("no-wallet", "No wallet found in this browser. Install a wallet that supports QIE, or use the demo signer.");
+    if (provider !== addressFrom) address = null;
     return provider;
   };
 
@@ -191,6 +195,7 @@ export function injectedSigner(provider: Eip1193Provider | null = getInjectedPro
       if (!accounts[0]) throw new WalletError("unknown", "Your wallet didn't return an account.");
       await ensureQieChain(p);
       address = accounts[0].toLowerCase() as Address;
+      addressFrom = p;
       return address;
     },
     async signAllocation({ verifier, message }) {

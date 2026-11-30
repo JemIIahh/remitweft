@@ -25,7 +25,7 @@ export function WalletDialog({ open, onClose, wallet: w, fixture }: { open: bool
               <Notice icon="wallet">
                 <p className="font-bold">No wallet in this browser.</p>
                 <p className="mt-1 text-muted">
-                  The demo needs none: it signs with a labelled fixture key. To sign on your own ledger, install a wallet that supports QIE Mainnet (chain {CHAIN_ID}), then reload.
+                  The demo needs none: it signs with a labelled fixture key. To sign on your own ledger, install an EVM wallet (OKX Wallet, MetaMask, Rabby or the QIE wallet), then reload. QIE Mainnet (chain {CHAIN_ID}) is added for you when you connect.
                 </p>
               </Notice>
             ) : null}
@@ -46,9 +46,44 @@ export function WalletDialog({ open, onClose, wallet: w, fixture }: { open: bool
               </Notice>
             ) : null}
 
+            {w.options.length > 1 && wallet.state !== "checking" ? (
+              <div role="radiogroup" aria-labelledby="wallet-choose" className="grid gap-2">
+                <p id="wallet-choose" className={MICRO}>
+                  Choose a wallet
+                </p>
+                {w.options.map((o) => {
+                  const on = o.id === w.selectedId;
+                  return (
+                    <button
+                      key={o.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      data-testid="wallet-option"
+                      disabled={busy !== null}
+                      onClick={() => w.choose(o.id)}
+                      className={`${INNER} flex min-h-12 items-center gap-3 px-4 text-left transition-colors duration-300 hover:border-white/30 motion-reduce:transition-none ${on ? "border-white/40" : ""}`}
+                    >
+                      {o.icon ? <img src={o.icon} alt="" width={20} height={20} className="size-5 rounded" /> : <Icon name="wallet" size={18} />}
+                      <span className="flex-1 font-bold" translate="no">
+                        {o.name}
+                      </span>
+                      <span aria-hidden="true" className={`size-2 rounded-full ${on ? "bg-white" : "border border-white/30"}`} />
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
             {wallet.state === "ready" ? (
               <dl className={`${INNER} px-6 py-2`}>
                 <div className="flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3">
+                  <dt className={MICRO}>Wallet</dt>
+                  <dd className="font-bold" translate="no">
+                    {w.options.find((o) => o.id === w.selectedId)?.name ?? "Browser wallet"}
+                  </dd>
+                </div>
+                <div className="flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-rule py-3">
                   <dt className={MICRO}>Network</dt>
                   <dd>
                     <DotChip dot="bg-chain">QIE Mainnet, chain {CHAIN_ID}</DotChip>
