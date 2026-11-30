@@ -4,6 +4,13 @@
  * so in the JSON (`pinned`, `simulated`). These are the reviewer's proofs of concept (review2-trust.test.ts), inverted.
  * This file runs against the real constants (nothing pinned yet); n2-pinned.test.ts runs the same questions with a pin.
  */
+import { vi } from "vitest";
+
+// These tests exercise the UNPINNED build's behaviour (the real build now pins the deployed ReportAnchor).
+vi.mock("@remitweft/core", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@remitweft/core")>();
+  return { ...real, REPORT_ANCHOR: null };
+});
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

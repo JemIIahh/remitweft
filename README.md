@@ -11,7 +11,7 @@ Track: Developer Infrastructure & Tooling (QIE Hackathon 3.0).
 | Part | State |
 |---|---|
 | Accounting engine, pain.001 parser, verifier, treasury CLI, web app | built and tested (see "Check it yourself") |
-| `ReportAnchor` contract | written and tested; **not yet deployed to QIE mainnet** |
+| `ReportAnchor` contract | **deployed on QIE mainnet** at `0x1c7cf660bd5e858360e261cab59f3cd1638f8bc0` ([tx](https://mainnet.qie.digital/tx/0x652ee780ae4566be7759b812a3fcae1447d6fee036872b6008558c89f34dec21)) and pinned in the verifier |
 | Real mainnet evidence (payments, anchored report) | **pending** the funded run in [`docs/RUNBOOK-mainnet.md`](docs/RUNBOOK-mainnet.md) |
 | Everything you can run today | local fixtures and a full rehearsal on a local chain, all labeled as such |
 

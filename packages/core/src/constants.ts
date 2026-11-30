@@ -12,7 +12,10 @@ export const EXPLORER_URL = "https://mainnet.qie.digital";
  * (even with identical runtime code and constructor-written storage) could "anchor" a forged report.
  * `null` until the contract is deployed; set it in the same commit that records the deployment.
  */
-export const REPORT_ANCHOR: `0x${string}` | null = null;
+// Deployed to QIE mainnet on 2026-11-30: tx 0x652ee780ae4566be7759b812a3fcae1447d6fee036872b6008558c89f34dec21,
+// block 12291250, deployer 0xb3704310e72538342b0cb28ee41d62e77d64f7be. VERSION() = "remitweft.anchor/v1"; runtime
+// bytecode identical to contracts/src/ReportAnchor.sol compiled with this repository's foundry.toml.
+export const REPORT_ANCHOR: `0x${string}` | null = "0x1c7cf660bd5e858360e261cab59f3cd1638f8bc0";
 
 export const TRANSFER_TOPIC0 = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as const;
 export const TRANSFER_SELECTOR = "0xa9059cbb" as const;

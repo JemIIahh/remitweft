@@ -32,9 +32,10 @@ async function load(m: Mutation | null, pinned: boolean): Promise<Bundle> {
     setup(b) {
       b.onLoad({ filter: /[\\/]core[\\/]src[\\/]constants\.ts$/ }, (args) => {
         const text = readFileSync(args.path, "utf8");
-        const line = "export const REPORT_ANCHOR: `0x${string}` | null = null;";
-        if (pinned && !text.includes(line)) throw new Error("the REPORT_ANCHOR line in core's constants.ts changed: update the basis mutation harness");
-        return { contents: pinned ? text.replace(line, `export const REPORT_ANCHOR: \`0x\${string}\` | null = ${JSON.stringify(PIN)};`) : text, loader: "ts" };
+        const re = /export const REPORT_ANCHOR: `0x\$\{string\}` \| null = (?:null|"0x[0-9a-f]{40}");/;
+        if (!re.test(text)) throw new Error("the REPORT_ANCHOR line in core's constants.ts changed: update the basis mutation harness");
+        // the harness decides the pin explicitly (the real build pins the deployed ReportAnchor)
+        return { contents: text.replace(re, `export const REPORT_ANCHOR: \`0x\${string}\` | null = ${pinned ? JSON.stringify(PIN) : "null"};`), loader: "ts" };
       });
       b.onLoad({ filter: /[\\/]src[\\/](cli-main|render|verify)\.ts$/ }, (args) => {
         let text = readFileSync(args.path, "utf8");

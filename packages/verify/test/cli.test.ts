@@ -1,3 +1,10 @@
+import { vi } from "vitest";
+
+// These tests exercise the UNPINNED build's behaviour (the real build now pins the deployed ReportAnchor).
+vi.mock("@remitweft/core", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@remitweft/core")>();
+  return { ...real, REPORT_ANCHOR: null };
+});
 import { execFile, execFileSync } from "node:child_process";
 import { accessSync, constants, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,6 +17,9 @@ import { OTHER_VERIFIER, TEST_VERIFIER } from "@remitweft/core/testkit";
 import { EXIT, NO_PINNED_ANCHOR, runCli } from "../src/cli-main.js";
 import { LIMITS } from "../src/index.js";
 import { LOCAL_DIR } from "./helpers.js";
+const REAL_PIN = /export const REPORT_ANCHOR: `0x\$\{string\}` \| null = (null|"0x[0-9a-f]{40}");/.exec(
+  readFileSync(new URL("../../core/src/constants.ts", import.meta.url), "utf8"),
+)?.[1] === "null" ? null : "pinned";
 import { mainnetSmokeReport } from "./mainnet-report.js";
 import { mainnetReader } from "./trust-scenarios.js";
 
@@ -350,7 +360,9 @@ describe("CLI: the registry a mainnet report is checked against (R1)", () => {
     expect(built).toEqual([]);
   });
 
-  it("the built bundle says the same, as one plain line", async () => {
+  // The BUILT bundle carries the real constant (no vi.mock reaches a child process): once the deployed ReportAnchor is
+  // pinned, a mainnet report with no --anchor goes to live QIE instead, so this unpinned-build check no longer applies.
+  it.skipIf(REAL_PIN !== null)("the built bundle says the same, as one plain line", async () => {
     if (REPORT_ANCHOR !== null) return;
     const r = await run([mainnetPath()]);
     expect(r.code).toBe(2);
@@ -398,7 +410,9 @@ describe("CLI: the registry a mainnet report is checked against (R1)", () => {
     expect(missing.errs.join("")).toMatch(/--anchor needs a value/);
   });
 
-  it("a local-fixture report is checked against the registry its chain file trusts (the banner names it); an --anchor must agree with it", async () => {
+  // Runs the BUILT bundle with --anchor on a fixture: valid only in an unpinned build (a pinned build refuses an --anchor that
+  // is not the pin, exit 2). The same rules are covered in-process for both builds by trust.test.ts and n2-pinned.test.ts.
+  it.skipIf(REAL_PIN !== null)("a local-fixture report is checked against the registry its chain file trusts (the banner names it); an --anchor must agree with it", async () => {
     const own = await run([report("wrong-verifier"), "--fixture", chain("wrong-verifier")]);
     expect(own.code).toBe(1); // no flag needed: the chain file trusts 0x..aa and this report names 0x..bb
     expect(own.stdout).toContain(`The registry trusted here is a SIMULATED contract, ${TEST_VERIFIER} (named by the chain file).`);
@@ -420,7 +434,9 @@ describe("CLI: the registry a mainnet report is checked against (R1)", () => {
     expect(lastLine(same.stdout)).toBe("VALID (SIMULATED: local fixture, registry supplied by you)");
   });
 
-  it("a chain file that names no trusted registry leaves the verdict UNDETERMINED, with the banner saying so; --anchor supplies one", async () => {
+  // Runs the BUILT bundle with --anchor on a fixture: valid only in an unpinned build (a pinned build refuses an --anchor that
+  // is not the pin, exit 2). The same rules are covered in-process for both builds by trust.test.ts and n2-pinned.test.ts.
+  it.skipIf(REAL_PIN !== null)("a chain file that names no trusted registry leaves the verdict UNDETERMINED, with the banner saying so; --anchor supplies one", async () => {
     const stripped = JSON.parse(readFileSync(chain("s3-signed"), "utf8")) as Record<string, unknown>;
     delete stripped.trustedAnchor;
     const file = put("no-trust.chain.json", JSON.stringify(stripped));

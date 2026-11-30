@@ -36,9 +36,10 @@ async function load(m: Mutation | null, pinned: Address | null = null): Promise<
       // a bundle that was built with an address pinned (the real constant is null until the contract is deployed)
       b.onLoad({ filter: /[\\/]core[\\/]src[\\/]constants\.ts$/ }, (args) => {
         const text = readFileSync(args.path, "utf8");
-        const line = "export const REPORT_ANCHOR: `0x${string}` | null = null;";
-        if (pinned !== null && !text.includes(line)) throw new Error("the REPORT_ANCHOR line in core's constants.ts changed: update the trust mutation harness");
-        return { contents: pinned === null ? text : text.replace(line, `export const REPORT_ANCHOR: \`0x\${string}\` | null = ${JSON.stringify(pinned)};`), loader: "ts" };
+        const re = /export const REPORT_ANCHOR: `0x\$\{string\}` \| null = (?:null|"0x[0-9a-f]{40}");/;
+        if (!re.test(text)) throw new Error("the REPORT_ANCHOR line in core's constants.ts changed: update the trust mutation harness");
+        // the harness decides the pin explicitly (the real build pins the deployed ReportAnchor)
+        return { contents: text.replace(re, `export const REPORT_ANCHOR: \`0x\${string}\` | null = ${pinned === null ? "null" : JSON.stringify(pinned)};`), loader: "ts" };
       });
       b.onLoad({ filter: /[\\/]src[\\/]verify\.ts$/ }, (args) => {
         let text = readFileSync(args.path, "utf8");
