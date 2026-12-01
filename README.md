@@ -6,6 +6,8 @@ Reconciles what a treasury **instructed** (ISO 20022 `pain.001.001.09`) against 
 
 Track: Developer Infrastructure & Tooling (QIE Hackathon 3.0).
 
+**Live demo: https://jemiiahh.github.io/remitweft/** (the judge path walks through all six scenarios; no wallet needed). **Demo video: https://www.youtube.com/watch?v=ARMojhaxWfc** `ReportAnchor` on QIE mainnet: [`0x1c7cf660bd5e858360e261cab59f3cd1638f8bc0`](https://mainnet.qie.digital/address/0x1c7cf660bd5e858360e261cab59f3cd1638f8bc0).
+
 ## Status
 
 | Part | State |
